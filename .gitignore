@@ -1,0 +1,20 @@
+# Gradle
+.gradle/
+build/
+bin/
+out/
+
+# IDEs
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+.DS_Store
+
+# Logs and sim output
+*.wpilog
+*.hoot
+logs/
+simgui*.json
+networktables.json
+ctre_sim/

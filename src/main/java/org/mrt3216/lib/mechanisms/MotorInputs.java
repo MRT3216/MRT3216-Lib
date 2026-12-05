@@ -1,0 +1,66 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.mechanisms;
+
+import static org.wpilib.units.Units.Amps;
+import static org.wpilib.units.Units.Celsius;
+import static org.wpilib.units.Units.Rotations;
+import static org.wpilib.units.Units.RotationsPerSecond;
+import static org.wpilib.units.Units.Volts;
+
+import org.littletonrobotics.junction.AutoLog;
+import yams.core.motorcontrollers.SmartMotorController;
+
+/**
+ * Logged inputs for one YAMS motor. This is the replay boundary for a YAMS mechanism: read the
+ * motor into these inputs, call {@code Logger.processInputs}, and make every decision (at-setpoint
+ * checks, state machines, interlocks) from these fields, never from the motor directly. Then a
+ * match log replays through the subsystem with the same results.
+ *
+ * <p>Usage in a subsystem:
+ *
+ * <pre>{@code
+ * private final MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+ *
+ * public void periodic() {
+ *     MotorInputs.update(inputs, motor);          // real/sim only; no-op values in replay
+ *     Logger.processInputs("Intake/Pivot", inputs);
+ *     pivot.updateTelemetry();
+ * }
+ *
+ * public boolean atAngle(double rotations) {
+ *     return Math.abs(inputs.positionRotations - rotations) < 0.01;
+ * }
+ * }</pre>
+ */
+@AutoLog
+public class MotorInputs {
+    /** Mechanism position (after gearing), rotations. */
+    public double positionRotations = 0.0;
+    /** Mechanism velocity (after gearing), rotations per second. */
+    public double velocityRotationsPerSec = 0.0;
+    /** Closed-loop position setpoint, rotations; NaN when not in position control. */
+    public double setpointRotations = Double.NaN;
+    public double appliedVolts = 0.0;
+    public double statorCurrentAmps = 0.0;
+    public double supplyCurrentAmps = 0.0;
+    public double temperatureCelsius = 0.0;
+
+    /**
+     * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.
+     *
+     * @param inputs the inputs to fill
+     * @param motor the YAMS motor controller
+     */
+    public static void update(MotorInputs inputs, SmartMotorController motor) {
+        inputs.positionRotations = motor.getMechanismPosition().in(Rotations);
+        inputs.velocityRotationsPerSec = motor.getMechanismVelocity().in(RotationsPerSecond);
+        inputs.setpointRotations =
+                motor.getMechanismPositionSetpoint().map(angle -> angle.in(Rotations)).orElse(Double.NaN);
+        inputs.appliedVolts = motor.getVoltage().in(Volts);
+        inputs.statorCurrentAmps = motor.getStatorCurrent().in(Amps);
+        inputs.supplyCurrentAmps = motor.getSupplyCurrent().map(current -> current.in(Amps)).orElse(0.0);
+        inputs.temperatureCelsius = motor.getTemperature().in(Celsius);
+    }
+}

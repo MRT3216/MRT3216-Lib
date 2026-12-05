@@ -1,0 +1,299 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Based on the AdvantageKit TalonFX swerve template, Copyright (c) 2021-2026 Littleton Robotics.
+// Use of this source code is governed by a BSD license that can be found in the
+// AdvantageKit-License.md file at the root directory of this project.
+
+package org.mrt3216.lib.drive;
+
+import static org.wpilib.units.Units.Volts;
+
+import org.littletonrobotics.junction.AutoLogOutput;
+import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.vision.VisionConsumer;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.driverstation.RobotState;
+import org.wpilib.framework.RobotBase;
+import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.geometry.Twist2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.kinematics.SwerveDriveKinematics;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
+import org.wpilib.util.Alert;
+
+/**
+ * Swerve drive subsystem: four {@link Module}s, a gyro, and a pose estimator fed by high-rate
+ * odometry and vision.
+ *
+ * <p>Every decision reads logged inputs (never hardware directly), so a match log can be replayed
+ * through this code and give the same answers. Robot code builds one with the IO implementations
+ * for real, sim or replay, then wires PathPlanner with {@code AutoSetup.configurePathPlanner}.
+ */
+public class SwerveDrive extends SubsystemBase implements VisionConsumer {
+    private final SwerveConfig config;
+    private final GyroIO gyroIO;
+    private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
+    private final Module[] modules = new Module[4]; // FL, FR, BL, BR
+    private final SysIdRoutine sysId;
+    private final Alert gyroDisconnectedAlert =
+            new Alert(
+                    "Drive/GyroDisconnected",
+                    "Disconnected gyro, using kinematics as fallback.",
+                    Alert.Level.HIGH);
+
+    private final Translation2d[] moduleTranslations;
+    private final SwerveDriveKinematics kinematics;
+    private Rotation2d rawGyroRotation = Rotation2d.ZERO;
+    private final SwerveModulePosition[] lastModulePositions =
+            new SwerveModulePosition[] {
+                new SwerveModulePosition(),
+                new SwerveModulePosition(),
+                new SwerveModulePosition(),
+                new SwerveModulePosition()
+            };
+    private final SwerveDrivePoseEstimator poseEstimator;
+
+    public SwerveDrive(
+            SwerveConfig config,
+            GyroIO gyroIO,
+            ModuleIO flModuleIO,
+            ModuleIO frModuleIO,
+            ModuleIO blModuleIO,
+            ModuleIO brModuleIO) {
+        this.config = config;
+        this.gyroIO = gyroIO;
+        modules[0] = new Module(flModuleIO, 0, config.frontLeft());
+        modules[1] = new Module(frModuleIO, 1, config.frontRight());
+        modules[2] = new Module(blModuleIO, 2, config.backLeft());
+        modules[3] = new Module(brModuleIO, 3, config.backRight());
+
+        moduleTranslations = config.moduleTranslations();
+        kinematics = new SwerveDriveKinematics(moduleTranslations);
+        poseEstimator =
+                new SwerveDrivePoseEstimator(
+                        kinematics, rawGyroRotation, lastModulePositions, Pose2d.ZERO);
+
+        // Start odometry thread (does nothing if no real hardware registered)
+        PhoenixOdometryThread.getInstance().start();
+
+        sysId =
+                new SysIdRoutine(
+                        new SysIdRoutine.Config(
+                                null,
+                                null,
+                                null,
+                                (state) -> Logger.recordOutput("Drive/SysIdState", state.toString())),
+                        new SysIdRoutine.Mechanism(
+                                (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
+    }
+
+    @Override
+    public void periodic() {
+        PhoenixOdometryThread.ODOMETRY_LOCK.lock(); // Stop the thread writing while we read
+        try {
+            gyroIO.updateInputs(gyroInputs);
+            Logger.processInputs("Drive/Gyro", gyroInputs);
+            for (Module module : modules) {
+                module.periodic();
+            }
+        } finally {
+            PhoenixOdometryThread.ODOMETRY_LOCK.unlock();
+        }
+
+        if (RobotState.isDisabled()) {
+            for (Module module : modules) {
+                module.stop();
+            }
+            Logger.recordOutput("SwerveStates/Setpoints", new SwerveModuleVelocity[] {});
+            Logger.recordOutput("SwerveStates/SetpointsOptimized", new SwerveModuleVelocity[] {});
+        }
+
+        // Replay every odometry sample through the estimator
+        double[] sampleTimestamps = modules[0].getOdometryTimestamps();
+        int sampleCount = sampleTimestamps.length;
+        for (Module module : modules) {
+            sampleCount = Math.min(sampleCount, module.getOdometryPositions().length);
+        }
+        for (int i = 0; i < sampleCount; i++) {
+            SwerveModulePosition[] modulePositions = new SwerveModulePosition[4];
+            SwerveModulePosition[] moduleDeltas = new SwerveModulePosition[4];
+            for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
+                modulePositions[moduleIndex] = modules[moduleIndex].getOdometryPositions()[i];
+                moduleDeltas[moduleIndex] =
+                        new SwerveModulePosition(
+                                modulePositions[moduleIndex].distance
+                                        - lastModulePositions[moduleIndex].distance,
+                                modulePositions[moduleIndex].angle);
+                lastModulePositions[moduleIndex] = modulePositions[moduleIndex];
+            }
+
+            if (gyroInputs.connected && i < gyroInputs.odometryYawPositions.length) {
+                rawGyroRotation = gyroInputs.odometryYawPositions[i];
+            } else {
+                // No gyro: integrate the rotation from the module deltas instead
+                Twist2d twist = kinematics.toTwist2d(moduleDeltas);
+                rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
+            }
+
+            poseEstimator.updateWithTime(sampleTimestamps[i], rawGyroRotation, modulePositions);
+        }
+
+        gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
+    }
+
+    /**
+     * Drives at the given robot-relative velocity.
+     *
+     * @param velocities robot-relative velocities in meters/sec and radians/sec
+     */
+    public void runVelocity(ChassisVelocities velocities) {
+        ChassisVelocities discrete = velocities.discretize(0.02);
+        SwerveModuleVelocity[] setpoints =
+                SwerveDriveKinematics.desaturateWheelVelocities(
+                        kinematics.toSwerveModuleVelocities(discrete),
+                        config.maxLinearSpeedMetersPerSec());
+
+        Logger.recordOutput("SwerveStates/Setpoints", setpoints);
+        Logger.recordOutput("SwerveChassisVelocities/Setpoints", discrete);
+
+        SwerveModuleVelocity[] optimized = new SwerveModuleVelocity[4];
+        for (int i = 0; i < 4; i++) {
+            optimized[i] = modules[i].runSetpoint(setpoints[i]);
+        }
+        Logger.recordOutput("SwerveStates/SetpointsOptimized", optimized);
+    }
+
+    /** Runs the drive in a straight line with the given open-loop output. */
+    public void runCharacterization(double output) {
+        for (Module module : modules) {
+            module.runCharacterization(output);
+        }
+    }
+
+    /** Stops the drive. */
+    public void stop() {
+        runVelocity(new ChassisVelocities());
+    }
+
+    /**
+     * Stops and turns the modules to an X to resist being pushed. The modules return to normal the
+     * next time a nonzero velocity is requested.
+     */
+    public void stopWithX() {
+        Rotation2d[] headings = new Rotation2d[4];
+        for (int i = 0; i < 4; i++) {
+            headings[i] =
+                    new Rotation2d(Math.atan2(moduleTranslations[i].getY(), moduleTranslations[i].getX()));
+        }
+        kinematics.resetHeadings(headings);
+        stop();
+    }
+
+    /** Quasistatic SysId test in the given direction. */
+    public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
+        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.quasistatic(direction));
+    }
+
+    /** Dynamic SysId test in the given direction. */
+    public Command sysIdDynamic(SysIdRoutine.Direction direction) {
+        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.dynamic(direction));
+    }
+
+    /** Measured module velocities (angle and wheel speed). */
+    @AutoLogOutput(key = "SwerveStates/Measured")
+    public SwerveModuleVelocity[] getModuleVelocities() {
+        SwerveModuleVelocity[] velocities = new SwerveModuleVelocity[4];
+        for (int i = 0; i < 4; i++) {
+            velocities[i] = modules[i].getVelocity();
+        }
+        return velocities;
+    }
+
+    /** Module positions (angle and wheel distance). */
+    public SwerveModulePosition[] getModulePositions() {
+        SwerveModulePosition[] positions = new SwerveModulePosition[4];
+        for (int i = 0; i < 4; i++) {
+            positions[i] = modules[i].getPosition();
+        }
+        return positions;
+    }
+
+    /** Measured robot-relative chassis velocities. */
+    @AutoLogOutput(key = "SwerveChassisVelocities/Measured")
+    public ChassisVelocities getChassisVelocities() {
+        return kinematics.toChassisVelocities(getModuleVelocities());
+    }
+
+    /** Measured field-relative chassis velocities. */
+    public ChassisVelocities getFieldVelocities() {
+        return getChassisVelocities().toFieldRelative(getRotation());
+    }
+
+    /** Drive position of each module in radians, for wheel radius characterization. */
+    public double[] getWheelRadiusCharacterizationPositions() {
+        double[] values = new double[4];
+        for (int i = 0; i < 4; i++) {
+            values[i] = modules[i].getWheelRadiusCharacterizationPosition();
+        }
+        return values;
+    }
+
+    /** Average module velocity in rotations/sec (Phoenix units), for FF characterization. */
+    public double getFFCharacterizationVelocity() {
+        double output = 0.0;
+        for (Module module : modules) {
+            output += module.getFFCharacterizationVelocity() / 4.0;
+        }
+        return output;
+    }
+
+    /** Raw gyro yaw from logged inputs (not fused with vision). */
+    public Rotation2d getGyroRotation() {
+        return rawGyroRotation;
+    }
+
+    /** Estimated robot pose on the field. */
+    @AutoLogOutput(key = "Odometry/Robot")
+    public Pose2d getPose() {
+        return poseEstimator.getEstimatedPosition();
+    }
+
+    /** Estimated robot heading. */
+    public Rotation2d getRotation() {
+        return getPose().getRotation();
+    }
+
+    /** Resets the estimated pose. */
+    public void setPose(Pose2d pose) {
+        poseEstimator.resetPosition(rawGyroRotation, getModulePositions(), pose);
+    }
+
+    @Override
+    public void addVisionMeasurement(
+            Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
+        poseEstimator.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
+    }
+
+    /** Maximum linear speed in meters per second. */
+    public double getMaxLinearSpeedMetersPerSec() {
+        return config.maxLinearSpeedMetersPerSec();
+    }
+
+    /** Maximum angular speed in radians per second. */
+    public double getMaxAngularSpeedRadPerSec() {
+        return config.maxAngularSpeedRadPerSec();
+    }
+
+    /** The drivetrain config this drive was built from. */
+    public SwerveConfig getConfig() {
+        return config;
+    }
+}

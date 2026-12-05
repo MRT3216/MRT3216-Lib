@@ -1,0 +1,151 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Based on the AdvantageKit TalonFX swerve template, Copyright (c) 2021-2026 Littleton Robotics.
+// Use of this source code is governed by a BSD license that can be found in the
+// AdvantageKit-License.md file at the root directory of this project.
+
+package org.mrt3216.lib.drive;
+
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import org.littletonrobotics.junction.Logger;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.math.util.Units;
+import org.wpilib.util.Alert;
+
+/**
+ * One swerve module. Owns its IO and logged inputs; every getter reads from the logged inputs so
+ * the module behaves identically in log replay.
+ */
+public class Module {
+    private final ModuleIO io;
+    private final ModuleIOInputsAutoLogged inputs = new ModuleIOInputsAutoLogged();
+    private final int index;
+    private final double wheelRadiusMeters;
+
+    private final Alert driveDisconnectedAlert;
+    private final Alert turnDisconnectedAlert;
+    private final Alert turnEncoderDisconnectedAlert;
+    private SwerveModulePosition[] odometryPositions = new SwerveModulePosition[] {};
+
+    public Module(
+            ModuleIO io,
+            int index,
+            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+                    constants) {
+        this.io = io;
+        this.index = index;
+        this.wheelRadiusMeters = constants.WheelRadius;
+        driveDisconnectedAlert =
+                new Alert(
+                        "Drive/Module" + index + "/DriveDisconnected",
+                        "Disconnected drive motor on module " + index + ".",
+                        Alert.Level.HIGH);
+        turnDisconnectedAlert =
+                new Alert(
+                        "Drive/Module" + index + "/TurnDisconnected",
+                        "Disconnected turn motor on module " + index + ".",
+                        Alert.Level.HIGH);
+        turnEncoderDisconnectedAlert =
+                new Alert(
+                        "Drive/Module" + index + "/EncoderDisconnected",
+                        "Disconnected turn encoder on module " + index + ".",
+                        Alert.Level.HIGH);
+    }
+
+    /** Reads and logs inputs. Call with the odometry lock held. */
+    public void periodic() {
+        io.updateInputs(inputs);
+        Logger.processInputs("Drive/Module" + index, inputs);
+
+        // Positions for each odometry sample (all signals are sampled together)
+        int sampleCount =
+                Math.min(
+                        inputs.odometryTimestamps.length,
+                        Math.min(
+                                inputs.odometryDrivePositionsRad.length,
+                                inputs.odometryTurnPositions.length));
+        odometryPositions = new SwerveModulePosition[sampleCount];
+        for (int i = 0; i < sampleCount; i++) {
+            double positionMeters = inputs.odometryDrivePositionsRad[i] * wheelRadiusMeters;
+            Rotation2d angle = inputs.odometryTurnPositions[i];
+            odometryPositions[i] = new SwerveModulePosition(positionMeters, angle);
+        }
+
+        driveDisconnectedAlert.set(!inputs.driveConnected);
+        turnDisconnectedAlert.set(!inputs.turnConnected);
+        turnEncoderDisconnectedAlert.set(!inputs.turnEncoderConnected);
+    }
+
+    /**
+     * Runs the module at the given setpoint.
+     *
+     * @return the optimized, cosine-scaled setpoint actually sent to the motors
+     */
+    public SwerveModuleVelocity runSetpoint(SwerveModuleVelocity setpoint) {
+        SwerveModuleVelocity optimized =
+                setpoint.optimize(getAngle()).cosineScale(inputs.turnPosition);
+        io.setDriveVelocity(optimized.velocity / wheelRadiusMeters);
+        io.setTurnPosition(optimized.angle);
+        return optimized;
+    }
+
+    /** Runs the drive motor open loop while holding the module at zero degrees. */
+    public void runCharacterization(double output) {
+        io.setDriveOpenLoop(output);
+        io.setTurnPosition(Rotation2d.ZERO);
+    }
+
+    /** Disables all outputs to motors. */
+    public void stop() {
+        io.setDriveOpenLoop(0.0);
+        io.setTurnOpenLoop(0.0);
+    }
+
+    /** Current turn angle of the module. */
+    public Rotation2d getAngle() {
+        return inputs.turnPosition;
+    }
+
+    /** Current drive position in meters. */
+    public double getPositionMeters() {
+        return inputs.drivePositionRad * wheelRadiusMeters;
+    }
+
+    /** Current drive velocity in meters per second. */
+    public double getVelocityMetersPerSec() {
+        return inputs.driveVelocityRadPerSec * wheelRadiusMeters;
+    }
+
+    /** Module position (turn angle and drive distance). */
+    public SwerveModulePosition getPosition() {
+        return new SwerveModulePosition(getPositionMeters(), getAngle());
+    }
+
+    /** Module velocity (turn angle and drive velocity). */
+    public SwerveModuleVelocity getVelocity() {
+        return new SwerveModuleVelocity(getVelocityMetersPerSec(), getAngle());
+    }
+
+    /** Module positions received this cycle, one per odometry sample. */
+    public SwerveModulePosition[] getOdometryPositions() {
+        return odometryPositions;
+    }
+
+    /** Timestamps of the odometry samples received this cycle. */
+    public double[] getOdometryTimestamps() {
+        return inputs.odometryTimestamps;
+    }
+
+    /** Drive position in radians, for wheel radius characterization. */
+    public double getWheelRadiusCharacterizationPosition() {
+        return inputs.drivePositionRad;
+    }
+
+    /** Drive velocity in rotations/sec (Phoenix units), for feedforward characterization. */
+    public double getFFCharacterizationVelocity() {
+        return Units.radiansToRotations(inputs.driveVelocityRadPerSec);
+    }
+}

@@ -1,1 +1,114 @@
-# MRT3216-Lib-
+# MRT3216-Lib
+
+Shared robot code for FRC Team 3216, used by MRT3216-2027-Testy and the 2027 competition robot.
+
+- WPILib **2027.0.0-alpha-7** (Systemcore), Java 25, Commands v2
+- AdvantageKit for logging and replay, Phoenix 6 swerve, PhotonVision and Limelight vision,
+  PathPlanner autos, YAMS mechanisms
+
+Robot-specific things (CAN IDs, gear ratios, camera mounts, button bindings, autos) live in each
+robot repo. Code that more than one robot would copy lives here.
+
+## What is in it
+
+| Package | What it gives you |
+|---|---|
+| `drive` | `SwerveDrive` subsystem (AdvantageKit TalonFX swerve template), `SwerveConfig` built from Tuner X constants, real and sim module/gyro IO, 250 Hz odometry thread, `DriveCommands` (joystick drive, drive at angle, face a point, characterization) |
+| `vision` | `Vision` subsystem that takes any number of cameras, `VisionIOPhotonVision`, `VisionIOPhotonVisionSim`, `VisionIOLimelight`, `VisionFilter` (rejection rules and std devs) |
+| `auto` | `AutoSetup` (PathPlanner `AutoBuilder`, pathfinding, logged chooser), `DriveToPose` |
+| `mechanisms` | `MotorInputs` (log a YAMS motor as AdvantageKit inputs), `MechanismTelemetry` |
+| `util` | `AllianceFlipUtil`, `LoggedTunableNumber`, `ControllerUtil`, `GeometryUtil`, `EnergyTracker`, `PhoenixUtil` |
+
+Every subsystem follows the AdvantageKit IO pattern: hardware is read into an `@AutoLog` inputs
+object, and all decisions are made from those logged inputs, so a log replays exactly.
+
+## How robots use it
+
+A robot repo adds this repo as a **git submodule** at `lib/`, and its `build.gradle` has:
+
+```groovy
+apply from: 'lib/mrtlib.gradle'
+```
+
+That compiles the lib's source files as part of the robot. There is no jar to publish: an edit
+under `lib/` is in the next build and deploy, and the debugger steps into lib code.
+
+`mrtlib.gradle` also stops the build with a clear message if `lib/` was never checked out, or if
+the robot's `vendordeps/` versions differ from the lib's.
+
+## Student cheat sheet
+
+**Clone a robot repo (once):**
+
+```bash
+git clone --recurse-submodules https://github.com/MRT3216/MRT3216-2027-Testy.git
+```
+
+Already cloned without it, or `lib/` is empty?
+
+```bash
+git submodule update --init --recursive
+```
+
+**Pull the latest robot code (and the lib commit it uses):**
+
+```bash
+git pull --recurse-submodules
+```
+
+To make this the default for every pull: `git config --global submodule.recurse true`
+
+**Update the robot to the newest lib:**
+
+```bash
+cd lib
+git checkout main
+git pull
+cd ..
+git add lib
+git commit -m "Update MRT3216-Lib"
+```
+
+**Change lib code while working on a robot:**
+
+1. `cd lib` and make a branch: `git checkout -b my-change`
+2. Edit and test with the robot as usual (build, sim, deploy all pick up the change).
+3. Commit and push **inside `lib/`**, then open a PR on MRT3216-Lib.
+4. Back in the robot repo, `git add lib` and commit, so the robot points at your lib commit.
+
+Always push the lib commit before the robot commit. If you don't, CI for the robot fails at
+checkout, because GitHub can't find the lib commit the robot points to.
+
+`./gradlew libStatus` (from the robot repo) shows the lib commit in use and any uncommitted lib
+changes.
+
+**Bump a vendor library:** change it here first (in `vendordeps/`), get the lib PR merged, then
+copy the same JSON file into each robot's `vendordeps/` and update the lib pin. The robot build
+refuses to run with mismatched versions.
+
+## Building the lib on its own
+
+```bash
+./gradlew build
+```
+
+This compiles the lib and runs its unit tests (`src/test`). CI runs the same command on every PR.
+
+## Versions
+
+| Library | Version |
+|---|---|
+| WPILib / GradleRIO | 2027.0.0-alpha-7 |
+| AdvantageKit | 27.0.0-alpha-7 |
+| Phoenix 6 | 26.70.0-alpha-2 |
+| PathPlannerLib | 2027.0.0-alpha-4.1 |
+| PhotonLib | dev-v2027.0.0-alpha-2-88-g14cc2298 (last build on alpha 7) |
+| YAMS (Commands v2) | 2026.12.03 |
+
+All vendor libraries move to a newer WPILib alpha together, once every one of them has a build
+for it.
+
+## License
+
+BSD 3-Clause, see `LICENSE`. The swerve, vision and pathfinding code is based on the AdvantageKit
+templates (`AdvantageKit-License.md`); WPILib terms are in `WPILib-License.md`.
