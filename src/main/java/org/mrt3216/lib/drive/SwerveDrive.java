@@ -7,6 +7,7 @@ package org.mrt3216.lib.drive;
 
 import static org.wpilib.units.Units.Volts;
 
+import java.util.Optional;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.vision.VisionConsumer;
@@ -280,6 +281,18 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     public void addVisionMeasurement(
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
         poseEstimator.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
+    }
+
+    /** Estimated heading at a past time, from the pose estimator's history (about 1.5 s). */
+    @Override
+    public Optional<Rotation2d> headingAt(double timestampSeconds) {
+        return poseEstimator.sampleAt(timestampSeconds).map(Pose2d::getRotation);
+    }
+
+    /** Current yaw rate: the gyro's when connected, otherwise from the wheels. */
+    @Override
+    public double yawRateRadPerSec() {
+        return gyroInputs.connected ? gyroInputs.yawVelocityRadPerSec : getChassisVelocities().omega;
     }
 
     /** Maximum linear speed in meters per second. */

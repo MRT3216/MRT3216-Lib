@@ -6,63 +6,135 @@
 package org.mrt3216.lib.vision;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
-import org.mrt3216.lib.vision.VisionIO.PoseObservation;
+import org.mrt3216.lib.util.LoggedTunableNumber;
+import org.mrt3216.lib.vision.VisionIO.FrameObservation;
+import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
+import org.mrt3216.lib.vision.VisionIO.TagObservation;
+import org.mrt3216.lib.vision.VisionProcessor.Measurement;
+import org.mrt3216.lib.vision.VisionProcessor.RejectReason;
+import org.mrt3216.lib.vision.VisionProcessor.Rejection;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.fields.Field;
+import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.system.Timer;
 import org.wpilib.util.Alert;
 
 /**
- * AprilTag vision: reads every camera, filters the pose estimates with a {@link VisionFilter}, and
- * sends the good ones to a {@link VisionConsumer} (the drive's pose estimator).
+ * AprilTag vision for any number of cameras (PhotonVision, Limelight, or a mix).
+ *
+ * <p>Each loop it reads every camera's IO, logs the raw inputs, runs {@link VisionProcessor}, and
+ * sends the accepted measurements to the pose estimator, oldest first. Cameras marked {@link
+ * CameraConfig#logOnly()} are processed and logged the same way but never fused, which is how a new
+ * camera is compared against the trusted ones.
+ *
+ * <p>Logged per camera under {@code Vision/Camera<i>}: Connected, LatencySec, TagPoses, Accepted,
+ * Rejected, RejectReasons (parallel to Rejected), StdDevXY (parallel to Accepted) and
+ * RobotToCamera. {@code Vision/Summary} has the totals and a count per reject reason.
  */
 public class Vision extends SubsystemBase {
     private final VisionConsumer consumer;
     private final Field field;
-    private final VisionFilter filter;
-    private final double[] cameraStdDevFactors;
+    private final List<CameraConfig> cameras;
     private final VisionIO[] io;
     private final VisionIOInputsAutoLogged[] inputs;
     private final Alert[] disconnectedAlerts;
+    private final VisionProcessor processor;
+
+    private final LoggedTunableNumber kMultiTag;
+    private final LoggedTunableNumber kSingleTag;
+    private final LoggedTunableNumber kPrecise;
+    private final LoggedTunableNumber kMegatag2;
+    private final LoggedTunableNumber maxHeadingErrorDeg;
+    private final LoggedTunableNumber fieldMargin;
+    private final LoggedTunableNumber maxZ;
+    private final LoggedTunableNumber maxRollPitchDeg;
+    private final LoggedTunableNumber maxAge;
+    private final LoggedTunableNumber maxYawRate;
+    private final LoggedTunableNumber maxAmbiguityWithoutHeading;
+
+    private boolean precisionMode = false;
 
     /**
-     * @param consumer where accepted poses go, usually the drive
-     * @param field AprilTag field layout
-     * @param filter acceptance and trust rules
-     * @param cameras one config per IO, in the same order (for names and trust factors)
+     * @param consumer where accepted poses go, and where heading comes from: usually the drive
+     * @param field AprilTag layout and field size
+     * @param allowedTags tag IDs that may be used for pose this game; empty allows all
+     * @param params starting trust values and limits (each becomes a tunable number)
+     * @param cameras one config per IO, in the same order
      * @param io one IO per camera
      */
     public Vision(
             VisionConsumer consumer,
             Field field,
-            VisionFilter filter,
-            CameraConfig[] cameras,
+            Set<Integer> allowedTags,
+            VisionParams params,
+            List<CameraConfig> cameras,
             VisionIO... io) {
-        if (cameras.length != io.length) {
+        if (cameras.size() != io.length) {
             throw new IllegalArgumentException("Vision needs one CameraConfig per VisionIO");
         }
         this.consumer = consumer;
         this.field = field;
-        this.filter = filter;
+        this.cameras = List.copyOf(cameras);
         this.io = io;
+        this.processor = new VisionProcessor(field, allowedTags);
 
-        cameraStdDevFactors = new double[cameras.length];
+        kMultiTag = new LoggedTunableNumber("Vision/kMultiTag", params.kMultiTag());
+        kSingleTag = new LoggedTunableNumber("Vision/kSingleTag", params.kSingleTag());
+        kPrecise = new LoggedTunableNumber("Vision/kPrecise", params.kPrecise());
+        kMegatag2 = new LoggedTunableNumber("Vision/kMegatag2", params.kMegatag2());
+        maxHeadingErrorDeg =
+                new LoggedTunableNumber(
+                        "Vision/MaxHeadingErrorDeg", Math.toDegrees(params.maxHeadingErrorRad()));
+        fieldMargin = new LoggedTunableNumber("Vision/FieldMarginMeters", params.fieldMarginMeters());
+        maxZ = new LoggedTunableNumber("Vision/MaxZMeters", params.maxZMeters());
+        maxRollPitchDeg =
+                new LoggedTunableNumber(
+                        "Vision/MaxRollPitchDeg", Math.toDegrees(params.maxRollPitchRad()));
+        maxAge = new LoggedTunableNumber("Vision/MaxAgeSecs", params.maxAgeSecs());
+        maxYawRate = new LoggedTunableNumber("Vision/MaxYawRateRadPerSec", params.maxYawRateRadPerSec());
+        maxAmbiguityWithoutHeading =
+                new LoggedTunableNumber(
+                        "Vision/MaxAmbiguityWithoutHeading", params.maxAmbiguityWithoutHeading());
+
         inputs = new VisionIOInputsAutoLogged[io.length];
         disconnectedAlerts = new Alert[io.length];
         for (int i = 0; i < io.length; i++) {
-            cameraStdDevFactors[i] = cameras[i].stdDevFactor();
             inputs[i] = new VisionIOInputsAutoLogged();
             disconnectedAlerts[i] =
                     new Alert(
-                            "Vision/" + cameras[i].name() + "/Disconnected",
-                            "Vision camera " + cameras[i].name() + " is disconnected.",
+                            "Vision/" + cameras.get(i).name() + "/Disconnected",
+                            "Vision camera " + cameras.get(i).name() + " is disconnected.",
                             Alert.Level.MEDIUM);
         }
+    }
+
+    /** The current tunable values. */
+    private VisionParams currentParams() {
+        return new VisionParams(
+                kMultiTag.get(),
+                kSingleTag.get(),
+                kPrecise.get(),
+                kMegatag2.get(),
+                Math.toRadians(maxHeadingErrorDeg.get()),
+                fieldMargin.get(),
+                maxZ.get(),
+                Math.toRadians(maxRollPitchDeg.get()),
+                maxAge.get(),
+                maxYawRate.get(),
+                maxAmbiguityWithoutHeading.get());
     }
 
     /** Horizontal angle to the best target seen by a camera, for simple aiming. */
@@ -70,67 +142,187 @@ public class Vision extends SubsystemBase {
         return inputs[cameraIndex].latestTargetObservation.tx();
     }
 
-    /** True if the given camera saw the given tag this cycle. */
+    /** Whether a camera saw a tag in the latest loop. */
     public boolean cameraSeesTag(int cameraIndex, int tagId) {
-        for (int id : inputs[cameraIndex].tagIds) {
-            if (id == tagId) {
+        for (TagObservation tag : inputs[cameraIndex].tags) {
+            if (tag.id() == tagId) {
                 return true;
             }
         }
         return false;
     }
 
-    /** Field pose of a tag, if it is in the layout. */
+    /** A tag's field pose. */
     public Optional<Pose3d> getTagPose(int tagId) {
         return field.getTagPose(tagId);
     }
 
+    /**
+     * Precision mode trusts single-tag solves more on cameras with {@link
+     * CameraConfig#allowConstrained()}. It changes trust, not which cameras are used.
+     */
+    public void setPrecisionMode(boolean enabled) {
+        precisionMode = enabled;
+    }
+
+    /** Runs precision mode while the returned command runs (e.g. alongside an auto-align). */
+    public Command precisionModeCommand() {
+        return Commands.startEnd(() -> setPrecisionMode(true), () -> setPrecisionMode(false))
+                .withName("VisionPrecisionMode");
+    }
+
     @Override
     public void periodic() {
+        Rotation2d heading = consumer.getRotation();
+        double yawRate = consumer.yawRateRadPerSec();
         for (int i = 0; i < io.length; i++) {
+            io[i].setRobotOrientation(heading, yawRate);
             io[i].updateInputs(inputs[i]);
             Logger.processInputs("Vision/Camera" + i, inputs[i]);
         }
 
+        double now = Timer.getTimestamp();
+        VisionParams params = currentParams();
+        List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
         List<Pose3d> allAccepted = new ArrayList<>();
         List<Pose3d> allRejected = new ArrayList<>();
+        Map<RejectReason, Integer> rejectCounts = new EnumMap<>(RejectReason.class);
+        for (RejectReason reason : RejectReason.values()) {
+            rejectCounts.put(reason, 0);
+        }
 
-        for (int cameraIndex = 0; cameraIndex < io.length; cameraIndex++) {
-            disconnectedAlerts[cameraIndex].set(!inputs[cameraIndex].connected);
+        for (int i = 0; i < io.length; i++) {
+            CameraConfig camera = cameras.get(i);
+            VisionIOInputsAutoLogged cameraInputs = inputs[i];
+            disconnectedAlerts[i].set(!cameraInputs.connected);
 
-            List<Pose3d> tagPoses = new ArrayList<>();
-            for (int tagId : inputs[cameraIndex].tagIds) {
-                field.getTagPose(tagId).ifPresent(tagPoses::add);
+            var result = processor.process(i, camera, cameraInputs, consumer, now, params, precisionMode);
+            if (!camera.logOnly()) {
+                toFuse.addAll(result.accepted());
             }
 
-            List<Pose3d> accepted = new ArrayList<>();
-            List<Pose3d> rejected = new ArrayList<>();
-            for (PoseObservation observation : inputs[cameraIndex].poseObservations) {
-                if (!filter.accept(observation, field.getFieldLength(), field.getFieldWidth())) {
-                    rejected.add(observation.pose());
-                    continue;
-                }
-                accepted.add(observation.pose());
-                double[] stdDevs = filter.stdDevs(observation, cameraStdDevFactors[cameraIndex]);
-                consumer.addVisionMeasurement(
-                        observation.pose().toPose2d(),
-                        observation.timestamp(),
-                        VecBuilder.fill(stdDevs[0], stdDevs[1], stdDevs[2]));
+            List<Pose3d> tagPoses = tagPoses(cameraInputs);
+            List<Pose3d> accepted = result.accepted().stream().map(Measurement::pose).toList();
+            double[] stdDevs =
+                    result.accepted().stream().mapToDouble(Measurement::stdDevXY).toArray();
+            List<Rejection> rejections =
+                    result.rejected().stream().filter(r -> r.pose() != null).toList();
+            for (Rejection rejection : result.rejected()) {
+                rejectCounts.merge(rejection.reason(), 1, Integer::sum);
             }
 
-            String prefix = "Vision/Camera" + cameraIndex;
+            String prefix = "Vision/Camera" + i;
+            Logger.recordOutput(prefix + "/Name", camera.name());
+            Logger.recordOutput(prefix + "/LogOnly", camera.logOnly());
+            Logger.recordOutput(prefix + "/LatencySec", latency(cameraInputs, now));
             Logger.recordOutput(prefix + "/TagPoses", tagPoses.toArray(new Pose3d[0]));
-            Logger.recordOutput(prefix + "/RobotPosesAccepted", accepted.toArray(new Pose3d[0]));
-            Logger.recordOutput(prefix + "/RobotPosesRejected", rejected.toArray(new Pose3d[0]));
+            Logger.recordOutput(prefix + "/Accepted", accepted.toArray(new Pose3d[0]));
+            Logger.recordOutput(prefix + "/StdDevXY", stdDevs);
+            Logger.recordOutput(
+                    prefix + "/Rejected", rejections.stream().map(Rejection::pose).toArray(Pose3d[]::new));
+            Logger.recordOutput(
+                    prefix + "/RejectReasons",
+                    rejections.stream().map(r -> r.reason().name()).toArray(String[]::new));
+            Logger.recordOutput(
+                    prefix + "/RobotToCamera",
+                    new Pose3d(camera.robotToCamera().getTranslation(), camera.robotToCamera().getRotation()));
+
             allTagPoses.addAll(tagPoses);
             allAccepted.addAll(accepted);
-            allRejected.addAll(rejected);
+            rejections.forEach(r -> allRejected.add(r.pose()));
+        }
+
+        // Oldest first, so the estimator replays its history the fewest times.
+        toFuse.sort(Comparator.comparingDouble(Measurement::timestamp));
+        for (Measurement measurement : toFuse) {
+            consumer.addVisionMeasurement(
+                    measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
         }
 
         Logger.recordOutput("Vision/Summary/TagPoses", allTagPoses.toArray(new Pose3d[0]));
-        Logger.recordOutput("Vision/Summary/RobotPosesAccepted", allAccepted.toArray(new Pose3d[0]));
-        Logger.recordOutput("Vision/Summary/RobotPosesRejected", allRejected.toArray(new Pose3d[0]));
-        Logger.recordOutput("Vision/Summary/HasTarget", !allAccepted.isEmpty());
+        Logger.recordOutput("Vision/Summary/Accepted", allAccepted.toArray(new Pose3d[0]));
+        Logger.recordOutput("Vision/Summary/Rejected", allRejected.toArray(new Pose3d[0]));
+        Logger.recordOutput("Vision/Summary/FusedCount", toFuse.size());
+        Logger.recordOutput("Vision/Summary/PrecisionMode", precisionMode);
+        rejectCounts.forEach(
+                (reason, count) -> Logger.recordOutput("Vision/Summary/RejectCounts/" + reason.name(), count));
+    }
+
+    private List<Pose3d> tagPoses(VisionIOInputsAutoLogged cameraInputs) {
+        List<Pose3d> poses = new ArrayList<>();
+        for (TagObservation tag : cameraInputs.tags) {
+            field.getTagPose(tag.id()).ifPresent(poses::add);
+        }
+        for (int id : cameraInputs.robotPoseTagIds) {
+            field.getTagPose(id).ifPresent(poses::add);
+        }
+        return poses;
+    }
+
+    /** Now minus the newest frame's capture time, or NaN with no frames this loop. */
+    private static double latency(VisionIOInputsAutoLogged cameraInputs, double now) {
+        double newest = Double.NEGATIVE_INFINITY;
+        for (FrameObservation frame : cameraInputs.frames) {
+            newest = Math.max(newest, frame.timestamp());
+        }
+        for (RobotPoseObservation pose : cameraInputs.robotPoses) {
+            newest = Math.max(newest, pose.timestamp());
+        }
+        return Double.isInfinite(newest) ? Double.NaN : now - newest;
+    }
+
+    /**
+     * Checks a camera's CAD mount. Put the robot at a measured pose, square to a tag 1.5 to 2 m
+     * away, and run this in Utility mode. For 2 s it averages the camera's view of the tag, solves
+     * the mount, and logs it under {@code Vision/TransformCheck/<camera>} next to the CAD value,
+     * with the difference in centimeters and degrees. Accept CAD when it is under 1 cm and 1 degree.
+     *
+     * @param cameraIndex the camera to check
+     * @param tagId the tag in front of it
+     * @param measuredRobotPose where the robot really is (measured with tape)
+     */
+    public Command transformCheckCommand(
+            int cameraIndex, int tagId, Supplier<Pose2d> measuredRobotPose) {
+        List<Transform3d> samples = new ArrayList<>();
+        CameraConfig camera = cameras.get(cameraIndex);
+        String prefix = "Vision/TransformCheck/" + camera.name();
+        return Commands.sequence(
+                        Commands.runOnce(samples::clear),
+                        Commands.run(
+                                        () -> {
+                                            for (TagObservation tag : inputs[cameraIndex].tags) {
+                                                if (tag.id() == tagId) {
+                                                    samples.add(tag.bestCameraToTarget());
+                                                }
+                                            }
+                                        })
+                                .withTimeout(2.0),
+                        Commands.runOnce(
+                                () -> {
+                                    Optional<Pose3d> tagPose = field.getTagPose(tagId);
+                                    Logger.recordOutput(prefix + "/Samples", samples.size());
+                                    if (samples.isEmpty() || tagPose.isEmpty()) {
+                                        return;
+                                    }
+                                    Transform3d solved =
+                                            CameraTransformCheck.solveRobotToCamera(
+                                                    new Pose3d(measuredRobotPose.get()),
+                                                    tagPose.get(),
+                                                    CameraTransformCheck.average(samples));
+                                    Transform3d cad = camera.robotToCamera();
+                                    Logger.recordOutput(
+                                            prefix + "/Solved", new Pose3d(solved.getTranslation(), solved.getRotation()));
+                                    Logger.recordOutput(prefix + "/Cad", new Pose3d(cad.getTranslation(), cad.getRotation()));
+                                    Logger.recordOutput(
+                                            prefix + "/TranslationErrorCm",
+                                            100.0 * CameraTransformCheck.translationError(solved, cad));
+                                    Logger.recordOutput(
+                                            prefix + "/RotationErrorDeg",
+                                            Math.toDegrees(CameraTransformCheck.rotationError(solved, cad)));
+                                    Logger.recordOutput(prefix + "/SolvedMinusCad", cad.inverse().plus(solved));
+                                }))
+                .ignoringDisable(true)
+                .withName("VisionTransformCheck_" + camera.name());
     }
 }

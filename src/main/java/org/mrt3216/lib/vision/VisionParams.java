@@ -1,0 +1,58 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+/**
+ * Trust values and rejection limits for {@link VisionProcessor}. {@link Vision} publishes each one
+ * as a tunable number so they can be changed during practice, then frozen here per robot.
+ *
+ * <p>Position std dev is {@code k * d^2 / n}: {@code d} is the mean distance to the tags used and
+ * {@code n} the number of tags. Heading std dev is always infinite: the gyro owns heading.
+ *
+ * @param kMultiTag k for coprocessor multi-tag solves
+ * @param kSingleTag k for single-tag solves
+ * @param kPrecise k for single-tag solves in precision mode, on cameras that allow it
+ * @param kMegatag2 k for Limelight MegaTag 2
+ * @param maxHeadingErrorRad single-tag: reject if the chosen solve's yaw is further than this from
+ *     the gyro heading at that time
+ * @param fieldMarginMeters reject poses further than this outside the field
+ * @param maxZMeters reject poses further than this above or below the floor
+ * @param maxRollPitchRad reject poses tilted more than this
+ * @param maxAgeSecs reject frames older than this
+ * @param maxYawRateRadPerSec reject everything while turning faster than this (motion blur)
+ * @param maxAmbiguityWithoutHeading single-tag when no heading history exists yet (just after
+ *     boot): reject if ambiguity is above this
+ */
+public record VisionParams(
+        double kMultiTag,
+        double kSingleTag,
+        double kPrecise,
+        double kMegatag2,
+        double maxHeadingErrorRad,
+        double fieldMarginMeters,
+        double maxZMeters,
+        double maxRollPitchRad,
+        double maxAgeSecs,
+        double maxYawRateRadPerSec,
+        double maxAmbiguityWithoutHeading) {
+
+    /**
+     * Starting values: k from the 2026 Rebuilt baseline (0.02 at 1 m, one tag), limits from the
+     * 2027 vision review. Measure k per camera with the tuning procedure before trusting them.
+     */
+    public static VisionParams defaults() {
+        return new VisionParams(
+                0.02,
+                0.04,
+                0.01,
+                0.02,
+                Math.toRadians(10.0),
+                0.5,
+                0.25,
+                Math.toRadians(10.0),
+                0.3,
+                3.0,
+                0.2);
+    }
+}

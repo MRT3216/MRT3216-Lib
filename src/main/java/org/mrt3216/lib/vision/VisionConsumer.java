@@ -5,14 +5,31 @@
 
 package org.mrt3216.lib.vision;
 
+import java.util.Optional;
 import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 
-/** Anything that accepts vision pose measurements, normally the drive's pose estimator. */
-@FunctionalInterface
-public interface VisionConsumer {
+/**
+ * Where vision measurements go, normally the drive's pose estimator. It also tells vision the
+ * robot's heading history and turn rate, which the gyro owns.
+ */
+public interface VisionConsumer extends VisionProcessor.RobotHistory {
     void addVisionMeasurement(
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> visionMeasurementStdDevs);
+
+    /** Current robot heading on the field. */
+    Rotation2d getRotation();
+
+    @Override
+    default Optional<Rotation2d> headingAt(double timestampSeconds) {
+        return Optional.empty();
+    }
+
+    @Override
+    default double yawRateRadPerSec() {
+        return 0.0;
+    }
 }

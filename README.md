@@ -14,13 +14,27 @@ robot repo. Code that more than one robot would copy lives here.
 | Package | What it gives you |
 |---|---|
 | `drive` | `SwerveDrive` subsystem (AdvantageKit TalonFX swerve template), `SwerveConfig` built from Tuner X constants, real and sim module/gyro IO, 250 Hz odometry thread, `DriveCommands` (joystick drive, drive at angle, face a point, characterization) |
-| `vision` | `Vision` subsystem that takes any number of cameras, `VisionIOPhotonVision`, `VisionIOPhotonVisionSim`, `VisionIOLimelight`, `VisionFilter` (rejection rules and std devs) |
+| `vision` | `Vision` subsystem for any number of cameras; IOs for PhotonVision (real and sim) and Limelight that report raw camera data only; `VisionProcessor`, the unit-tested rules that accept or reject each pose and set its trust; `CameraTransformCheck` for proving a camera's CAD mount |
 | `auto` | `AutoSetup` (PathPlanner `AutoBuilder`, pathfinding, logged chooser), `DriveToPose` |
 | `mechanisms` | `MotorInputs` (log a YAMS motor as AdvantageKit inputs), `MechanismTelemetry` |
 | `util` | `AllianceFlipUtil`, `LoggedTunableNumber`, `ControllerUtil`, `GeometryUtil`, `EnergyTracker`, `PhoenixUtil` |
 
 Every subsystem follows the AdvantageKit IO pattern: hardware is read into an `@AutoLog` inputs
 object, and all decisions are made from those logged inputs, so a log replays exactly.
+
+## Vision rules in short
+
+- The gyro owns heading: vision never changes it (heading std dev is infinite).
+- Multi-tag poses are trusted by `k * d^2 / n`; single-tag poses pick whichever of the two
+  possible solutions matches the gyro, and are rejected if neither does.
+- Every rejected pose is logged with its reason (`Vision/Camera<i>/RejectReasons`), so a camera
+  whose poses are all thrown out is obvious in AdvantageScope.
+- A camera with `logOnly` set is processed and logged but never fused. Testy's Limelight starts
+  this way so it can be compared with PhotonVision against the same ground truth.
+- Every `k` and limit is a tunable number under `/Tuning/Vision` (with tuning mode on).
+
+The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
+the 2027 vision review doc.
 
 ## How robots use it
 

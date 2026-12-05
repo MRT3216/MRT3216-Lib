@@ -1,0 +1,434 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.mrt3216.lib.vision.VisionIO.FrameObservation;
+import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
+import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
+import org.mrt3216.lib.vision.VisionIO.TagObservation;
+import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
+import org.wpilib.fields.Field;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
+import org.wpilib.math.util.MathUtil;
+
+/**
+ * Turns one camera's logged observations into accepted measurements and rejections. Pure math: no
+ * hardware, no logging and no clock, so it is unit tested and replays exactly.
+ *
+ * <p>Rules (from the 2027 vision review):
+ *
+ * <ul>
+ *   <li>Multi-tag: robot pose = fieldToCamera * robotToCamera^-1, position std dev {@code
+ *       kMultiTag * d^2 / n} over the tags the solve used.
+ *   <li>Single tag: build the robot pose from both the best and the alternate tag solve and keep
+ *       the one whose yaw matches the gyro heading at the frame's time. Reject it if that is still
+ *       more than {@code maxHeadingErrorRad} off, or the tag is beyond the camera's range.
+ *   <li>Limelight MegaTag 2 is treated like multi-tag with {@code kMegatag2}; MegaTag 1 is logged
+ *       only.
+ *   <li>Heading std dev is always infinite. The gyro owns heading.
+ *   <li>Always reject: no tags, a tag outside the allowed set, off the field, off the floor,
+ *       tilted, stale or future timestamps, and turning too fast.
+ * </ul>
+ */
+public final class VisionProcessor {
+    /** Why an observation was rejected. Logged as text next to each rejected pose. */
+    public enum RejectReason {
+        NO_TAGS,
+        UNKNOWN_TAG,
+        TAG_NOT_ALLOWED,
+        TOO_OLD,
+        FUTURE_TIMESTAMP,
+        YAW_RATE,
+        TOO_FAR,
+        AMBIGUOUS,
+        HEADING_MISMATCH,
+        OUTSIDE_FIELD,
+        Z_ERROR,
+        ROLL_PITCH,
+        MEGATAG1_LOG_ONLY
+    }
+
+    /** Which rule produced a measurement. */
+    public enum SourceType {
+        MULTI_TAG,
+        SINGLE_TAG,
+        PRECISE_SINGLE_TAG,
+        MEGATAG_2
+    }
+
+    /** What the processor needs to know about the robot. */
+    public interface RobotHistory {
+        /** Robot heading on the field at a past time, if the history reaches back that far. */
+        Optional<Rotation2d> headingAt(double timestampSeconds);
+
+        /** Current yaw rate, rad/s. */
+        double yawRateRadPerSec();
+    }
+
+    /** An accepted pose, ready for the pose estimator. */
+    public record Measurement(
+            int cameraIndex,
+            double timestamp,
+            Pose3d pose,
+            double stdDevXY,
+            SourceType type,
+            int tagCount,
+            double averageTagDistance) {
+        /** Std devs {x, y, theta}; theta is infinite so vision never moves the heading. */
+        public Matrix<N3, N1> stdDevs() {
+            return VecBuilder.fill(stdDevXY, stdDevXY, Double.POSITIVE_INFINITY);
+        }
+    }
+
+    /** A rejected pose and why. {@code pose} is null when no pose could be built. */
+    public record Rejection(int cameraIndex, double timestamp, Pose3d pose, RejectReason reason) {}
+
+    /** Everything one camera produced in one loop. */
+    public record Result(List<Measurement> accepted, List<Rejection> rejected) {}
+
+    /** Future timestamps within this much of now are clock jitter, not errors. */
+    private static final double FUTURE_TOLERANCE_SECS = 0.02;
+
+    private final Field field;
+    private final Set<Integer> allowedTags;
+
+    /**
+     * @param field tag layout and field size
+     * @param allowedTags tag IDs that may be used for pose; empty allows every tag on the field
+     */
+    public VisionProcessor(Field field, Set<Integer> allowedTags) {
+        this.field = field;
+        this.allowedTags = Set.copyOf(allowedTags);
+    }
+
+    /**
+     * Processes one camera's inputs from one loop.
+     *
+     * @param cameraIndex index used in logs
+     * @param camera the camera's config
+     * @param inputs the camera's logged inputs
+     * @param robot heading history and yaw rate
+     * @param now current time, seconds, same time base as the observations
+     * @param params trust values and limits
+     * @param precisionMode whether a command asked for precision mode
+     */
+    public Result process(
+            int cameraIndex,
+            CameraConfig camera,
+            VisionIOInputs inputs,
+            RobotHistory robot,
+            double now,
+            VisionParams params,
+            boolean precisionMode) {
+        List<Measurement> accepted = new ArrayList<>();
+        List<Rejection> rejected = new ArrayList<>();
+        if (!camera.usedForPose()) {
+            return new Result(accepted, rejected);
+        }
+        double yawRate = robot.yawRateRadPerSec();
+
+        // PhotonVision frames
+        for (int frameIndex = 0; frameIndex < inputs.frames.length; frameIndex++) {
+            FrameObservation frame = inputs.frames[frameIndex];
+            List<TagObservation> frameTags = new ArrayList<>();
+            for (TagObservation tag : inputs.tags) {
+                if (tag.frameIndex() == frameIndex) {
+                    frameTags.add(tag);
+                }
+            }
+            if (frame.hasMultitag()) {
+                processMultiTag(
+                        cameraIndex, camera, frame, frameTags, now, yawRate, params, accepted, rejected);
+            } else {
+                processSingleTag(
+                        cameraIndex,
+                        camera,
+                        frame,
+                        frameTags,
+                        robot,
+                        now,
+                        yawRate,
+                        params,
+                        precisionMode,
+                        accepted,
+                        rejected);
+            }
+        }
+
+        // Camera-solved robot poses (Limelight)
+        for (RobotPoseObservation observation : inputs.robotPoses) {
+            processRobotPose(
+                    cameraIndex, camera, observation, inputs, now, yawRate, params, accepted, rejected);
+        }
+        return new Result(accepted, rejected);
+    }
+
+    private void processMultiTag(
+            int cameraIndex,
+            CameraConfig camera,
+            FrameObservation frame,
+            List<TagObservation> frameTags,
+            double now,
+            double yawRate,
+            VisionParams params,
+            List<Measurement> accepted,
+            List<Rejection> rejected) {
+        Pose3d pose = toPose(frame.fieldToCamera().plus(camera.robotToCamera().inverse()));
+
+        // Trust comes from the tags the solve actually used, not every tag in view.
+        List<TagObservation> used = frameTags.stream().filter(TagObservation::usedInMultitag).toList();
+        if (used.isEmpty()) {
+            used = frameTags;
+        }
+        RejectReason reason = checkFrame(frame.timestamp(), now, yawRate, params);
+        if (reason == null && used.isEmpty()) {
+            reason = RejectReason.NO_TAGS;
+        }
+        if (reason == null) {
+            for (TagObservation tag : used) {
+                reason = checkTag(tag.id());
+                if (reason != null) {
+                    break;
+                }
+            }
+        }
+        if (reason == null) {
+            reason = checkPose(pose, params);
+        }
+        if (reason != null) {
+            rejected.add(new Rejection(cameraIndex, frame.timestamp(), pose, reason));
+            return;
+        }
+        double averageDistance =
+                used.stream()
+                        .mapToDouble(tag -> tag.bestCameraToTarget().getTranslation().getNorm())
+                        .average()
+                        .orElse(0.0);
+        double stdDev =
+                params.kMultiTag()
+                        * averageDistance
+                        * averageDistance
+                        / used.size()
+                        * camera.stdDevFactor();
+        accepted.add(
+                new Measurement(
+                        cameraIndex,
+                        frame.timestamp(),
+                        pose,
+                        stdDev,
+                        SourceType.MULTI_TAG,
+                        used.size(),
+                        averageDistance));
+    }
+
+    private void processSingleTag(
+            int cameraIndex,
+            CameraConfig camera,
+            FrameObservation frame,
+            List<TagObservation> frameTags,
+            RobotHistory robot,
+            double now,
+            double yawRate,
+            VisionParams params,
+            boolean precisionMode,
+            List<Measurement> accepted,
+            List<Rejection> rejected) {
+        double timestamp = frame.timestamp();
+        if (frameTags.isEmpty()) {
+            rejected.add(new Rejection(cameraIndex, timestamp, null, RejectReason.NO_TAGS));
+            return;
+        }
+
+        // Use the clearest usable tag in the frame.
+        TagObservation tag = null;
+        RejectReason tagReason = null;
+        for (TagObservation candidate : frameTags) {
+            RejectReason reason = checkTag(candidate.id());
+            if (reason != null) {
+                tagReason = reason;
+            } else if (tag == null || candidate.ambiguity() < tag.ambiguity()) {
+                tag = candidate;
+            }
+        }
+        if (tag == null) {
+            rejected.add(new Rejection(cameraIndex, timestamp, null, tagReason));
+            return;
+        }
+
+        Pose3d tagPose = field.getTagPose(tag.id()).orElseThrow();
+        Pose3d best = robotPoseFromTag(tagPose, tag.bestCameraToTarget(), camera.robotToCamera());
+        double distance = tag.bestCameraToTarget().getTranslation().getNorm();
+
+        RejectReason reason = checkFrame(timestamp, now, yawRate, params);
+        if (reason == null && distance > camera.maxSingleTagDistanceMeters()) {
+            reason = RejectReason.TOO_FAR;
+        }
+        if (reason != null) {
+            rejected.add(new Rejection(cameraIndex, timestamp, best, reason));
+            return;
+        }
+
+        // Pick between the two solutions with the gyro.
+        Pose3d chosen = best;
+        Optional<Rotation2d> heading = robot.headingAt(timestamp);
+        if (heading.isPresent()) {
+            double bestError = yawError(best, heading.get());
+            if (!isZero(tag.altCameraToTarget())) {
+                Pose3d alt = robotPoseFromTag(tagPose, tag.altCameraToTarget(), camera.robotToCamera());
+                double altError = yawError(alt, heading.get());
+                if (altError < bestError) {
+                    chosen = alt;
+                    bestError = altError;
+                    distance = tag.altCameraToTarget().getTranslation().getNorm();
+                }
+            }
+            if (bestError > params.maxHeadingErrorRad()) {
+                rejected.add(new Rejection(cameraIndex, timestamp, chosen, RejectReason.HEADING_MISMATCH));
+                return;
+            }
+        } else if (tag.ambiguity() > params.maxAmbiguityWithoutHeading()) {
+            rejected.add(new Rejection(cameraIndex, timestamp, best, RejectReason.AMBIGUOUS));
+            return;
+        }
+
+        reason = checkPose(chosen, params);
+        if (reason != null) {
+            rejected.add(new Rejection(cameraIndex, timestamp, chosen, reason));
+            return;
+        }
+
+        boolean precise = precisionMode && camera.allowConstrained();
+        double k = precise ? params.kPrecise() : params.kSingleTag();
+        accepted.add(
+                new Measurement(
+                        cameraIndex,
+                        timestamp,
+                        chosen,
+                        k * distance * distance * camera.stdDevFactor(),
+                        precise ? SourceType.PRECISE_SINGLE_TAG : SourceType.SINGLE_TAG,
+                        1,
+                        distance));
+    }
+
+    private void processRobotPose(
+            int cameraIndex,
+            CameraConfig camera,
+            RobotPoseObservation observation,
+            VisionIOInputs inputs,
+            double now,
+            double yawRate,
+            VisionParams params,
+            List<Measurement> accepted,
+            List<Rejection> rejected) {
+        double timestamp = observation.timestamp();
+        Pose3d pose = observation.robotPose();
+        RejectReason reason = null;
+        if (observation.type() == RobotPoseType.MEGATAG_1) {
+            reason = RejectReason.MEGATAG1_LOG_ONLY;
+        } else if (observation.tagCount() <= 0) {
+            reason = RejectReason.NO_TAGS;
+        } else {
+            reason = checkFrame(timestamp, now, yawRate, params);
+        }
+        for (int i = 0; reason == null && i < observation.tagCount(); i++) {
+            int index = observation.firstTagIndex() + i;
+            if (index < inputs.robotPoseTagIds.length) {
+                reason = checkTag(inputs.robotPoseTagIds[index]);
+            }
+        }
+        if (reason == null) {
+            reason = checkPose(pose, params);
+        }
+        if (reason != null) {
+            rejected.add(new Rejection(cameraIndex, timestamp, observation.tagCount() > 0 ? pose : null, reason));
+            return;
+        }
+        double distance = observation.averageTagDistance();
+        accepted.add(
+                new Measurement(
+                        cameraIndex,
+                        timestamp,
+                        pose,
+                        params.kMegatag2()
+                                * distance
+                                * distance
+                                / observation.tagCount()
+                                * camera.stdDevFactor(),
+                        SourceType.MEGATAG_2,
+                        observation.tagCount(),
+                        distance));
+    }
+
+    /** Timing and motion checks that apply to a whole frame. */
+    private static RejectReason checkFrame(
+            double timestamp, double now, double yawRate, VisionParams params) {
+        if (timestamp > now + FUTURE_TOLERANCE_SECS) {
+            return RejectReason.FUTURE_TIMESTAMP;
+        }
+        if (now - timestamp > params.maxAgeSecs()) {
+            return RejectReason.TOO_OLD;
+        }
+        if (Math.abs(yawRate) > params.maxYawRateRadPerSec()) {
+            return RejectReason.YAW_RATE;
+        }
+        return null;
+    }
+
+    private RejectReason checkTag(int id) {
+        if (field.getTagPose(id).isEmpty()) {
+            return RejectReason.UNKNOWN_TAG;
+        }
+        if (!allowedTags.isEmpty() && !allowedTags.contains(id)) {
+            return RejectReason.TAG_NOT_ALLOWED;
+        }
+        return null;
+    }
+
+    /** Checks that a robot pose is physically possible. */
+    private RejectReason checkPose(Pose3d pose, VisionParams params) {
+        double margin = params.fieldMarginMeters();
+        if (pose.getX() < -margin
+                || pose.getX() > field.getFieldLength() + margin
+                || pose.getY() < -margin
+                || pose.getY() > field.getFieldWidth() + margin) {
+            return RejectReason.OUTSIDE_FIELD;
+        }
+        if (Math.abs(pose.getZ()) > params.maxZMeters()) {
+            return RejectReason.Z_ERROR;
+        }
+        if (Math.abs(pose.getRotation().getX()) > params.maxRollPitchRad()
+                || Math.abs(pose.getRotation().getY()) > params.maxRollPitchRad()) {
+            return RejectReason.ROLL_PITCH;
+        }
+        return null;
+    }
+
+    /** Robot pose from a tag's field pose, the camera-to-tag solve and the camera mount. */
+    static Pose3d robotPoseFromTag(
+            Pose3d tagPose, Transform3d cameraToTarget, Transform3d robotToCamera) {
+        return tagPose.transformBy(cameraToTarget.inverse()).transformBy(robotToCamera.inverse());
+    }
+
+    private static Pose3d toPose(Transform3d fieldToRobot) {
+        return new Pose3d(fieldToRobot.getTranslation(), fieldToRobot.getRotation());
+    }
+
+    private static double yawError(Pose3d pose, Rotation2d heading) {
+        return Math.abs(MathUtil.angleModulus(pose.getRotation().getZ() - heading.getRadians()));
+    }
+
+    private static boolean isZero(Transform3d transform) {
+        return transform == null || transform.getTranslation().getNorm() < 1e-9;
+    }
+}

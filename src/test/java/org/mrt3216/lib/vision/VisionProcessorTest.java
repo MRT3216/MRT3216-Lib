@@ -1,0 +1,250 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.vision.VisionIO.FrameObservation;
+import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
+import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
+import org.mrt3216.lib.vision.VisionIO.TagObservation;
+import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
+import org.mrt3216.lib.vision.VisionProcessor.RejectReason;
+import org.mrt3216.lib.vision.VisionProcessor.Result;
+import org.mrt3216.lib.vision.VisionProcessor.RobotHistory;
+import org.mrt3216.lib.vision.VisionProcessor.SourceType;
+import org.wpilib.fields.Field;
+import org.wpilib.fields.FieldTag;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation3d;
+
+class VisionProcessorTest {
+    private static final double NOW = 10.0;
+    private static final double EPS = 1e-6;
+
+    /** Tag 1 at x = 8 m facing back toward lower x. */
+    private static final Pose3d TAG_1 = new Pose3d(8.0, 4.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI));
+
+    private static final Field FIELD =
+            new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", List.of(new FieldTag(1, TAG_1)));
+
+    /** Camera 0.3 m forward and 0.2 m up, level, facing forward. */
+    private static final Transform3d ROBOT_TO_CAMERA =
+            new Transform3d(new Translation3d(0.3, 0.0, 0.2), Rotation3d.ZERO);
+
+    private static final CameraConfig CAMERA = new CameraConfig("Test", ROBOT_TO_CAMERA);
+
+    /** The robot's true pose: 2.3 m from the tag's x, facing it. */
+    private static final Pose3d ROBOT = new Pose3d(5.7, 4.0, 0.0, Rotation3d.ZERO);
+
+    private static RobotHistory history(Rotation2d heading, double yawRate) {
+        return new RobotHistory() {
+            @Override
+            public Optional<Rotation2d> headingAt(double timestampSeconds) {
+                return Optional.ofNullable(heading);
+            }
+
+            @Override
+            public double yawRateRadPerSec() {
+                return yawRate;
+            }
+        };
+    }
+
+    private static final RobotHistory STILL_FACING_TAG = history(Rotation2d.ZERO, 0.0);
+
+    /** What the camera would measure from a given robot pose. */
+    private static Transform3d cameraToTag(Pose3d robot) {
+        Pose3d camera = robot.transformBy(ROBOT_TO_CAMERA);
+        return new Transform3d(camera, TAG_1);
+    }
+
+    private static Transform3d fieldToCamera(Pose3d robot) {
+        Pose3d camera = robot.transformBy(ROBOT_TO_CAMERA);
+        return new Transform3d(camera.getTranslation(), camera.getRotation());
+    }
+
+    private static VisionIOInputs multiTagFrame(Pose3d robot, double timestamp) {
+        VisionIOInputs inputs = new VisionIOInputs();
+        inputs.frames =
+                new FrameObservation[] {new FrameObservation(timestamp, true, fieldToCamera(robot), 0.3)};
+        inputs.tags =
+                new TagObservation[] {
+                    new TagObservation(0, 1, cameraToTag(robot), cameraToTag(robot), 0.1, true)
+                };
+        return inputs;
+    }
+
+    private static VisionIOInputs singleTagFrame(Transform3d best, Transform3d alt, double ambiguity) {
+        VisionIOInputs inputs = new VisionIOInputs();
+        inputs.frames =
+                new FrameObservation[] {new FrameObservation(NOW - 0.05, false, Transform3d.ZERO, 0.0)};
+        inputs.tags = new TagObservation[] {new TagObservation(0, 1, best, alt, ambiguity, false)};
+        return inputs;
+    }
+
+    private static Result process(VisionIOInputs inputs, RobotHistory robot) {
+        return new VisionProcessor(FIELD, Set.of())
+                .process(0, CAMERA, inputs, robot, NOW, VisionParams.defaults(), false);
+    }
+
+    private static void assertRejected(Result result, RejectReason reason) {
+        assertEquals(0, result.accepted().size(), "expected no accepted poses");
+        assertEquals(1, result.rejected().size());
+        assertEquals(reason, result.rejected().get(0).reason());
+    }
+
+    @Test
+    void multiTagRecoversRobotPoseAndScalesTrustWithDistance() {
+        Result result = process(multiTagFrame(ROBOT, NOW - 0.05), STILL_FACING_TAG);
+
+        assertEquals(1, result.accepted().size());
+        var measurement = result.accepted().get(0);
+        assertEquals(ROBOT.getX(), measurement.pose().getX(), EPS);
+        assertEquals(ROBOT.getY(), measurement.pose().getY(), EPS);
+        assertEquals(SourceType.MULTI_TAG, measurement.type());
+
+        double distance = cameraToTag(ROBOT).getTranslation().getNorm();
+        assertEquals(0.02 * distance * distance, measurement.stdDevXY(), EPS);
+        assertEquals(Double.POSITIVE_INFINITY, measurement.stdDevs().get(2, 0));
+    }
+
+    @Test
+    void singleTagPicksTheSolutionThatMatchesTheGyro() {
+        // The "best" solve is the mirror image: it puts the robot turned 30 degrees.
+        Pose3d wrong = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Result result = process(singleTagFrame(cameraToTag(wrong), cameraToTag(ROBOT), 0.4), STILL_FACING_TAG);
+
+        assertEquals(1, result.accepted().size());
+        var measurement = result.accepted().get(0);
+        assertEquals(0.0, measurement.pose().getRotation().getZ(), EPS);
+        assertEquals(SourceType.SINGLE_TAG, measurement.type());
+        double distance = cameraToTag(ROBOT).getTranslation().getNorm();
+        assertEquals(0.04 * distance * distance, measurement.stdDevXY(), EPS);
+    }
+
+    @Test
+    void singleTagRejectedWhenNeitherSolutionMatchesTheGyro() {
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Result result = process(singleTagFrame(cameraToTag(turned), cameraToTag(turned), 0.1), STILL_FACING_TAG);
+        assertRejected(result, RejectReason.HEADING_MISMATCH);
+    }
+
+    @Test
+    void singleTagWithoutHeadingHistoryNeedsLowAmbiguity() {
+        RobotHistory noHistory = history(null, 0.0);
+        assertRejected(
+                process(singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.5), noHistory),
+                RejectReason.AMBIGUOUS);
+        assertEquals(
+                1,
+                process(singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.05), noHistory)
+                        .accepted()
+                        .size());
+    }
+
+    @Test
+    void singleTagBeyondCameraRangeIsRejected() {
+        Pose3d far = new Pose3d(2.0, 4.0, 0.0, Rotation3d.ZERO);
+        Result result = process(singleTagFrame(cameraToTag(far), cameraToTag(far), 0.1), STILL_FACING_TAG);
+        assertRejected(result, RejectReason.TOO_FAR);
+    }
+
+    @Test
+    void precisionModeTightensSingleTagTrustOnAllowedCameras() {
+        CameraConfig precise = CAMERA.withAllowConstrained(true);
+        Result result =
+                new VisionProcessor(FIELD, Set.of())
+                        .process(
+                                0,
+                                precise,
+                                singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.1),
+                                STILL_FACING_TAG,
+                                NOW,
+                                VisionParams.defaults(),
+                                true);
+        assertEquals(SourceType.PRECISE_SINGLE_TAG, result.accepted().get(0).type());
+    }
+
+    @Test
+    void staleAndFutureFramesAreRejected() {
+        assertRejected(process(multiTagFrame(ROBOT, NOW - 1.0), STILL_FACING_TAG), RejectReason.TOO_OLD);
+        assertRejected(
+                process(multiTagFrame(ROBOT, NOW + 1.0), STILL_FACING_TAG), RejectReason.FUTURE_TIMESTAMP);
+    }
+
+    @Test
+    void fastTurnsAreRejected() {
+        assertRejected(
+                process(multiTagFrame(ROBOT, NOW - 0.05), history(Rotation2d.ZERO, 5.0)),
+                RejectReason.YAW_RATE);
+    }
+
+    @Test
+    void impossiblePosesAreRejected() {
+        Pose3d offField = new Pose3d(-2.0, 4.0, 0.0, Rotation3d.ZERO);
+        assertRejected(process(multiTagFrame(offField, NOW - 0.05), STILL_FACING_TAG), RejectReason.OUTSIDE_FIELD);
+
+        Pose3d flying = new Pose3d(5.7, 4.0, 1.0, Rotation3d.ZERO);
+        assertRejected(process(multiTagFrame(flying, NOW - 0.05), STILL_FACING_TAG), RejectReason.Z_ERROR);
+
+        Pose3d tipped = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, Math.toRadians(20.0), 0.0));
+        assertRejected(process(multiTagFrame(tipped, NOW - 0.05), STILL_FACING_TAG), RejectReason.ROLL_PITCH);
+    }
+
+    @Test
+    void tagsOutsideTheAllowedSetAreRejected() {
+        Result result =
+                new VisionProcessor(FIELD, Set.of(2))
+                        .process(
+                                0,
+                                CAMERA,
+                                multiTagFrame(ROBOT, NOW - 0.05),
+                                STILL_FACING_TAG,
+                                NOW,
+                                VisionParams.defaults(),
+                                false);
+        assertRejected(result, RejectReason.TAG_NOT_ALLOWED);
+    }
+
+    @Test
+    void megatag1IsLogOnlyAndMegatag2IsFused() {
+        VisionIOInputs inputs = new VisionIOInputs();
+        inputs.robotPoses =
+                new RobotPoseObservation[] {
+                    new RobotPoseObservation(NOW - 0.05, ROBOT, 1, 2.0, RobotPoseType.MEGATAG_1, 0),
+                    new RobotPoseObservation(NOW - 0.05, ROBOT, 1, 2.0, RobotPoseType.MEGATAG_2, 1)
+                };
+        inputs.robotPoseTagIds = new int[] {1, 1};
+
+        Result result = process(inputs, STILL_FACING_TAG);
+        assertEquals(1, result.accepted().size());
+        assertEquals(SourceType.MEGATAG_2, result.accepted().get(0).type());
+        assertEquals(0.02 * 4.0, result.accepted().get(0).stdDevXY(), EPS);
+        assertEquals(RejectReason.MEGATAG1_LOG_ONLY, result.rejected().get(0).reason());
+    }
+
+    @Test
+    void objectCamerasAreIgnored() {
+        Result result =
+                new VisionProcessor(FIELD, Set.of())
+                        .process(
+                                0,
+                                CAMERA.withRole(CameraConfig.Role.OBJECT),
+                                multiTagFrame(ROBOT, NOW - 0.05),
+                                STILL_FACING_TAG,
+                                NOW,
+                                VisionParams.defaults(),
+                                false);
+        assertTrue(result.accepted().isEmpty() && result.rejected().isEmpty());
+    }
+}

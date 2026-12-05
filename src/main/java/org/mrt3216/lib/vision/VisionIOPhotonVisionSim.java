@@ -25,12 +25,12 @@ public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
     private final Supplier<Pose2d> poseSupplier;
 
     /**
-     * @param camera camera name and mounting
+     * @param camera camera name and mounting (the mount places the simulated camera)
      * @param field AprilTag layout
      * @param poseSupplier the simulated robot's true pose (from the drive sim)
      */
     public VisionIOPhotonVisionSim(CameraConfig camera, Field field, Supplier<Pose2d> poseSupplier) {
-        super(camera, field);
+        super(camera);
         this.poseSupplier = poseSupplier;
 
         if (visionSim == null) {
@@ -43,7 +43,7 @@ public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
                 new SimCameraProperties().setCalibration(320, 240, Rotation2d.fromDegrees(80));
         PhotonCameraSim cameraSim = new PhotonCameraSim(this.camera, properties, field);
         cameraSim.enableDrawWireframe(false);
-        visionSim.addCamera(cameraSim, robotToCamera);
+        visionSim.addCamera(cameraSim, camera.robotToCamera());
     }
 
     @Override

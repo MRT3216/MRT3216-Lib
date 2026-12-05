@@ -6,13 +6,11 @@
 package org.mrt3216.lib.vision;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.function.Supplier;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.util.Units;
 import org.wpilib.networktables.DoubleArrayPublisher;
 import org.wpilib.networktables.DoubleArraySubscriber;
@@ -23,37 +21,68 @@ import org.wpilib.networktables.TimestampedDoubleArray;
 import org.wpilib.system.RobotController;
 
 /**
- * Camera IO for a Limelight, read straight from NetworkTables (no LimelightLib needed). Reports
- * both MegaTag 1 and MegaTag 2 poses; {@link VisionFilter} trusts MegaTag 2 for position only.
+ * Camera IO for a Limelight, read straight from NetworkTables (no LimelightLib needed).
  *
- * <p>Run it alongside PhotonVision cameras to compare them: each camera's accepted poses are logged
- * separately under {@code Vision/CameraN}.
+ * <p>Every loop it sends the robot heading and turn rate (needed for MegaTag 2), and on startup it
+ * pushes the camera mount from {@link CameraConfig#robotToCamera()}, so the code is the one place
+ * the mount is set. It reports MegaTag 1 and MegaTag 2 robot poses; {@link VisionProcessor} logs
+ * MegaTag 1 only and treats MegaTag 2 like any other pose source.
  */
 public class VisionIOLimelight implements VisionIO {
     private static final long CONNECTED_TIMEOUT_NANOS = 250_000_000L;
+    /** Values per tag in the raw-fiducial part of a botpose array. */
+    private static final int VALUES_PER_TAG = 7;
 
-    private final Supplier<Rotation2d> rotationSupplier;
     private final DoubleArrayPublisher orientationPublisher;
+    private final DoubleArrayPublisher cameraPosePublisher;
+    private final double[] cameraPose;
     private final DoubleSubscriber latencySubscriber;
     private final DoubleSubscriber txSubscriber;
     private final DoubleSubscriber tySubscriber;
     private final DoubleArraySubscriber megatag1Subscriber;
     private final DoubleArraySubscriber megatag2Subscriber;
 
-    /**
-     * @param name the Limelight's hostname, e.g. {@code "limelight"}
-     * @param rotationSupplier robot heading, sent to the Limelight for MegaTag 2
-     */
-    public VisionIOLimelight(String name, Supplier<Rotation2d> rotationSupplier) {
-        NetworkTable table = NetworkTableInstance.getDefault().getTable(name);
-        this.rotationSupplier = rotationSupplier;
+    /** @param camera the Limelight; {@code name} is its hostname, e.g. {@code "limelight"} */
+    public VisionIOLimelight(CameraConfig camera) {
+        NetworkTable table = NetworkTableInstance.getDefault().getTable(camera.name());
         orientationPublisher = table.getDoubleArrayTopic("robot_orientation_set").publish();
+        cameraPosePublisher = table.getDoubleArrayTopic("camerapose_robotspace_set").publish();
+        cameraPose = limelightCameraPose(camera.robotToCamera());
         latencySubscriber = table.getDoubleTopic("tl").subscribe(0.0);
         txSubscriber = table.getDoubleTopic("tx").subscribe(0.0);
         tySubscriber = table.getDoubleTopic("ty").subscribe(0.0);
         megatag1Subscriber = table.getDoubleArrayTopic("botpose_wpiblue").subscribe(new double[] {});
         megatag2Subscriber =
                 table.getDoubleArrayTopic("botpose_orb_wpiblue").subscribe(new double[] {});
+    }
+
+    /**
+     * Converts a WPILib robot-to-camera transform to the Limelight's {@code [forward, side, up,
+     * roll, pitch, yaw]} (meters and degrees). WPILib pitch is positive pointing down; the Limelight
+     * UI shows an upward tilt as positive pitch, so the sign flips. Check the mount the Limelight UI
+     * shows after the first boot matches CAD.
+     */
+    static double[] limelightCameraPose(Transform3d robotToCamera) {
+        Rotation3d rotation = robotToCamera.getRotation();
+        return new double[] {
+            robotToCamera.getX(),
+            robotToCamera.getY(),
+            robotToCamera.getZ(),
+            Units.radiansToDegrees(rotation.getX()),
+            -Units.radiansToDegrees(rotation.getY()),
+            Units.radiansToDegrees(rotation.getZ())
+        };
+    }
+
+    @Override
+    public void setRobotOrientation(Rotation2d heading, double yawRateRadPerSec) {
+        // [yaw, yawRate, pitch, pitchRate, roll, rollRate] in degrees and degrees per second
+        orientationPublisher.accept(
+                new double[] {
+                    heading.getDegrees(), Units.radiansToDegrees(yawRateRadPerSec), 0.0, 0.0, 0.0, 0.0
+                });
+        // Re-sent every loop so a rebooted Limelight picks the mount up again.
+        cameraPosePublisher.accept(cameraPose);
     }
 
     @Override
@@ -67,45 +96,42 @@ public class VisionIOLimelight implements VisionIO {
                 new TargetObservation(
                         Rotation2d.fromDegrees(txSubscriber.get()), Rotation2d.fromDegrees(tySubscriber.get()));
 
-        // MegaTag 2 needs the robot heading every loop
-        orientationPublisher.accept(
-                new double[] {rotationSupplier.get().getDegrees(), 0.0, 0.0, 0.0, 0.0, 0.0});
+        List<RobotPoseObservation> poses = new ArrayList<>();
+        List<Integer> tagIds = new ArrayList<>();
+        readSamples(megatag1Subscriber, RobotPoseType.MEGATAG_1, poses, tagIds);
+        readSamples(megatag2Subscriber, RobotPoseType.MEGATAG_2, poses, tagIds);
 
-        Set<Integer> tagIds = new HashSet<>();
-        List<PoseObservation> poseObservations = new ArrayList<>();
-        readSamples(megatag1Subscriber, PoseObservationType.MEGATAG_1, tagIds, poseObservations);
-        readSamples(megatag2Subscriber, PoseObservationType.MEGATAG_2, tagIds, poseObservations);
-
-        inputs.poseObservations = poseObservations.toArray(new PoseObservation[0]);
-        inputs.tagIds = tagIds.stream().mapToInt(Integer::intValue).toArray();
+        inputs.frames = new FrameObservation[0];
+        inputs.tags = new TagObservation[0];
+        inputs.robotPoses = poses.toArray(new RobotPoseObservation[0]);
+        inputs.robotPoseTagIds = tagIds.stream().mapToInt(Integer::intValue).toArray();
     }
 
     private static void readSamples(
             DoubleArraySubscriber subscriber,
-            PoseObservationType type,
-            Set<Integer> tagIds,
-            List<PoseObservation> poseObservations) {
+            RobotPoseType type,
+            List<RobotPoseObservation> poses,
+            List<Integer> tagIds) {
         for (TimestampedDoubleArray sample : subscriber.readQueue()) {
             double[] value = sample.value;
             if (value.length < 11) {
                 continue;
             }
-            for (int i = 11; i < value.length; i += 7) {
+            int firstTagIndex = tagIds.size();
+            int tagCount = 0;
+            for (int i = 11; i + VALUES_PER_TAG <= value.length; i += VALUES_PER_TAG) {
                 tagIds.add((int) value[i]);
+                tagCount++;
             }
-            // Ambiguity of the first tag applies to MegaTag 1 single-tag poses; MegaTag 2 is already
-            // disambiguated by the heading.
-            double ambiguity =
-                    type == PoseObservationType.MEGATAG_1 && value.length >= 18 ? value[17] : 0.0;
-            poseObservations.add(
-                    new PoseObservation(
+            poses.add(
+                    new RobotPoseObservation(
                             // Publish time (ns) minus pipeline latency (ms)
                             sample.timestamp * 1.0e-9 - value[6] * 1.0e-3,
                             parsePose(value),
-                            ambiguity,
-                            (int) value[7],
+                            tagCount,
                             value[9],
-                            type));
+                            type,
+                            firstTagIndex));
         }
     }
 
