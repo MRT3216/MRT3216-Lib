@@ -234,6 +234,28 @@ class VisionProcessorTest {
     }
 
     @Test
+    void closeTagsNeverClaimBetterThanTheStdDevFloor() {
+        // 0.5 m from the tag: k * d^2 would be about 5 mm.
+        Pose3d close = new Pose3d(7.2, 4.0, 0.0, Rotation3d.ZERO);
+        Result result = process(multiTagFrame(close, NOW - 0.05), STILL_FACING_TAG);
+
+        assertEquals(1, result.accepted().size());
+        assertEquals(VisionParams.defaults().minStdDevMeters(), result.accepted().get(0).stdDevXY(), EPS);
+    }
+
+    @Test
+    void stdDevFloorAlsoCoversAMissingDistance() {
+        assertEquals(
+                VisionParams.defaults().minStdDevMeters(),
+                VisionProcessor.stdDevXY(0.02, 0.0, 1, CAMERA, VisionParams.defaults()),
+                EPS);
+        assertEquals(
+                0.02 * 9.0 / 2.0,
+                VisionProcessor.stdDevXY(0.02, 3.0, 2, CAMERA, VisionParams.defaults()),
+                EPS);
+    }
+
+    @Test
     void objectCamerasAreIgnored() {
         Result result =
                 new VisionProcessor(FIELD, Set.of())

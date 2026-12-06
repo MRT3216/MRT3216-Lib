@@ -43,8 +43,16 @@ import org.wpilib.util.Alert;
  * <p>Logged per camera under {@code Vision/Camera<i>}: Connected, LatencySec, TagPoses, Accepted,
  * Rejected, RejectReasons (parallel to Rejected), StdDevXY (parallel to Accepted) and
  * RobotToCamera. {@code Vision/Summary} has the totals and a count per reject reason.
+ *
+ * <p>It also compares the robot's heading with the heading multi-tag solves give ({@link
+ * HeadingCheck}), logged under {@code Vision/HeadingCheck}, and raises an alert when they disagree
+ * by more than {@link #HEADING_MISMATCH_LIMIT_DEG}: vision never corrects heading, so a robot that
+ * booted facing the wrong way is otherwise only noticed when field-relative driving goes wrong.
  */
 public class Vision extends SubsystemBase {
+    /** Heading disagreement with multi-tag vision that raises the alert, degrees. */
+    public static final double HEADING_MISMATCH_LIMIT_DEG = 5.0;
+
     private final VisionConsumer consumer;
     private final Field field;
     private final List<CameraConfig> cameras;
@@ -52,6 +60,9 @@ public class Vision extends SubsystemBase {
     private final VisionIOInputsAutoLogged[] inputs;
     private final Alert[] disconnectedAlerts;
     private final VisionProcessor processor;
+    private final HeadingCheck headingCheck = HeadingCheck.defaults();
+    private final Alert headingMismatchAlert =
+            new Alert("Vision/HeadingMismatch", "", Alert.Level.HIGH);
 
     private final LoggedTunableNumber kMultiTag;
     private final LoggedTunableNumber kSingleTag;
@@ -64,6 +75,7 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxAge;
     private final LoggedTunableNumber maxYawRate;
     private final LoggedTunableNumber maxAmbiguityWithoutHeading;
+    private final LoggedTunableNumber minStdDev;
 
     private boolean precisionMode = false;
 
@@ -108,6 +120,7 @@ public class Vision extends SubsystemBase {
         maxAmbiguityWithoutHeading =
                 new LoggedTunableNumber(
                         "Vision/MaxAmbiguityWithoutHeading", params.maxAmbiguityWithoutHeading());
+        minStdDev = new LoggedTunableNumber("Vision/MinStdDevMeters", params.minStdDevMeters());
 
         inputs = new VisionIOInputsAutoLogged[io.length];
         disconnectedAlerts = new Alert[io.length];
@@ -134,7 +147,8 @@ public class Vision extends SubsystemBase {
                 Math.toRadians(maxRollPitchDeg.get()),
                 maxAge.get(),
                 maxYawRate.get(),
-                maxAmbiguityWithoutHeading.get());
+                maxAmbiguityWithoutHeading.get(),
+                minStdDev.get());
     }
 
     /** Horizontal angle to the best target seen by a camera, for simple aiming. */
@@ -200,6 +214,7 @@ public class Vision extends SubsystemBase {
             var result = processor.process(i, camera, cameraInputs, consumer, now, params, precisionMode);
             if (!camera.logOnly()) {
                 toFuse.addAll(result.accepted());
+                addHeadingSamples(result.accepted());
             }
 
             List<Pose3d> tagPoses = tagPoses(cameraInputs);
@@ -240,6 +255,8 @@ public class Vision extends SubsystemBase {
                     measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
         }
 
+        updateHeadingCheck(now);
+
         Logger.recordOutput("Vision/Summary/TagPoses", allTagPoses.toArray(new Pose3d[0]));
         Logger.recordOutput("Vision/Summary/Accepted", allAccepted.toArray(new Pose3d[0]));
         Logger.recordOutput("Vision/Summary/Rejected", allRejected.toArray(new Pose3d[0]));
@@ -247,6 +264,39 @@ public class Vision extends SubsystemBase {
         Logger.recordOutput("Vision/Summary/PrecisionMode", precisionMode);
         rejectCounts.forEach(
                 (reason, count) -> Logger.recordOutput("Vision/Summary/RejectCounts/" + reason.name(), count));
+    }
+
+    /** Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check. */
+    private void addHeadingSamples(List<Measurement> accepted) {
+        for (Measurement measurement : accepted) {
+            if (measurement.type() != VisionProcessor.SourceType.MULTI_TAG) {
+                continue;
+            }
+            consumer.headingAt(measurement.timestamp())
+                    .ifPresent(
+                            heading ->
+                                    headingCheck.addSample(
+                                            measurement.timestamp(),
+                                            measurement.pose().getRotation().getZ(),
+                                            heading.getRadians()));
+        }
+    }
+
+    private void updateHeadingCheck(double now) {
+        headingCheck.update(now);
+        double medianDeg = Math.toDegrees(headingCheck.medianErrorRad());
+        boolean mismatched = headingCheck.isMismatched(Math.toRadians(HEADING_MISMATCH_LIMIT_DEG));
+        Logger.recordOutput("Vision/HeadingCheck/MedianErrorDeg", medianDeg);
+        Logger.recordOutput("Vision/HeadingCheck/Samples", headingCheck.sampleCount());
+        Logger.recordOutput("Vision/HeadingCheck/Mismatched", mismatched);
+        if (mismatched) {
+            headingMismatchAlert.setText(
+                    String.format(
+                            "Robot heading is %.0f deg off from multi-tag vision. Reset the heading or"
+                                    + " check the gyro.",
+                            medianDeg));
+        }
+        headingMismatchAlert.set(mismatched);
     }
 
     private List<Pose3d> tagPoses(VisionIOInputsAutoLogged cameraInputs) {

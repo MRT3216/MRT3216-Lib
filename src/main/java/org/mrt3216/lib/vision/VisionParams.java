@@ -8,7 +8,8 @@ package org.mrt3216.lib.vision;
  * as a tunable number so they can be changed during practice, then frozen here per robot.
  *
  * <p>Position std dev is {@code k * d^2 / n}: {@code d} is the mean distance to the tags used and
- * {@code n} the number of tags. Heading std dev is always infinite: the gyro owns heading.
+ * {@code n} the number of tags, never below {@code minStdDevMeters}. Heading std dev is always
+ * infinite: the gyro owns heading.
  *
  * @param kMultiTag k for coprocessor multi-tag solves
  * @param kSingleTag k for single-tag solves
@@ -23,6 +24,8 @@ package org.mrt3216.lib.vision;
  * @param maxYawRateRadPerSec reject everything while turning faster than this (motion blur)
  * @param maxAmbiguityWithoutHeading single-tag when no heading history exists yet (just after
  *     boot): reject if ambiguity is above this
+ * @param minStdDevMeters floor on every position std dev, so a close tag (or a solve with no
+ *     distance) never claims near-perfect accuracy and the pose does not chase camera noise
  */
 public record VisionParams(
         double kMultiTag,
@@ -35,11 +38,13 @@ public record VisionParams(
         double maxRollPitchRad,
         double maxAgeSecs,
         double maxYawRateRadPerSec,
-        double maxAmbiguityWithoutHeading) {
+        double maxAmbiguityWithoutHeading,
+        double minStdDevMeters) {
 
     /**
      * Starting values: k from the 2026 Rebuilt baseline (0.02 at 1 m, one tag), limits from the
-     * 2027 vision review. Measure k per camera with the tuning procedure before trusting them.
+     * 2027 vision review. Measure k per camera with the tuning procedure before trusting them. The
+     * 3 cm floor is about the repeatability of a well-calibrated camera at 1 m.
      */
     public static VisionParams defaults() {
         return new VisionParams(
@@ -53,6 +58,7 @@ public record VisionParams(
                 Math.toRadians(10.0),
                 0.3,
                 3.0,
-                0.2);
+                0.2,
+                0.03);
     }
 }
