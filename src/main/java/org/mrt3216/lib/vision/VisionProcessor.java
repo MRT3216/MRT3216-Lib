@@ -375,7 +375,7 @@ public final class VisionProcessor {
         return Math.max(params.minStdDevMeters(), raw);
     }
 
-        /** Timing and motion checks that apply to a whole frame. */
+    /** Timing and motion checks that apply to a whole frame. */
     private static RejectReason checkFrame(
             double timestamp, double now, double yawRate, VisionParams params) {
         if (timestamp > now + FUTURE_TOLERANCE_SECS) {

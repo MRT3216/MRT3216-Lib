@@ -54,9 +54,8 @@ public final class HeadingCheck {
 
     /** Drops samples older than the window. Call once per loop before reading. */
     public void update(double now) {
-        while (!samples.isEmpty() && now - samples.peekFirst().timestamp() > windowSecs) {
-            samples.removeFirst();
-        }
+        // Cameras report in their own order, so samples are not sorted by time: check them all.
+        samples.removeIf(sample -> now - sample.timestamp() > windowSecs);
     }
 
     /** Number of samples in the window. */

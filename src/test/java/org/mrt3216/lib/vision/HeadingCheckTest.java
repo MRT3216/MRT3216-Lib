@@ -71,4 +71,13 @@ class HeadingCheckTest {
         assertEquals(0, check.sampleCount());
         assertFalse(check.isMismatched(LIMIT));
     }
+
+    @Test
+    void outOfOrderSamplesStillAgeOut() {
+        HeadingCheck check = HeadingCheck.defaults();
+        check.addSample(2.0, 0.0, 0.0);
+        check.addSample(0.5, 0.0, 0.0); // older sample from a slower camera, added later
+        check.update(2.2);
+        assertEquals(1, check.sampleCount());
+    }
 }

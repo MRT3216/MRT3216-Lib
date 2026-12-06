@@ -226,8 +226,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                                 drivePosition.getValueAsDouble(), turnPosition.getValueAsDouble()));
         inputs.driveVelocityRadPerSec =
                 Units.rotationsToRadians(
-                        driveVelocity.getValueAsDouble()
-                                - turnVelocity.getValueAsDouble() * couplingRatio);
+                        uncoupledDriveVelocity(
+                                driveVelocity.getValueAsDouble(),
+                                turnVelocity.getValueAsDouble(),
+                                couplingRatio));
         inputs.driveAppliedVolts = driveAppliedVolts.getValueAsDouble();
         inputs.driveCurrentAmps = driveCurrent.getValueAsDouble();
 
@@ -273,10 +275,43 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     /** Drive position in wheel rotations with the coupling from steering since startup removed. */
     private double uncoupledDriveRotations(double driveRotations, double turnRotations) {
-        if (Double.isNaN(couplingStartTurnRotations)) {
+        return uncoupledDrivePosition(
+                driveRotations, turnRotations, couplingStartTurnRotations, couplingRatio);
+    }
+
+    /**
+     * Drive position with the coupling removed.
+     *
+     * @param driveRotations measured wheel rotations
+     * @param turnRotations module angle now, continuous rotations
+     * @param startTurnRotations module angle when tracking started, or NaN if not started yet (then
+     *     the drive position is returned unchanged)
+     * @param couplingRatio wheel rotations per module rotation
+     */
+    static double uncoupledDrivePosition(
+            double driveRotations,
+            double turnRotations,
+            double startTurnRotations,
+            double couplingRatio) {
+        if (Double.isNaN(startTurnRotations)) {
             return driveRotations;
         }
-        return driveRotations - (turnRotations - couplingStartTurnRotations) * couplingRatio;
+        return driveRotations - (turnRotations - startTurnRotations) * couplingRatio;
+    }
+
+    /** Measured wheel speed with the coupling removed, rotations per second. */
+    static double uncoupledDriveVelocity(
+            double driveRotPerSec, double turnRotPerSec, double couplingRatio) {
+        return driveRotPerSec - turnRotPerSec * couplingRatio;
+    }
+
+    /**
+     * Wheel speed to command so the wheel itself turns at the requested speed while the module
+     * steers, rotations per second.
+     */
+    static double coupledDriveSetpoint(
+            double wheelRotPerSec, double turnRotPerSec, double couplingRatio) {
+        return wheelRotPerSec + turnRotPerSec * couplingRatio;
     }
 
     @Override
@@ -301,8 +336,10 @@ public class ModuleIOTalonFX implements ModuleIO {
     public void setDriveVelocity(double velocityRadPerSec) {
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
         double velocityRotPerSec =
-                Units.radiansToRotations(velocityRadPerSec)
-                        + turnVelocity.getValueAsDouble() * couplingRatio;
+                coupledDriveSetpoint(
+                        Units.radiansToRotations(velocityRadPerSec),
+                        turnVelocity.getValueAsDouble(),
+                        couplingRatio);
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {
                     case Voltage -> velocityVoltageRequest.withVelocity(velocityRotPerSec);
