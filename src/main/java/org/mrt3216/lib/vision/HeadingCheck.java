@@ -1,0 +1,86 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Deque;
+import org.wpilib.math.util.MathUtil;
+
+/**
+ * Watches whether the robot's heading agrees with the heading that multi-tag vision solves.
+ *
+ * <p>Vision never moves the heading (the gyro owns it), so if the robot boots facing the wrong way
+ * or the driver never resets it, nothing else notices: field-relative driving is rotated and every
+ * single-tag pose is rejected as a heading mismatch. A multi-tag solve gives a heading that does not
+ * depend on the gyro, so comparing the two catches that.
+ *
+ * <p>Keeps the yaw errors from the last {@link #windowSecs} seconds and reports a mismatch when at
+ * least {@link #minSamples} of them have a median above the limit. The median ignores the odd bad
+ * solve. Pure math with no clock, so it is unit tested and replays exactly.
+ */
+public final class HeadingCheck {
+    private record Sample(double timestamp, double errorRad) {}
+
+    private final double windowSecs;
+    private final int minSamples;
+    private final Deque<Sample> samples = new ArrayDeque<>();
+
+    /**
+     * @param windowSecs how far back to look, seconds
+     * @param minSamples fewest samples in the window before any verdict is given
+     */
+    public HeadingCheck(double windowSecs, int minSamples) {
+        this.windowSecs = windowSecs;
+        this.minSamples = minSamples;
+    }
+
+    /** A check over the last 1 s that needs at least 5 multi-tag solves. */
+    public static HeadingCheck defaults() {
+        return new HeadingCheck(1.0, 5);
+    }
+
+    /**
+     * Records one multi-tag solve.
+     *
+     * @param timestamp capture time of the solve, seconds
+     * @param visionYawRad robot yaw from the multi-tag solve
+     * @param robotYawRad robot heading at that same time, from the pose estimator
+     */
+    public void addSample(double timestamp, double visionYawRad, double robotYawRad) {
+        samples.addLast(new Sample(timestamp, MathUtil.angleModulus(visionYawRad - robotYawRad)));
+    }
+
+    /** Drops samples older than the window. Call once per loop before reading. */
+    public void update(double now) {
+        while (!samples.isEmpty() && now - samples.peekFirst().timestamp() > windowSecs) {
+            samples.removeFirst();
+        }
+    }
+
+    /** Number of samples in the window. */
+    public int sampleCount() {
+        return samples.size();
+    }
+
+    /**
+     * Median signed yaw error (vision minus robot) over the window, radians, or NaN with too few
+     * samples.
+     */
+    public double medianErrorRad() {
+        if (samples.size() < minSamples) {
+            return Double.NaN;
+        }
+        double[] errors = samples.stream().mapToDouble(Sample::errorRad).toArray();
+        Arrays.sort(errors);
+        int middle = errors.length / 2;
+        return errors.length % 2 == 1 ? errors[middle] : (errors[middle - 1] + errors[middle]) / 2.0;
+    }
+
+    /** True when there are enough samples and their median error is beyond the limit. */
+    public boolean isMismatched(double limitRad) {
+        double median = medianErrorRad();
+        return !Double.isNaN(median) && Math.abs(median) > limitRad;
+    }
+}

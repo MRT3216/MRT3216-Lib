@@ -37,6 +37,16 @@ import org.wpilib.units.measure.Voltage;
  * Module IO for a TalonFX drive motor, TalonFX turn motor and CANcoder, configured from Tuner X
  * module constants. Position signals go through {@link PhoenixOdometryThread} for high-rate,
  * time-synchronized odometry.
+ *
+ * <p>Steer-to-drive coupling: in most swerve modules the steering gears turn the drive gears, so
+ * steering alone turns the wheel by {@code CouplingGearRatio / DriveMotorGearRatio} wheel rotations
+ * per module rotation. This IO removes that from the drive position and velocity it reports, and
+ * adds it to the drive velocity it commands, the same way CTRE's own swerve does. The correction is
+ * made here, on the hardware side, so the logged inputs are already corrected and replay is exact.
+ *
+ * <p>Current limits: the drive stator limit is the module's slip current. The supply limit is left
+ * as the robot's {@code DriveMotorInitialConfigs} set it; Phoenix 6 defaults to 70 A, dropping to
+ * 40 A after 1 s.
  */
 public class ModuleIOTalonFX implements ModuleIO {
     private final SwerveModuleConstants<
@@ -86,6 +96,11 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final Debouncer turnEncoderConnectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
 
+    // Steer-to-drive coupling, in wheel rotations per module rotation
+    private final double couplingRatio;
+    // Module angle (continuous rotations) when coupling tracking started; NaN until then
+    private double couplingStartTurnRotations = Double.NaN;
+
     /**
      * @param config drivetrain config (supplies the CAN bus and odometry rate)
      * @param constants Tuner X constants for this module
@@ -95,6 +110,7 @@ public class ModuleIOTalonFX implements ModuleIO {
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
                     constants) {
         this.constants = constants;
+        this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
         driveTalon = new TalonFX(constants.DriveMotorId, config.canBus());
         turnTalon = new TalonFX(constants.SteerMotorId, config.canBus());
         cancoder = new CANcoder(constants.EncoderId, config.canBus());
@@ -196,10 +212,22 @@ public class ModuleIOTalonFX implements ModuleIO {
                 BaseStatusSignal.refreshAll(turnPosition, turnVelocity, turnAppliedVolts, turnCurrent);
         var turnEncoderStatus = BaseStatusSignal.refreshAll(turnAbsolutePosition);
 
+        // Start coupling tracking at the first good steer reading, so the drive position does not
+        // jump at boot by however far the module happened to be turned.
+        if (Double.isNaN(couplingStartTurnRotations) && turnStatus.isOK()) {
+            couplingStartTurnRotations = turnPosition.getValueAsDouble();
+        }
+
         // Drive inputs
         inputs.driveConnected = driveConnectedDebounce.calculate(driveStatus.isOK());
-        inputs.drivePositionRad = Units.rotationsToRadians(drivePosition.getValueAsDouble());
-        inputs.driveVelocityRadPerSec = Units.rotationsToRadians(driveVelocity.getValueAsDouble());
+        inputs.drivePositionRad =
+                Units.rotationsToRadians(
+                        uncoupledDriveRotations(
+                                drivePosition.getValueAsDouble(), turnPosition.getValueAsDouble()));
+        inputs.driveVelocityRadPerSec =
+                Units.rotationsToRadians(
+                        driveVelocity.getValueAsDouble()
+                                - turnVelocity.getValueAsDouble() * couplingRatio);
         inputs.driveAppliedVolts = driveAppliedVolts.getValueAsDouble();
         inputs.driveCurrentAmps = driveCurrent.getValueAsDouble();
 
@@ -212,20 +240,43 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnAppliedVolts = turnAppliedVolts.getValueAsDouble();
         inputs.turnCurrentAmps = turnCurrent.getValueAsDouble();
 
-        // Odometry samples since last cycle
+        // Odometry samples since last cycle. The thread fills all queues in one locked step, so
+        // drive and turn sample i were read together.
         inputs.odometryTimestamps =
                 timestampQueue.stream().mapToDouble((Double value) -> value).toArray();
-        inputs.odometryDrivePositionsRad =
-                drivePositionQueue.stream()
-                        .mapToDouble((Double value) -> Units.rotationsToRadians(value))
-                        .toArray();
-        inputs.odometryTurnPositions =
-                turnPositionQueue.stream()
-                        .map((Double value) -> Rotation2d.fromRotations(value))
-                        .toArray(Rotation2d[]::new);
+        double[] turnRotations = turnPositionQueue.stream().mapToDouble(Double::doubleValue).toArray();
+        double[] driveRotations =
+                drivePositionQueue.stream().mapToDouble(Double::doubleValue).toArray();
+        int sampleCount = Math.min(turnRotations.length, driveRotations.length);
+        inputs.odometryDrivePositionsRad = new double[sampleCount];
+        inputs.odometryTurnPositions = new Rotation2d[sampleCount];
+        for (int i = 0; i < sampleCount; i++) {
+            inputs.odometryDrivePositionsRad[i] =
+                    Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
+            inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
+        }
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();
+    }
+
+    /**
+     * Wheel rotations of steer-to-drive coupling per module rotation.
+     *
+     * @param couplingGearRatio Tuner X's {@code kCoupleRatio}: drive motor rotations per module
+     *     rotation
+     * @param driveGearRatio drive motor rotations per wheel rotation
+     */
+    static double couplingRatio(double couplingGearRatio, double driveGearRatio) {
+        return couplingGearRatio / driveGearRatio;
+    }
+
+    /** Drive position in wheel rotations with the coupling from steering since startup removed. */
+    private double uncoupledDriveRotations(double driveRotations, double turnRotations) {
+        if (Double.isNaN(couplingStartTurnRotations)) {
+            return driveRotations;
+        }
+        return driveRotations - (turnRotations - couplingStartTurnRotations) * couplingRatio;
     }
 
     @Override
@@ -248,7 +299,10 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
-        double velocityRotPerSec = Units.radiansToRotations(velocityRadPerSec);
+        // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
+        double velocityRotPerSec =
+                Units.radiansToRotations(velocityRadPerSec)
+                        + turnVelocity.getValueAsDouble() * couplingRatio;
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {
                     case Voltage -> velocityVoltageRequest.withVelocity(velocityRotPerSec);

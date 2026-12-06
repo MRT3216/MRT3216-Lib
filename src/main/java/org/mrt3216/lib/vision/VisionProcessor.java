@@ -36,6 +36,7 @@ import org.wpilib.math.util.MathUtil;
  *       more than {@code maxHeadingErrorRad} off, or the tag is beyond the camera's range.
  *   <li>Limelight MegaTag 2 is treated like multi-tag with {@code kMegatag2}; MegaTag 1 is logged
  *       only.
+ *   <li>Position std dev never goes below {@code minStdDevMeters}.
  *   <li>Heading std dev is always infinite. The gyro owns heading.
  *   <li>Always reject: no tags, a tag outside the allowed set, off the field, off the floor,
  *       tilted, stale or future timestamps, and turning too fast.
@@ -216,11 +217,7 @@ public final class VisionProcessor {
                         .average()
                         .orElse(0.0);
         double stdDev =
-                params.kMultiTag()
-                        * averageDistance
-                        * averageDistance
-                        / used.size()
-                        * camera.stdDevFactor();
+                stdDevXY(params.kMultiTag(), averageDistance, used.size(), camera, params);
         accepted.add(
                 new Measurement(
                         cameraIndex,
@@ -315,7 +312,7 @@ public final class VisionProcessor {
                         cameraIndex,
                         timestamp,
                         chosen,
-                        k * distance * distance * camera.stdDevFactor(),
+                        stdDevXY(k, distance, 1, camera, params),
                         precise ? SourceType.PRECISE_SINGLE_TAG : SourceType.SINGLE_TAG,
                         1,
                         distance));
@@ -360,17 +357,25 @@ public final class VisionProcessor {
                         cameraIndex,
                         timestamp,
                         pose,
-                        params.kMegatag2()
-                                * distance
-                                * distance
-                                / observation.tagCount()
-                                * camera.stdDevFactor(),
+                        stdDevXY(
+                                params.kMegatag2(), distance, observation.tagCount(), camera, params),
                         SourceType.MEGATAG_2,
                         observation.tagCount(),
                         distance));
     }
 
-    /** Timing and motion checks that apply to a whole frame. */
+    /**
+     * Position std dev {@code k * d^2 / n}, scaled by the camera's factor, never below the floor in
+     * {@code params}.
+     */
+    static double stdDevXY(
+            double k, double distanceMeters, int tagCount, CameraConfig camera, VisionParams params) {
+        double raw =
+                k * distanceMeters * distanceMeters / Math.max(1, tagCount) * camera.stdDevFactor();
+        return Math.max(params.minStdDevMeters(), raw);
+    }
+
+        /** Timing and motion checks that apply to a whole frame. */
     private static RejectReason checkFrame(
             double timestamp, double now, double yawRate, VisionParams params) {
         if (timestamp > now + FUTURE_TOLERANCE_SECS) {
