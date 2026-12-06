@@ -1,0 +1,81 @@
+// Adds MRT3216-Lib to a robot project.
+//
+// The robot repo has this repo as a git submodule at lib/ and applies this file from its
+// build.gradle, after the plugins and sourceSets blocks:
+//
+//     apply from: 'lib/mrtlib.gradle'
+//
+// The lib's sources compile as part of the robot, so an edit under lib/ shows up on the next
+// build or deploy with no publish step, and the debugger steps straight into lib code.
+
+def libDir = file("${projectDir}/lib")
+def libSources = new File(libDir, "src/main/java")
+
+// 1. The submodule must be checked out. A plain `git clone` leaves lib/ empty.
+if (!libSources.isDirectory()) {
+    throw new GradleException(
+        "lib/ is empty: the MRT3216-Lib submodule is not checked out.\n" +
+        "Run this once in the robot repo, then build again:\n\n" +
+        "    git submodule update --init --recursive\n")
+}
+
+sourceSets {
+    main {
+        java {
+            srcDir libSources
+        }
+    }
+}
+
+// 2. The robot must use the same vendor library versions the lib was written against. A mismatch
+// can compile fine and then fail at runtime on the robot, so it stops the build instead.
+def slurper = new groovy.json.JsonSlurper()
+def readVendordeps = { File dir ->
+    def byUuid = [:]
+    if (dir.isDirectory()) {
+        dir.listFiles().findAll { it.name.endsWith(".json") }.each { f ->
+            def json = slurper.parse(f)
+            byUuid[json.uuid] = json
+        }
+    }
+    return byUuid
+}
+def libDeps = readVendordeps(new File(libDir, "vendordeps"))
+def robotDeps = readVendordeps(file("${projectDir}/vendordeps"))
+def problems = []
+libDeps.each { uuid, dep ->
+    def robotDep = robotDeps[uuid]
+    if (robotDep == null) {
+        problems << "  missing ${dep.fileName} (${dep.name} ${dep.version}): copy lib/vendordeps/${dep.fileName} into vendordeps/"
+    } else if (robotDep.version != dep.version) {
+        problems << "  ${dep.name}: robot has ${robotDep.version}, lib needs ${dep.version}: copy lib/vendordeps/${dep.fileName} into vendordeps/"
+    }
+}
+if (!problems.isEmpty()) {
+    throw new GradleException(
+        "Robot vendordeps do not match MRT3216-Lib:\n" + problems.join("\n") +
+        "\n\nTo bump a vendor library, bump it in MRT3216-Lib first, then copy the file here.\n")
+}
+
+// 3. `./gradlew libStatus` shows which lib commit the robot is on and whether it has local edits.
+tasks.register("libStatus") {
+    group = "MRT3216"
+    description = "Shows the MRT3216-Lib commit this robot uses and any uncommitted lib changes."
+    doLast {
+        def run = { List<String> cmd ->
+            providers.exec {
+                workingDir(libDir)
+                commandLine cmd
+                ignoreExitValue = true
+            }.standardOutput.asText.get().trim()
+        }
+        println "MRT3216-Lib at ${run(['git', 'log', '-1', '--format=%h %s (%cr)'])}"
+        def dirty = run(['git', 'status', '--porcelain'])
+        if (dirty) {
+            println "Uncommitted lib changes (commit and push them in lib/ before the robot repo):"
+            println dirty
+        } else {
+            println "No uncommitted lib changes."
+        }
+    }
+}

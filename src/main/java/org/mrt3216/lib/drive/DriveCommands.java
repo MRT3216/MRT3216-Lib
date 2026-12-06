@@ -1,0 +1,276 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Based on the AdvantageKit TalonFX swerve template, Copyright (c) 2021-2026 Littleton Robotics.
+// Use of this source code is governed by a BSD license that can be found in the
+// AdvantageKit-License.md file at the root directory of this project.
+
+package org.mrt3216.lib.drive;
+
+import java.text.DecimalFormat;
+import java.text.NumberFormat;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.function.DoubleSupplier;
+import java.util.function.Supplier;
+import org.mrt3216.lib.util.AllianceFlipUtil;
+import org.mrt3216.lib.util.ControllerUtil;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
+import org.wpilib.math.controller.ProfiledPIDController;
+import org.wpilib.math.filter.SlewRateLimiter;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.trajectory.TrapezoidProfile;
+import org.wpilib.math.util.Units;
+import org.wpilib.system.Timer;
+
+/** Teleop drive and drivetrain characterization commands shared by every swerve robot. */
+public final class DriveCommands {
+    /**
+     * Tuning for the teleop drive commands.
+     *
+     * @param deadband stick deadband, 0 to 1
+     * @param angleKp heading controller P gain (rad/s per rad)
+     * @param angleKd heading controller D gain
+     * @param angleMaxVelocity heading profile max velocity (rad/s)
+     * @param angleMaxAcceleration heading profile max acceleration (rad/s^2)
+     */
+    public record TeleopConfig(
+            double deadband,
+            double angleKp,
+            double angleKd,
+            double angleMaxVelocity,
+            double angleMaxAcceleration) {
+        /** Values from the AdvantageKit template; a sensible start for most robots. */
+        public static TeleopConfig defaults() {
+            return new TeleopConfig(0.1, 5.0, 0.4, 8.0, 20.0);
+        }
+    }
+
+    private static final double FF_START_DELAY = 2.0; // seconds
+    private static final double FF_RAMP_RATE = 0.1; // volts per second
+    private static final double WHEEL_RADIUS_MAX_VELOCITY = 0.25; // rad/s
+    private static final double WHEEL_RADIUS_RAMP_RATE = 0.05; // rad/s^2
+
+    private DriveCommands() {}
+
+    /** Converts field-relative (blue-origin) velocities to robot-relative and drives. */
+    private static void driveFieldRelative(SwerveDrive drive, ChassisVelocities fieldVelocities) {
+        // Driver stands at their own alliance wall, so "forward" flips on red.
+        Rotation2d heading =
+                AllianceFlipUtil.shouldFlip()
+                        ? drive.getRotation().plus(Rotation2d.PI)
+                        : drive.getRotation();
+        drive.runVelocity(fieldVelocities.toRobotRelative(heading));
+    }
+
+    /**
+     * Field-relative drive with two sticks: left stick translates, right stick rotates.
+     *
+     * @param xSupplier forward axis (+ = away from driver)
+     * @param ySupplier left axis (+ = left)
+     * @param omegaSupplier rotation axis (+ = counterclockwise)
+     */
+    public static Command joystickDrive(
+            SwerveDrive drive,
+            TeleopConfig config,
+            DoubleSupplier xSupplier,
+            DoubleSupplier ySupplier,
+            DoubleSupplier omegaSupplier) {
+        return Commands.run(
+                () -> {
+                    Translation2d linear =
+                            ControllerUtil.linearVelocityFromSticks(
+                                    xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
+                    double omega =
+                            ControllerUtil.shapeRotation(omegaSupplier.getAsDouble(), config.deadband());
+                    driveFieldRelative(
+                            drive,
+                            new ChassisVelocities(
+                                    linear.getX() * drive.getMaxLinearSpeedMetersPerSec(),
+                                    linear.getY() * drive.getMaxLinearSpeedMetersPerSec(),
+                                    omega * drive.getMaxAngularSpeedRadPerSec()));
+                },
+                drive);
+    }
+
+    /**
+     * Field-relative drive where a profiled PID holds the heading. Use for snapping to an angle,
+     * facing a target, or absolute-heading control.
+     *
+     * @param rotationSupplier desired field-relative heading (blue origin)
+     */
+    public static Command joystickDriveAtAngle(
+            SwerveDrive drive,
+            TeleopConfig config,
+            DoubleSupplier xSupplier,
+            DoubleSupplier ySupplier,
+            Supplier<Rotation2d> rotationSupplier) {
+        ProfiledPIDController angleController =
+                new ProfiledPIDController(
+                        config.angleKp(),
+                        0.0,
+                        config.angleKd(),
+                        new TrapezoidProfile.Constraints(
+                                config.angleMaxVelocity(), config.angleMaxAcceleration()));
+        angleController.enableContinuousInput(-Math.PI, Math.PI);
+
+        return Commands.run(
+                        () -> {
+                            Translation2d linear =
+                                    ControllerUtil.linearVelocityFromSticks(
+                                            xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
+                            double omega =
+                                    angleController.calculate(
+                                            drive.getRotation().getRadians(), rotationSupplier.get().getRadians());
+                            driveFieldRelative(
+                                    drive,
+                                    new ChassisVelocities(
+                                            linear.getX() * drive.getMaxLinearSpeedMetersPerSec(),
+                                            linear.getY() * drive.getMaxLinearSpeedMetersPerSec(),
+                                            omega));
+                        },
+                        drive)
+                .beforeStarting(() -> angleController.reset(drive.getRotation().getRadians()));
+    }
+
+    /**
+     * Field-relative drive that keeps the robot facing a point on the field (e.g. a goal).
+     *
+     * @param targetSupplier the field point to face, already alliance-flipped
+     */
+    public static Command joystickDriveFacingPoint(
+            SwerveDrive drive,
+            TeleopConfig config,
+            DoubleSupplier xSupplier,
+            DoubleSupplier ySupplier,
+            Supplier<Translation2d> targetSupplier) {
+        return joystickDriveAtAngle(
+                drive,
+                config,
+                xSupplier,
+                ySupplier,
+                () -> {
+                    Translation2d toTarget =
+                            targetSupplier.get().minus(drive.getPose().getTranslation());
+                    return new Rotation2d(Math.atan2(toTarget.getY(), toTarget.getX()));
+                });
+    }
+
+    /** Rounds a heading to the nearest 45 degrees. */
+    public static Rotation2d snap45(Rotation2d rotation) {
+        return Rotation2d.fromDegrees(Math.round(rotation.getDegrees() / 45.0) * 45.0);
+    }
+
+    /**
+     * Measures drive kS and kV by ramping voltage. Voltage control only. Results print to the
+     * console when the command is cancelled.
+     */
+    public static Command feedforwardCharacterization(SwerveDrive drive) {
+        List<Double> velocitySamples = new LinkedList<>();
+        List<Double> voltageSamples = new LinkedList<>();
+        Timer timer = new Timer();
+
+        return Commands.sequence(
+                Commands.runOnce(
+                        () -> {
+                            velocitySamples.clear();
+                            voltageSamples.clear();
+                        }),
+                // Let the modules turn to zero first
+                Commands.run(() -> drive.runCharacterization(0.0), drive).withTimeout(FF_START_DELAY),
+                Commands.runOnce(timer::restart),
+                Commands.run(
+                                () -> {
+                                    double voltage = timer.get() * FF_RAMP_RATE;
+                                    drive.runCharacterization(voltage);
+                                    velocitySamples.add(drive.getFFCharacterizationVelocity());
+                                    voltageSamples.add(voltage);
+                                },
+                                drive)
+                        .finallyDo(
+                                () -> {
+                                    int n = velocitySamples.size();
+                                    double sumX = 0.0;
+                                    double sumY = 0.0;
+                                    double sumXY = 0.0;
+                                    double sumX2 = 0.0;
+                                    for (int i = 0; i < n; i++) {
+                                        sumX += velocitySamples.get(i);
+                                        sumY += voltageSamples.get(i);
+                                        sumXY += velocitySamples.get(i) * voltageSamples.get(i);
+                                        sumX2 += velocitySamples.get(i) * velocitySamples.get(i);
+                                    }
+                                    double kS = (sumY * sumX2 - sumX * sumXY) / (n * sumX2 - sumX * sumX);
+                                    double kV = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
+
+                                    NumberFormat formatter = new DecimalFormat("#0.00000");
+                                    System.out.println("********** Drive FF Characterization Results **********");
+                                    System.out.println("\tkS: " + formatter.format(kS));
+                                    System.out.println("\tkV: " + formatter.format(kV));
+                                }));
+    }
+
+    /**
+     * Measures the wheel radius by spinning in place and comparing gyro rotation to wheel travel.
+     * Results print to the console when the command is cancelled.
+     */
+    public static Command wheelRadiusCharacterization(SwerveDrive drive) {
+        SlewRateLimiter limiter = new SlewRateLimiter(WHEEL_RADIUS_RAMP_RATE);
+        WheelRadiusState state = new WheelRadiusState();
+        double driveBaseRadius = drive.getConfig().driveBaseRadiusMeters();
+
+        return Commands.parallel(
+                Commands.sequence(
+                        Commands.runOnce(() -> limiter.reset(0.0)),
+                        Commands.run(
+                                () ->
+                                        drive.runVelocity(
+                                                new ChassisVelocities(
+                                                        0.0, 0.0, limiter.calculate(WHEEL_RADIUS_MAX_VELOCITY))),
+                                drive)),
+                Commands.sequence(
+                        Commands.waitSeconds(1.0),
+                        Commands.runOnce(
+                                () -> {
+                                    state.positions = drive.getWheelRadiusCharacterizationPositions();
+                                    state.lastAngle = drive.getGyroRotation();
+                                    state.gyroDelta = 0.0;
+                                }),
+                        Commands.run(
+                                        () -> {
+                                            Rotation2d rotation = drive.getGyroRotation();
+                                            state.gyroDelta += Math.abs(rotation.minus(state.lastAngle).getRadians());
+                                            state.lastAngle = rotation;
+                                        })
+                                .finallyDo(
+                                        () -> {
+                                            double[] positions = drive.getWheelRadiusCharacterizationPositions();
+                                            double wheelDelta = 0.0;
+                                            for (int i = 0; i < 4; i++) {
+                                                wheelDelta += Math.abs(positions[i] - state.positions[i]) / 4.0;
+                                            }
+                                            double wheelRadius = (state.gyroDelta * driveBaseRadius) / wheelDelta;
+
+                                            NumberFormat formatter = new DecimalFormat("#0.000");
+                                            System.out.println(
+                                                    "********** Wheel Radius Characterization Results **********");
+                                            System.out.println(
+                                                    "\tWheel Delta: " + formatter.format(wheelDelta) + " radians");
+                                            System.out.println(
+                                                    "\tGyro Delta: " + formatter.format(state.gyroDelta) + " radians");
+                                            System.out.println(
+                                                    "\tWheel Radius: "
+                                                            + formatter.format(wheelRadius)
+                                                            + " meters, "
+                                                            + formatter.format(Units.metersToInches(wheelRadius))
+                                                            + " inches");
+                                        })));
+    }
+
+    private static class WheelRadiusState {
+        double[] positions = new double[4];
+        Rotation2d lastAngle = Rotation2d.ZERO;
+        double gyroDelta = 0.0;
+    }
+}
