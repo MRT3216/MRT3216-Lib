@@ -3,6 +3,12 @@
   "referenceDocs": [
     "README.md"
   ],
+  "ownerReviewPaths": [
+    "src/main/java/org/mrt3216/lib/drive/",
+    "src/main/java/org/mrt3216/lib/vision/VisionProcessor.java",
+    "vendordeps/",
+    "build.gradle"
+  ],
   "forbiddenActions": [
     "deploy code to a robot (`./gradlew deploy` or WPILib: Deploy)"
   ]
