@@ -1,0 +1,44 @@
+# AGENTS.md -- MRT3216-Lib
+
+Shared robot code for FRC 3216 (2027 control system: WPILib 2027 alpha, Java 25, AdvantageKit,
+Phoenix 6, PhotonVision and Limelight, PathPlanner, YAMS), used by MRT3216-2027-Testy and the 2027
+competition robot as a git submodule at their `lib/`. Maintained by Dan. Read `README.md` at the
+section you need.
+
+## Project workflow
+
+The shared rules are in the block at the end of this file. The tools come from the
+`agent-workflow` package pinned in the dev-only `package.json` (the lib is built by Gradle); this
+repo's settings are in `agent-workflow.json`. Project specifics:
+
+- In a new worktree, `npm ci`. `npm test` is the one test command: `./gradlew build` (compile and
+  unit tests, the same as CI), then the shared rules drift check. It needs JDK 25.
+- Nothing robot-specific here: CAN IDs, gear ratios, camera mounts, bindings and autos live in each
+  robot repo. Code moves here only when more than one robot would copy it.
+- Every subsystem keeps the AdvantageKit IO pattern: hardware is read into an `@AutoLog` inputs
+  object and every decision is made from logged inputs, so a log replays exactly.
+- Vendor library bumps start here; each robot then copies the same JSON into its `vendordeps/`.
+  All vendor libraries move to a newer WPILib alpha together.
+- A change here reaches a robot only when that robot moves its `lib` pointer, in its own PR.
+- Reviews: docs-only PRs get none. A code PR runs `npm run review` before pushing (cloud threads
+  write "Review: pending (run locally)"). Add `--high-risk` for drive control, motor output and
+  current limits, the odometry thread, and vision pose fusion (`VisionProcessor`).
+
+<!-- agent-workflow:begin -->
+## Multi-agent workflow (shared; do not edit here)
+
+This block is synced from the agent-workflow repo (`npx --no-install agent-workflow rules sync`); a project edit is overwritten and `npm test` fails until the block matches again. Project-specific rules go outside the markers.
+
+- **Own worktree, own branch.** Each agent works in its own worktree on `<agent>/<topic>` (prefixes `claude/`, `codex/`, `antigravity/`); changes reach the main branch only through a pull request. Never write to another agent's worktree. Check `git worktree list` and `git status --short --branch` before editing.
+- **The main checkout is for releases only:** on the main branch, clean, no edits.
+- **Claim work that outlasts one session with a draft PR.** Run `npx --no-install agent-workflow status` first: work with an open PR or worktree belongs to that agent unless the owner says otherwise. Keep at most three code-writing tasks in flight.
+- **Dispatch.** Claude Code hands a ready phase to Codex or Antigravity with `/dispatch`; the dispatched agent follows `.dispatch/brief.md`, never pushes, and stops with `.dispatch/BLOCKED.md` when it needs the owner. Check the backup pool has quota before a backup run.
+- **Phase owner.** Each phase in the plan names a primary agent and a fallback; the fallback takes it only when the primary is out of quota or the owner says so.
+- **Review across vendors.** Codex reviews Claude's code; Claude (Sonnet, spend-capped) reviews Codex's and Antigravity's; Gemini Flash is the fallback. High-risk code adds `--high-risk`. The PR body names the reviewer that ran.
+- **Handoff lives in the PR body:** Goal, Done (commit SHA), User-facing change (one plain sentence or `none`), Verification (results and evidence), Next step (exact task and files), Open questions.
+- **Approvals.** Push your own agent branch and open or update its PR without asking; never push to the main branch. Tag, release and deploy only after the owner's yes in chat. Ask one question at a time, as selectable choices, your recommendation first.
+- **Merging.** Work moves on without the owner wherever the gate allows. When CI is green and the cross-vendor review ends `Verdict: clear` (in a cloud thread with no reviewer tool, a fresh-context subagent reviews the prompt from `npx --no-install agent-workflow review --print-prompt`; pass its verdict as `--review`), run `npx --no-install agent-workflow gate --merge`: for light and standard work it marks the PR ready and merges it; report that in one line. The gate stops for the owner on high-risk work, a change to CI, deploys, releases, secrets or permission and settings files (its built-in list plus the project's `ownerReviewPaths`), or to this shared rules block: then ask for their review and merge only after their yes. Docs-only PRs and automatic agent-workflow bump PRs need no review. When unsure which bucket, ask.
+- **Secrets.** The Anthropic API key is `MRT_ANTHROPIC_KEY`, never `ANTHROPIC_API_KEY` (Claude Code would bill the API, not the plan). Never copy secrets into a worktree.
+- **Tests.** Run the project's tests before every push; a failing test is never skipped or weakened to get green.
+- **Talking to the owner.** Plain means clear, not simplified: give real technical depth, but never make the owner decode tooling jargon, flags or file names. Run the tools yourself (`npx --no-install agent-workflow status`, `/dispatch`, reviews); never ask the owner to type a command you can run or find something you can look up. Ask one question at a time, as selectable choices, recommended option first, each saying what happens if picked. Put every approval a batch needs (each owner-reviewed merge, tag, deploy) into that one question; the yes covers exactly that list.
+<!-- agent-workflow:end -->

@@ -1,0 +1,9 @@
+{
+  "owner": "Dan",
+  "referenceDocs": [
+    "README.md"
+  ],
+  "forbiddenActions": [
+    "deploy code to a robot (`./gradlew deploy` or WPILib: Deploy)"
+  ]
+}
