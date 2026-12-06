@@ -1,0 +1,18 @@
+{
+  "name": "mrt3216-lib-dev",
+  "private": true,
+  "description": "Developer tooling only (the shared agent workflow); the project itself is built by Gradle.",
+  "scripts": {
+    "test": "agent-workflow gradle build && agent-workflow rules check",
+    "review": "agent-workflow review",
+    "status": "agent-workflow status",
+    "dispatch": "agent-workflow dispatch",
+    "usage": "agent-workflow usage",
+    "quality": "agent-workflow quality",
+    "rules": "agent-workflow rules",
+    "gate": "agent-workflow gate"
+  },
+  "devDependencies": {
+    "agent-workflow": "github:CSGuy57/agent-workflow#8baabcd02dd405bf24b270903ea8861f648d1ed1"
+  }
+}

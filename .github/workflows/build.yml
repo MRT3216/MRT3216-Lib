@@ -22,3 +22,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and run unit tests
         run: ./gradlew build
+
+  workflow-rules:
+    name: Shared rules check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the shared agent-workflow tools
+        run: npm ci
+      - name: Shared rules block has not drifted
+        run: npx --no-install agent-workflow rules check
