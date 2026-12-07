@@ -22,7 +22,7 @@ below runs interactively with Dan.
 ### High-risk (interactive with Dan, never dispatched)
 
 - DriveToPose: read the target once per loop (issue #16), then the faded setpoint-velocity feedforward with the sign noted in `docs/elite-practices.md`, setpoint/goal logging, `withinTolerance`, heading override. After Phase 1.
-- VisionProcessor: windowed yaw-rate check (0.3 s) for single-tag frames only; per-camera frame-timeout `Alert` and frame-age log.
+- VisionProcessor: windowed yaw-rate check (0.3 s) for single-tag frames only; per-camera frame-timeout `Alert` and frame-age log. (In review: PR for branch `claude/vision-yaw-window`.)
 - SwerveDrive: expose commanded field velocity and pose at a past time; tilt-scaled wheel odometry behind a flag, off by default.
 - Vision: log-only trial of PhotonVision's constrained SolvePnP on one camera.
 

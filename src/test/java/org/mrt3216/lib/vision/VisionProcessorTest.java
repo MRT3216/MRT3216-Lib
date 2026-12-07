@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
@@ -186,6 +187,71 @@ class VisionProcessorTest {
     void fastTurnsAreRejected() {
         assertRejected(
                 process(multiTagFrame(ROBOT, NOW - 0.05), history(Rotation2d.ZERO, 5.0)),
+                RejectReason.YAW_RATE);
+    }
+
+    /**
+     * Facing the tag, still now, but turned at 4 rad/s (over the 3 rad/s limit) until {@code
+     * turnEnd}. Samples every 20 ms, as SwerveDrive records them.
+     */
+    private static RobotHistory stoppedTurning(double turnEnd) {
+        RateHistory rates = new RateHistory(1.0);
+        for (int i = 0; i <= 50; i++) {
+            double t = NOW - 1.0 + 0.02 * i;
+            rates.add(t, t < turnEnd ? 4.0 : 0.0);
+        }
+        return new RobotHistory() {
+            @Override
+            public Optional<Rotation2d> headingAt(double timestampSeconds) {
+                return Optional.of(Rotation2d.ZERO);
+            }
+
+            @Override
+            public double yawRateRadPerSec() {
+                return 0.0;
+            }
+
+            @Override
+            public double maxAbsYawRateBetween(double start, double end) {
+                return rates.maxAbsBetween(start, end).orElse(0.0);
+            }
+        };
+    }
+
+    @Test
+    void singleTagFrameJustAfterAFastTurnIsRejected() {
+        // Frame at NOW - 0.05; the turn ended 0.1 s before it, inside the 0.3 s window.
+        RobotHistory robot = stoppedTurning(NOW - 0.15);
+        assertRejected(
+                process(singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.1), robot),
+                RejectReason.YAW_RATE);
+    }
+
+    @Test
+    void singleTagFrameWellAfterAFastTurnIsAccepted() {
+        // The turn ended 0.5 s before the frame.
+        RobotHistory robot = stoppedTurning(NOW - 0.55);
+        Result result = process(singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.1), robot);
+        assertEquals(1, result.accepted().size());
+    }
+
+    @Test
+    void multiTagFrameJustAfterAFastTurnKeepsTheInstantCheckOnly() {
+        RobotHistory robot = stoppedTurning(NOW - 0.15);
+        Result result = process(multiTagFrame(ROBOT, NOW - 0.05), robot);
+        assertEquals(1, result.accepted().size());
+    }
+
+    @Test
+    void withoutAHistoryTheWindowFallsBackToTheCurrentRate() {
+        // The default window is the current rate, so a slow current turn passes and a fast one fails.
+        assertEquals(
+                1,
+                process(singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.1), history(Rotation2d.ZERO, 1.0))
+                        .accepted()
+                        .size());
+        assertRejected(
+                process(singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.1), history(Rotation2d.ZERO, -5.0)),
                 RejectReason.YAW_RATE);
     }
 

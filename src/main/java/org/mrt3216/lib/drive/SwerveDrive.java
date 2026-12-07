@@ -10,6 +10,7 @@ import static org.wpilib.units.Units.Volts;
 import java.util.Optional;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.SubsystemBase;
@@ -28,6 +29,7 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
+import org.wpilib.system.Timer;
 import org.wpilib.util.Alert;
 
 /**
@@ -42,6 +44,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
+    /** One yaw-rate sample per loop, for vision's fast-turn window. */
+    private final RateHistory yawRateHistory = new RateHistory(1.0);
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
     private final Alert gyroDisconnectedAlert =
@@ -148,6 +152,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
+
+        // From logged inputs and the robot clock, so replay builds the same history.
+        yawRateHistory.add(Timer.getTimestamp(), yawRateRadPerSec());
     }
 
     /**
@@ -293,6 +300,14 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     @Override
     public double yawRateRadPerSec() {
         return gyroInputs.connected ? gyroInputs.yawVelocityRadPerSec : getChassisVelocities().omega;
+    }
+
+    /** Largest |yaw rate| over a past span, from one sample per loop over the last second. */
+    @Override
+    public double maxAbsYawRateBetween(double startSeconds, double endSeconds) {
+        return yawRateHistory
+                .maxAbsBetween(startSeconds, endSeconds)
+                .orElse(Math.abs(yawRateRadPerSec()));
     }
 
     /** Maximum linear speed in meters per second. */
