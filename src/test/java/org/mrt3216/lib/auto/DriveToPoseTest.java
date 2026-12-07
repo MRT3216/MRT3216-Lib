@@ -54,7 +54,25 @@ class DriveToPoseTest {
         int runVelocityCalls = 0;
         int stopCalls = 0;
 
-        FakeDrive() {
+        /**
+         * SwerveDrive registers named alerts, which WPILib refuses to create twice in one JVM, so
+         * every test shares one instance and starts from a reset.
+         */
+        private static FakeDrive shared;
+
+        static FakeDrive fresh() {
+            if (shared == null) {
+                shared = new FakeDrive();
+            }
+            shared.pose = new Pose2d();
+            shared.fieldVelocities = new ChassisVelocities();
+            shared.lastCommand = null;
+            shared.runVelocityCalls = 0;
+            shared.stopCalls = 0;
+            return shared;
+        }
+
+        private FakeDrive() {
             super(config(), new GyroIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {});
         }
 
@@ -132,7 +150,7 @@ class DriveToPoseTest {
 
     @Test
     void robotAtRestStartsWithTinyForwardSpeedTowardTheTarget() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         ChassisVelocities out = run(drive, command(drive, target, true), 1);
 
@@ -146,7 +164,7 @@ class DriveToPoseTest {
 
     @Test
     void speedIsPOnTheProfileLagWithNoFeedforward() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         // The robot is held still, so the profile runs away from it at 3 m/s^2. After n loops the
         // profile is 0.5 * a * (n * dt)^2 ahead and the speed is kP times that: there is nothing
@@ -160,7 +178,7 @@ class DriveToPoseTest {
 
     @Test
     void robotAheadOfTheProfileIsToldToBackAway() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         DriveToPose command = command(drive, target, true);
         command.initialize();
@@ -174,7 +192,7 @@ class DriveToPoseTest {
 
     @Test
     void movingTowardTheTargetSeedsTheProfileWithThatVelocity() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         drive.fieldVelocities = new ChassisVelocities(1.0, 0.0, 0.0);
         // The profile starts at -1 m/s (distance shrinking), so after one step it is
@@ -185,12 +203,13 @@ class DriveToPoseTest {
 
     @Test
     void movingAwayFromTheTargetIsTreatedAsStandingStill() {
-        FakeDrive away = new FakeDrive();
-        away.fieldVelocities = new ChassisVelocities(-1.0, 0.0, 0.0);
-        FakeDrive still = new FakeDrive();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
-        double awaySpeed = run(away, command(away, target, true), 1).vx;
-        double stillSpeed = run(still, command(still, target, true), 1).vx;
+        FakeDrive drive = FakeDrive.fresh();
+        double stillSpeed = run(drive, command(drive, target, true), 1).vx;
+
+        drive = FakeDrive.fresh();
+        drive.fieldVelocities = new ChassisVelocities(-1.0, 0.0, 0.0);
+        double awaySpeed = run(drive, command(drive, target, true), 1).vx;
         // The seed velocity is clamped to at most zero, so backing away does not widen the profile.
         assertEquals(stillSpeed, awaySpeed, EPS);
     }
@@ -198,13 +217,13 @@ class DriveToPoseTest {
     @Test
     void speedFollowsTheDirectionToTheTargetInFieldFrame() {
         // Heading 0: robot-relative equals field-relative.
-        FakeDrive north = new FakeDrive();
+        FakeDrive north = FakeDrive.fresh();
         ChassisVelocities toNorth = run(north, command(north, new Pose2d[] {pose(0.0, 2.0, 0.0)}, true), 10);
         assertEquals(0.0, toNorth.vx, EPS);
         assertEquals(0.18, toNorth.vy, 1e-6);
 
         // A diagonal target splits the speed by the direction cosines.
-        FakeDrive diagonal = new FakeDrive();
+        FakeDrive diagonal = FakeDrive.fresh();
         ChassisVelocities toDiagonal =
                 run(diagonal, command(diagonal, new Pose2d[] {pose(3.0, 4.0, 0.0)}, true), 10);
         assertEquals(0.18 * 0.6, toDiagonal.vx, 1e-6);
@@ -215,7 +234,7 @@ class DriveToPoseTest {
     void commandIsRotatedIntoTheRobotFrame() {
         // Robot faces +Y (90 degrees); the target is straight along field +X, which is the robot's
         // right: robot-relative vy is negative.
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         drive.pose = pose(0.0, 0.0, 90.0);
         ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 90.0)}, true), 10);
         assertEquals(0.0, out.vx, 1e-6);
@@ -224,7 +243,7 @@ class DriveToPoseTest {
 
     @Test
     void theTargetIsReadEveryLoopSoAMovingTargetIsFollowed() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         DriveToPose command = command(drive, target, true);
         command.initialize();
@@ -243,7 +262,7 @@ class DriveToPoseTest {
 
     @Test
     void insideThePositionToleranceTheLinearCommandIsZeroButHeadingStillRuns() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         drive.pose = pose(1.99, 0.0, 0.0); // 1 cm away, tolerance is 2 cm
         ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 57.29577951308232)}, true), 1);
         assertEquals(0.0, out.vx, 0.0);
@@ -253,7 +272,7 @@ class DriveToPoseTest {
 
     @Test
     void justOutsideThePositionToleranceTheLinearCommandIsNonZero() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         drive.pose = pose(1.979, 0.0, 0.0); // 2.1 cm away
         ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true), 1);
         assertTrue(out.vx > 0.0);
@@ -261,7 +280,7 @@ class DriveToPoseTest {
 
     @Test
     void standingOnTheTargetCommandsNothing() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         drive.pose = pose(2.0, 1.0, 30.0);
         ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 1.0, 30.0)}, true), 1);
         assertEquals(0.0, out.vx, 0.0);
@@ -273,7 +292,7 @@ class DriveToPoseTest {
 
     @Test
     void headingCommandIsPOnTheThetaProfileLag() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         drive.pose = pose(2.0, 0.0, 0.0);
         // Target heading 1 rad away, no translation. After one step the theta profile is
         // 0.5 * 12 * 0.02^2 = 0.0024 rad ahead; omega = kP (5) * 0.0024.
@@ -285,12 +304,12 @@ class DriveToPoseTest {
     @Test
     void headingTurnsTheShortWayAcrossPlusMinusPi() {
         // 170 degrees to -170 degrees is 20 degrees counterclockwise, not 340 clockwise.
-        FakeDrive ccw = new FakeDrive();
+        FakeDrive ccw = FakeDrive.fresh();
         ccw.pose = pose(0.0, 0.0, 170.0);
         assertTrue(run(ccw, command(ccw, new Pose2d[] {pose(0.0, 0.0, -170.0)}, true), 1).omega > 0.0);
 
         // And the reverse crossing turns clockwise.
-        FakeDrive cw = new FakeDrive();
+        FakeDrive cw = FakeDrive.fresh();
         cw.pose = pose(0.0, 0.0, -170.0);
         assertTrue(run(cw, command(cw, new Pose2d[] {pose(0.0, 0.0, 170.0)}, true), 1).omega < 0.0);
     }
@@ -299,7 +318,7 @@ class DriveToPoseTest {
 
     @Test
     void atGoalNeedsBothPositionAndHeading() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         DriveToPose command = command(drive, target, true);
 
@@ -315,7 +334,7 @@ class DriveToPoseTest {
 
     @Test
     void atGoalWrapsTheHeadingErrorAcrossPlusMinusPi() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, -179.5)};
         DriveToPose command = command(drive, target, true);
 
@@ -328,7 +347,7 @@ class DriveToPoseTest {
 
     @Test
     void atGoalIgnoresTheSignOfTheHeadingError() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         DriveToPose command = command(drive, target, true);
 
@@ -340,7 +359,7 @@ class DriveToPoseTest {
 
     @Test
     void isFinishedFollowsAtGoalOnlyWhenFinishAtGoalIsSet() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         DriveToPose finishing = command(drive, target, true);
         DriveToPose holding = command(drive, target, false);
@@ -358,7 +377,7 @@ class DriveToPoseTest {
 
     @Test
     void endStopsTheDriveWhetherOrNotInterrupted() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         DriveToPose command = command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true);
 
         command.end(false);
@@ -371,7 +390,7 @@ class DriveToPoseTest {
 
     @Test
     void executeSendsExactlyOneVelocityCommandPerLoopAndDoesNotStop() {
-        FakeDrive drive = new FakeDrive();
+        FakeDrive drive = FakeDrive.fresh();
         DriveToPose command = command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true);
         run(drive, command, 3);
         assertNotNull(drive.lastCommand);
