@@ -10,6 +10,7 @@ import static org.wpilib.units.Units.Volts;
 import java.util.Optional;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.vision.VisionConsumer;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.SubsystemBase;
@@ -148,6 +149,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
+        LoggedTracer.record("Drive");
     }
 
     /**
