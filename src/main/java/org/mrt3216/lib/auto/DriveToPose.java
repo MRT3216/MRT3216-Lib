@@ -13,7 +13,6 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.trajectory.TrapezoidProfile;
-import org.wpilib.math.util.MathUtil;
 
 /**
  * Drives straight to a field pose with profiled PID on distance and heading. Use it for the last
@@ -206,7 +205,7 @@ public class DriveToPose extends Command {
         if (max <= min) {
             return value > min ? 1.0 : 0.0;
         }
-        return MathUtil.clamp((value - min) / (max - min), 0.0, 1.0);
+        return Math.clamp((value - min) / (max - min), 0.0, 1.0);
     }
 
     /**
