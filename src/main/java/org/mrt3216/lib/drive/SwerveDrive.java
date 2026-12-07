@@ -10,6 +10,7 @@ import static org.wpilib.units.Units.Volts;
 import java.util.Optional;
 import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
 import org.wpilib.command2.Command;
@@ -155,6 +156,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
         // From logged inputs and the robot clock, so replay builds the same history.
         yawRateHistory.add(Timer.getTimestamp(), yawRateRadPerSec());
+        LoggedTracer.record("Drive");
     }
 
     /**

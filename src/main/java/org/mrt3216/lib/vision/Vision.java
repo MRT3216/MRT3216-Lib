@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.LoggedTunableNumber;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
@@ -293,6 +294,7 @@ public class Vision extends SubsystemBase {
         Logger.recordOutput("Vision/Summary/PrecisionMode", precisionMode);
         rejectCounts.forEach(
                 (reason, count) -> Logger.recordOutput("Vision/Summary/RejectCounts/" + reason.name(), count));
+        LoggedTracer.record("Vision");
     }
 
     /** Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check. */
