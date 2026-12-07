@@ -27,7 +27,8 @@ public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
     /**
      * @param camera camera name and mounting (the mount places the simulated camera)
      * @param field AprilTag layout
-     * @param poseSupplier the simulated robot's true pose (from the drive sim)
+     * @param poseSupplier the simulated robot's true pose: {@code drive::getSimTruePose}, not
+     *     {@code drive::getPose}, or the cameras only ever confirm the estimate
      */
     public VisionIOPhotonVisionSim(CameraConfig camera, Field field, Supplier<Pose2d> poseSupplier) {
         super(camera);
