@@ -1,0 +1,381 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.auto;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.drive.GyroIO;
+import org.mrt3216.lib.drive.ModuleIO;
+import org.mrt3216.lib.drive.SwerveConfig;
+import org.mrt3216.lib.drive.SwerveDrive;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+
+/**
+ * Characterization tests: they pin what {@link DriveToPose} does today so that a later control
+ * change (setpoint-velocity feedforward, single target read per loop) shows up as a small, checked
+ * diff. They describe current behavior, including its quirks; they are not a statement that the
+ * behavior is ideal.
+ *
+ * <p>Sign conventions pinned here:
+ *
+ * <ul>
+ *   <li>The distance profile runs on distance-to-target with a goal of 0, and the command is
+ *       {@code speed = -driveController.calculate(distance, 0)}. Positive {@code speed} drives
+ *       toward the target.
+ *   <li>The speed comes from the PID term alone (profile setpoint minus measurement, times kP):
+ *       a robot behind the profile is told to speed up, a robot ahead of it is told to slow down or
+ *       back away. There is no profile-velocity feedforward.
+ *   <li>The command is field-relative until it is rotated into the robot frame at the end.
+ * </ul>
+ */
+class DriveToPoseTest {
+    private static final double EPS = 1e-9;
+    private static final double DT = 0.02;
+
+    /** Gains from {@link DriveToPose.Config#defaults()}: kP 3, 3 m/s, 3 m/s^2, 2 cm, 2 degrees. */
+    private static final DriveToPose.Config CONFIG = DriveToPose.Config.defaults();
+
+    /** A drive whose pose and velocity the test sets, and which records what it was told to do. */
+    private static final class FakeDrive extends SwerveDrive {
+        Pose2d pose = new Pose2d();
+        ChassisVelocities fieldVelocities = new ChassisVelocities();
+        ChassisVelocities lastCommand = null;
+        int runVelocityCalls = 0;
+        int stopCalls = 0;
+
+        FakeDrive() {
+            super(config(), new GyroIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {});
+        }
+
+        @Override
+        public Pose2d getPose() {
+            return pose;
+        }
+
+        @Override
+        public ChassisVelocities getFieldVelocities() {
+            return fieldVelocities;
+        }
+
+        @Override
+        public void runVelocity(ChassisVelocities velocities) {
+            lastCommand = velocities;
+            runVelocityCalls++;
+        }
+
+        @Override
+        public void stop() {
+            stopCalls++;
+        }
+    }
+
+    private static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+            module(double x, double y) {
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.LocationX = x;
+        m.LocationY = y;
+        m.WheelRadius = 0.05;
+        return m;
+    }
+
+    /** Only the module geometry matters; the hardware and PathPlanner fields are never touched. */
+    private static SwerveConfig config() {
+        return new SwerveConfig(
+                null,
+                0,
+                null,
+                module(0.3, 0.3),
+                module(0.3, -0.3),
+                module(-0.3, 0.3),
+                module(-0.3, -0.3),
+                4.0,
+                250.0,
+                true,
+                50.0,
+                5.0,
+                1.5,
+                null,
+                null,
+                null);
+    }
+
+    private static Pose2d pose(double x, double y, double degrees) {
+        return new Pose2d(x, y, Rotation2d.fromDegrees(degrees));
+    }
+
+    private static DriveToPose command(FakeDrive drive, Pose2d[] target, boolean finishAtGoal) {
+        return new DriveToPose(drive, () -> target[0], CONFIG, finishAtGoal);
+    }
+
+    /** Runs initialize and then {@code loops} execute calls; returns the last robot-relative command. */
+    private static ChassisVelocities run(FakeDrive drive, DriveToPose command, int loops) {
+        command.initialize();
+        for (int i = 0; i < loops; i++) {
+            command.execute();
+        }
+        return drive.lastCommand;
+    }
+
+    // --- Speed term: sign and P-only behavior -----------------------------------------------
+
+    @Test
+    void robotAtRestStartsWithTinyForwardSpeedTowardTheTarget() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        ChassisVelocities out = run(drive, command(drive, target, true), 1);
+
+        // After one 20 ms step the profile is 0.5 * 3 * 0.02^2 = 0.0006 m ahead of the robot, and
+        // the P term turns that lag into a speed toward the target: 3 * 0.0006.
+        assertEquals(CONFIG.driveKp() * 0.5 * CONFIG.driveMaxAcceleration() * DT * DT, out.vx, 1e-9);
+        assertTrue(out.vx > 0.0, "positive speed drives toward the target");
+        assertEquals(0.0, out.vy, EPS);
+        assertEquals(0.0, out.omega, EPS);
+    }
+
+    @Test
+    void speedIsPOnTheProfileLagWithNoFeedforward() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        // The robot is held still, so the profile runs away from it at 3 m/s^2. After n loops the
+        // profile is 0.5 * a * (n * dt)^2 ahead and the speed is kP times that: there is nothing
+        // else in the command (no setpoint velocity).
+        int n = 10;
+        ChassisVelocities out = run(drive, command(drive, target, true), n);
+        double lag = 0.5 * CONFIG.driveMaxAcceleration() * (n * DT) * (n * DT);
+        assertEquals(CONFIG.driveKp() * lag, out.vx, 1e-6);
+        assertEquals(0.18, out.vx, 1e-6);
+    }
+
+    @Test
+    void robotAheadOfTheProfileIsToldToBackAway() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose command = command(drive, target, true);
+        command.initialize();
+        // The robot jumps to 1 m from the target while the profile still sits near 2 m: it is far
+        // ahead of the profile, so the command is negative (away from the target), kP * 1 m.
+        drive.pose = pose(1.0, 0.0, 0.0);
+        command.execute();
+        assertTrue(drive.lastCommand.vx < 0.0, "ahead of the profile gives a negative speed");
+        assertEquals(-CONFIG.driveKp() * (1.0 - 0.0006), drive.lastCommand.vx, 1e-6);
+    }
+
+    @Test
+    void movingTowardTheTargetSeedsTheProfileWithThatVelocity() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        drive.fieldVelocities = new ChassisVelocities(1.0, 0.0, 0.0);
+        // The profile starts at -1 m/s (distance shrinking), so after one step it is
+        // 1 * 0.02 + 0.0006 = 0.0206 m ahead of the robot, which is held at 2 m.
+        ChassisVelocities out = run(drive, command(drive, target, true), 1);
+        assertEquals(CONFIG.driveKp() * (1.0 * DT + 0.0006), out.vx, 1e-6);
+    }
+
+    @Test
+    void movingAwayFromTheTargetIsTreatedAsStandingStill() {
+        FakeDrive away = new FakeDrive();
+        away.fieldVelocities = new ChassisVelocities(-1.0, 0.0, 0.0);
+        FakeDrive still = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        double awaySpeed = run(away, command(away, target, true), 1).vx;
+        double stillSpeed = run(still, command(still, target, true), 1).vx;
+        // The seed velocity is clamped to at most zero, so backing away does not widen the profile.
+        assertEquals(stillSpeed, awaySpeed, EPS);
+    }
+
+    @Test
+    void speedFollowsTheDirectionToTheTargetInFieldFrame() {
+        // Heading 0: robot-relative equals field-relative.
+        FakeDrive north = new FakeDrive();
+        ChassisVelocities toNorth = run(north, command(north, new Pose2d[] {pose(0.0, 2.0, 0.0)}, true), 10);
+        assertEquals(0.0, toNorth.vx, EPS);
+        assertEquals(0.18, toNorth.vy, 1e-6);
+
+        // A diagonal target splits the speed by the direction cosines.
+        FakeDrive diagonal = new FakeDrive();
+        ChassisVelocities toDiagonal =
+                run(diagonal, command(diagonal, new Pose2d[] {pose(3.0, 4.0, 0.0)}, true), 10);
+        assertEquals(0.18 * 0.6, toDiagonal.vx, 1e-6);
+        assertEquals(0.18 * 0.8, toDiagonal.vy, 1e-6);
+    }
+
+    @Test
+    void commandIsRotatedIntoTheRobotFrame() {
+        // Robot faces +Y (90 degrees); the target is straight along field +X, which is the robot's
+        // right: robot-relative vy is negative.
+        FakeDrive drive = new FakeDrive();
+        drive.pose = pose(0.0, 0.0, 90.0);
+        ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 90.0)}, true), 10);
+        assertEquals(0.0, out.vx, 1e-6);
+        assertEquals(-0.18, out.vy, 1e-6);
+    }
+
+    @Test
+    void theTargetIsReadEveryLoopSoAMovingTargetIsFollowed() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose command = command(drive, target, true);
+        command.initialize();
+        command.execute();
+        assertTrue(drive.lastCommand.vx > 0.0);
+        assertEquals(0.0, drive.lastCommand.vy, EPS);
+
+        // Same distance, new bearing: the next command points along +Y and the profile carries on.
+        target[0] = pose(0.0, 2.0, 0.0);
+        command.execute();
+        assertEquals(0.0, drive.lastCommand.vx, EPS);
+        assertTrue(drive.lastCommand.vy > 0.0);
+    }
+
+    // --- Tolerance ---------------------------------------------------------------------------
+
+    @Test
+    void insideThePositionToleranceTheLinearCommandIsZeroButHeadingStillRuns() {
+        FakeDrive drive = new FakeDrive();
+        drive.pose = pose(1.99, 0.0, 0.0); // 1 cm away, tolerance is 2 cm
+        ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 57.29577951308232)}, true), 1);
+        assertEquals(0.0, out.vx, 0.0);
+        assertEquals(0.0, out.vy, 0.0);
+        assertTrue(out.omega > 0.0, "heading is still corrected inside the position tolerance");
+    }
+
+    @Test
+    void justOutsideThePositionToleranceTheLinearCommandIsNonZero() {
+        FakeDrive drive = new FakeDrive();
+        drive.pose = pose(1.979, 0.0, 0.0); // 2.1 cm away
+        ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true), 1);
+        assertTrue(out.vx > 0.0);
+    }
+
+    @Test
+    void standingOnTheTargetCommandsNothing() {
+        FakeDrive drive = new FakeDrive();
+        drive.pose = pose(2.0, 1.0, 30.0);
+        ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 1.0, 30.0)}, true), 1);
+        assertEquals(0.0, out.vx, 0.0);
+        assertEquals(0.0, out.vy, 0.0);
+        assertEquals(0.0, out.omega, EPS);
+    }
+
+    // --- Heading -----------------------------------------------------------------------------
+
+    @Test
+    void headingCommandIsPOnTheThetaProfileLag() {
+        FakeDrive drive = new FakeDrive();
+        drive.pose = pose(2.0, 0.0, 0.0);
+        // Target heading 1 rad away, no translation. After one step the theta profile is
+        // 0.5 * 12 * 0.02^2 = 0.0024 rad ahead; omega = kP (5) * 0.0024.
+        ChassisVelocities out =
+                run(drive, command(drive, new Pose2d[] {new Pose2d(2.0, 0.0, new Rotation2d(1.0))}, true), 1);
+        assertEquals(5.0 * 0.0024, out.omega, 1e-6);
+    }
+
+    @Test
+    void headingTurnsTheShortWayAcrossPlusMinusPi() {
+        // 170 degrees to -170 degrees is 20 degrees counterclockwise, not 340 clockwise.
+        FakeDrive ccw = new FakeDrive();
+        ccw.pose = pose(0.0, 0.0, 170.0);
+        assertTrue(run(ccw, command(ccw, new Pose2d[] {pose(0.0, 0.0, -170.0)}, true), 1).omega > 0.0);
+
+        // And the reverse crossing turns clockwise.
+        FakeDrive cw = new FakeDrive();
+        cw.pose = pose(0.0, 0.0, -170.0);
+        assertTrue(run(cw, command(cw, new Pose2d[] {pose(0.0, 0.0, 170.0)}, true), 1).omega < 0.0);
+    }
+
+    // --- atGoal and isFinished ---------------------------------------------------------------
+
+    @Test
+    void atGoalNeedsBothPositionAndHeading() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose command = command(drive, target, true);
+
+        drive.pose = pose(1.99, 0.0, 1.0); // 1 cm, 1 degree: inside both
+        assertTrue(command.atGoal());
+
+        drive.pose = pose(1.97, 0.0, 1.0); // 3 cm: outside position
+        assertFalse(command.atGoal());
+
+        drive.pose = pose(1.99, 0.0, 3.0); // 3 degrees: outside heading
+        assertFalse(command.atGoal());
+    }
+
+    @Test
+    void atGoalWrapsTheHeadingErrorAcrossPlusMinusPi() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, -179.5)};
+        DriveToPose command = command(drive, target, true);
+
+        drive.pose = pose(2.0, 0.0, 179.5); // 1 degree apart through 180, not 359
+        assertTrue(command.atGoal());
+
+        drive.pose = pose(2.0, 0.0, 170.0); // 10.5 degrees apart
+        assertFalse(command.atGoal());
+    }
+
+    @Test
+    void atGoalIgnoresTheSignOfTheHeadingError() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose command = command(drive, target, true);
+
+        drive.pose = pose(2.0, 0.0, 1.0);
+        assertTrue(command.atGoal());
+        drive.pose = pose(2.0, 0.0, -1.0);
+        assertTrue(command.atGoal());
+    }
+
+    @Test
+    void isFinishedFollowsAtGoalOnlyWhenFinishAtGoalIsSet() {
+        FakeDrive drive = new FakeDrive();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose finishing = command(drive, target, true);
+        DriveToPose holding = command(drive, target, false);
+
+        drive.pose = pose(2.0, 0.0, 0.0);
+        assertTrue(finishing.isFinished());
+        assertFalse(holding.isFinished(), "a holding command runs until interrupted");
+
+        drive.pose = pose(0.0, 0.0, 0.0);
+        assertFalse(finishing.isFinished());
+        assertFalse(holding.isFinished());
+    }
+
+    // --- end ---------------------------------------------------------------------------------
+
+    @Test
+    void endStopsTheDriveWhetherOrNotInterrupted() {
+        FakeDrive drive = new FakeDrive();
+        DriveToPose command = command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true);
+
+        command.end(false);
+        assertEquals(1, drive.stopCalls);
+        command.end(true);
+        assertEquals(2, drive.stopCalls);
+        assertNull(drive.lastCommand, "end stops through stop(), not a velocity command");
+        assertEquals(0, drive.runVelocityCalls);
+    }
+
+    @Test
+    void executeSendsExactlyOneVelocityCommandPerLoopAndDoesNotStop() {
+        FakeDrive drive = new FakeDrive();
+        DriveToPose command = command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true);
+        run(drive, command, 3);
+        assertNotNull(drive.lastCommand);
+        assertEquals(3, drive.runVelocityCalls);
+        assertEquals(0, drive.stopCalls);
+    }
+}
