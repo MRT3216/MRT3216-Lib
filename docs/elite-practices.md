@@ -1,7 +1,9 @@
 # What elite FRC teams do that MRT3216 should adopt
 
-Research, Dec 7, 2026. Living copy: [Claude Doc](https://claude.ai/artifact/CELW5A3smtWfxDNLd48HDR).
-This file is a snapshot for review by other agents and people; it proposes work and changes no code.
+Research, Dec 7, 2026; revised the same day after Instinct's review on PR #14. This file is the
+source of truth. The [Claude Doc](https://claude.ai/artifact/CELW5A3smtWfxDNLd48HDR) is a readable
+copy and is updated from this file; where they differ, this file wins. It proposes work and changes
+no code. The work it proposes for this repo is queued in `docs/PLAN.md`.
 
 ## Summary
 
@@ -18,7 +20,7 @@ and several are a few dozen lines in MRT3216-Lib.
 | 4 | A shot calculator: latency step, iterated time-of-flight lookahead, launcher offset, aim feedforward, "no-shoot" zones, a driver trim | 6328, 1678 | None yet | Lib (generic) + robot (maps) | Medium, after kickoff |
 | 5 | Gate every shot (or placement) on a verifier: aim error, tilt, spin rate, mechanism at setpoint | 1678, 6328 | None yet | Comp bot | Small |
 | 6 | Log loop time per stage and add a test that builds RobotContainer | 6328 | No timing breakdown; no construction test | Lib util + both robots | Small |
-| 7 | Refuse to run with the wrong robot's constants, keyed on the controller's serial number | 2910 | Comp bot carries Testy's TunerConstants today | Lib util + both robots | Small |
+| 7 | Refuse to run with the wrong robot's constants, keyed on the controller's serial number | 2910 | Comp bot carries Testy's TunerConstants (per the Dec 6 review; the comp bot repo was not re-checked here) | Lib util + both robots | Small |
 | 8 | Camera health: alert when a camera stops sending frames, throttle cameras while disabled, ignore vision for the first moments of auto if it fights the start pose | 6328 | Partial: no per-camera frame-timeout alert | Lib `Vision` | Small |
 | 9 | One superstructure with a wanted state and a current state, transitions planned on a graph | 2910, 254 | 2026 code had none; comp bot not started | Comp bot | Medium |
 | 10 | Scale wheel odometry down when the robot is tilted (bumps, ramps, being hit) | 6328 (2026) | Odometry trusts the wheels at any tilt | Lib `SwerveDrive` | Small, high-risk (odometry) |
@@ -74,8 +76,11 @@ divides vision std dev by tag count squared (k·d²/n²); we divide by n.
 
 Changes for MRT3216-Lib:
 
-1. `VisionProcessor.checkFrame`: use the max yaw rate over [frame − 0.3 s, frame]; `SwerveDrive`
-   keeps a short yaw-rate buffer. Unit test with a turn that stops 0.1 s before the frame.
+1. Single-tag frames only: reject if the max yaw rate over [frame − 0.3 s, frame] exceeds the
+   limit; `SwerveDrive` keeps a short yaw-rate buffer. This matches 254, which applies the window
+   only to single-tag frames. Multi-tag frames keep today's instant check in `checkFrame`, since
+   their pose does not depend on the gyro. Unit test with a turn that stops 0.1 s before a
+   single-tag frame, and one showing a multi-tag frame is unaffected. High-risk (vision fusion).
 2. Log the newest frame age per camera every loop.
 3. Per-camera frame-timeout `Alert` (1.5 s); optional exclusive-tag set toggled by a command.
 4. Allow `CameraConfig.robotToCamera` to be a function of time (comp bot may need it).
@@ -96,7 +101,18 @@ v = kP * (d - d_setpoint) + v_setpoint * clamp((d - r_min) / (r_max - r_min), 0,
 ```
 
 The clamp fades the feedforward out inside a small radius (6328: 1 to 5 cm; 254: 0 to 10 cm).
-Same for heading. Other 6328 details: setpoint kept as a field point so a moving target does not
+Same for heading.
+
+**Sign, in our code.** Our `DriveToPose` runs the profile on distance with a goal of 0 and negates
+the output (`speed = -driveController.calculate(distance, 0.0)`). The profile's setpoint velocity
+therefore points toward the goal as a negative number, so the feedforward term must be
+`-driveController.getSetpoint().velocity`. With the wrong sign the robot is pushed away from the
+target at full fade-in. A unit test must pin this.
+
+**A defect to fix in the same change.** `DriveToPose` calls `targetSupplier.get()` three times per
+loop (in `execute`, and twice more through `atGoal`), so the motion command and the finish check
+can use different targets when the supplier changes. Read the target once per loop and use that
+value everywhere (MRT3216-Lib issue #16). Other 6328 details: setpoint kept as a field point so a moving target does not
 reset the profile; `Setpoint` and `Goal` logged separately; `withinTolerance(distance, angle)` used
 by other commands; optional heading override; tunable gains (drive kP 1.8, 4 m/s, 4 m/s², 1 cm;
 theta kP 5.0, kD 0.5, 1°).
@@ -106,8 +122,10 @@ from that tag alone (gyro heading plus tag angles), kept 0.2 s. Control blends f
 beyond 0.9 m to tag-only inside 0.6 m
 ([RobotState.java 2025](https://github.com/Mechanical-Advantage/RobotCode2025Public/blob/main/src/main/java/org/littletonrobotics/frc2025/RobotState.java)).
 
-Changes: (1) faded setpoint-velocity feedforward, setpoint/goal logging, `withinTolerance` in
-`DriveToPose` (high-risk, Dan reviews); (2) per-tag pose record in `Vision` and a blend option in
+Changes: (0) first, unit tests that pin today's `DriveToPose` behaviour (tolerance, angle wrap,
+`end()` stopping the drive), so the control change shows up as a small, checked diff;
+(1) read the target once per loop (#16), then the faded setpoint-velocity feedforward with the sign
+above, setpoint/goal logging, `withinTolerance` (high-risk, Dan reviews); (2) per-tag pose record in `Vision` and a blend option in
 `DriveToPose`, proved on Testy with a camera mount deliberately 1 cm off; (3) PathPlanner for the
 long trip, hand off about 1 m out.
 
@@ -162,21 +180,23 @@ layout and sim key map.
 
 - One `RobotState` (pose, odometry pose, 2 s buffer, measured and commanded velocity, pose at time t) read by shot math, vision and alignment (6328, 254). For the comp bot: add commanded field velocity and pose-at-time to lib drive; thin robot `RobotState`.
 - Two-layer superstructure: `WantedState` from buttons/autos, `CurrentState` stepped each loop, setting each mechanism's wanted state (2910 [SuperStructure.java](https://github.com/FRCTeam2910/2026CompetitionRobot-Public/blob/main/src/main/java/org/frc2910/robot/subsystems/SuperStructure.java)). 254's state graph with measured transition costs ([SuperstructureStateMachine.java](https://github.com/Team254/FRC-2025-Public/blob/main/src/main/java/com/team254/frc2025/subsystems/superstructure/SuperstructureStateMachine.java)) only if the robot has an elevator plus arm with collision zones.
-- Wrong-robot guard by controller serial (2910 [RobotIdentity.java](https://github.com/FRCTeam2910/2026CompetitionRobot-Public/blob/main/src/main/java/org/frc2910/robot/config/RobotIdentity.java)); confirm the 2027 Systemcore API.
+- Wrong-robot guard by controller serial (2910 [RobotIdentity.java](https://github.com/FRCTeam2910/2026CompetitionRobot-Public/blob/main/src/main/java/org/frc2910/robot/config/RobotIdentity.java)); confirm the 2027 Systemcore API. Fail open: a mismatch, or a serial that cannot be read, raises a critical `Alert` and a dashboard warning but never disables the robot, because a guard that fails closed can brick the robot at an event.
 - Constants next to their subsystem; command factories per mechanism; one driver controller plus a debug controller; LEDs show state.
 
 ## Tuning workflow
 
-- Deploy check: 6328's Gradle `CheckDeploy` fails a deploy with tuning mode on or wrong robot ([build.gradle](https://github.com/Mechanical-Advantage/RobotCode2026Public/blob/main/build.gradle)). Both 2027 robots have tuning mode on today.
+- Deploy check: 6328's Gradle `CheckDeploy` fails a deploy with tuning mode on or wrong robot ([build.gradle](https://github.com/Mechanical-Advantage/RobotCode2026Public/blob/main/build.gradle)). Testy has tuning mode on (`Constants.java`, `tuningMode = true`); the Dec 6 review found the comp bot the same, not re-checked here.
 - Our `LoggedTunableNumber` already has `hasChanged`/`ifChanged`; use them in DriveToPose.
 - Order: wheel radius, drive feedforward, steer/drive PID; slip current (Testy's still unmeasured); camera mounts, then per-camera k at 1 to 4 m; DriveToPose gains; shot or placement maps; replay logs after each event.
 
 ## Roadmap
 
-Before kickoff (lib and Testy):
+Before kickoff (lib and Testy). Lib items are queued as phases or high-risk entries in
+`docs/PLAN.md`; Testy and comp bot items go in those repos' plans.
 
-1. DriveToPose feedforward, logging, `withinTolerance`, heading override, tunable gains. Claude; high-risk.
-2. VisionProcessor windowed yaw-rate check with test; per-camera timeout alert and frame-age log. Claude; high-risk.
+0. DriveToPose tests that pin current behaviour. Codex; standard.
+1. DriveToPose (after 0): target read once per loop (#16), feedforward (sign as above), logging, `withinTolerance`, heading override, tunable gains. Claude; high-risk.
+2. VisionProcessor windowed yaw-rate check for single-tag frames, with tests; per-camera timeout alert and frame-age log. Claude; high-risk.
 3. `LoggedTracer`; `RobotContainer` construction tests. Codex.
 4. Deploy check for tuning mode (comp bot); serial-number guard (both robots). Codex; Dan reviews build files.
 5. Sim ground-truth pose; sim tests for DriveToPose and Testy autos. Codex.
