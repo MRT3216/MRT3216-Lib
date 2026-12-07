@@ -40,6 +40,11 @@ import org.wpilib.math.util.MathUtil;
  *   <li>Heading std dev is always infinite. The gyro owns heading.
  *   <li>Always reject: no tags, a tag outside the allowed set, off the field, off the floor,
  *       tilted, stale or future timestamps, and turning too fast.
+ *   <li>Single tag also rejects a frame if the robot turned faster than {@code
+ *       maxYawRateRadPerSec} at any time in the {@link #SINGLE_TAG_YAW_WINDOW_SECS} before it was
+ *       captured (254's check): the gyro-picked solve relies on the heading history, which is least
+ *       accurate just after a fast turn, and the image can still be blurred. Multi-tag frames
+ *       carry their own heading, so they keep the instant check only.
  * </ul>
  */
 public final class VisionProcessor {
@@ -75,6 +80,14 @@ public final class VisionProcessor {
 
         /** Current yaw rate, rad/s. */
         double yawRateRadPerSec();
+
+        /**
+         * Largest |yaw rate| at any time from {@code startSeconds} to {@code endSeconds}, rad/s.
+         * Without a history this is the current rate.
+         */
+        default double maxAbsYawRateBetween(double startSeconds, double endSeconds) {
+            return Math.abs(yawRateRadPerSec());
+        }
     }
 
     /** An accepted pose, ready for the pose estimator. */
@@ -97,6 +110,9 @@ public final class VisionProcessor {
 
     /** Everything one camera produced in one loop. */
     public record Result(List<Measurement> accepted, List<Rejection> rejected) {}
+
+    /** How far before a single-tag frame a fast turn still rejects it, seconds. */
+    public static final double SINGLE_TAG_YAW_WINDOW_SECS = 0.3;
 
     /** Future timestamps within this much of now are clock jitter, not errors. */
     private static final double FUTURE_TOLERANCE_SECS = 0.02;
@@ -268,6 +284,11 @@ public final class VisionProcessor {
         double distance = tag.bestCameraToTarget().getTranslation().getNorm();
 
         RejectReason reason = checkFrame(timestamp, now, yawRate, params);
+        if (reason == null
+                && robot.maxAbsYawRateBetween(timestamp - SINGLE_TAG_YAW_WINDOW_SECS, timestamp)
+                        > params.maxYawRateRadPerSec()) {
+            reason = RejectReason.YAW_RATE;
+        }
         if (reason == null && distance > camera.maxSingleTagDistanceMeters()) {
             reason = RejectReason.TOO_FAR;
         }
