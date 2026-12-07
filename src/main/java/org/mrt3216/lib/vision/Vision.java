@@ -6,6 +6,7 @@
 package org.mrt3216.lib.vision;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
@@ -41,18 +42,27 @@ import org.wpilib.util.Alert;
  * CameraConfig#logOnly()} are processed and logged the same way but never fused, which is how a new
  * camera is compared against the trusted ones.
  *
- * <p>Logged per camera under {@code Vision/Camera<i>}: Connected, LatencySec, TagPoses, Accepted,
- * Rejected, RejectReasons (parallel to Rejected), StdDevXY (parallel to Accepted) and
- * RobotToCamera. {@code Vision/Summary} has the totals and a count per reject reason.
+ * <p>Logged per camera under {@code Vision/Camera<i>}: Connected, LatencySec, FrameAgeSec,
+ * TagPoses, Accepted, Rejected, RejectReasons (parallel to Rejected), StdDevXY (parallel to
+ * Accepted) and RobotToCamera. {@code Vision/Summary} has the totals and a count per reject reason.
  *
  * <p>It also compares the robot's heading with the heading multi-tag solves give ({@link
  * HeadingCheck}), logged under {@code Vision/HeadingCheck}, and raises an alert when they disagree
  * by more than {@link #HEADING_MISMATCH_LIMIT_DEG}: vision never corrects heading, so a robot that
  * booted facing the wrong way is otherwise only noticed when field-relative driving goes wrong.
+ *
+ * <p>A PhotonVision camera that still reports connected but has sent no frame for {@link
+ * #FRAME_TIMEOUT_SECS} raises a "stalled" alert (a frozen pipeline or a USB camera that dropped
+ * off the coprocessor looks connected to the robot). PhotonVision sends a frame every capture,
+ * tags or not, so silence means a problem. The alert starts after the camera's first frame, and
+ * Limelight IO (which sends no frames) never raises it.
  */
 public class Vision extends SubsystemBase {
     /** Heading disagreement with multi-tag vision that raises the alert, degrees. */
     public static final double HEADING_MISMATCH_LIMIT_DEG = 5.0;
+
+    /** A connected camera with no new frame for this long raises the stalled alert, seconds. */
+    public static final double FRAME_TIMEOUT_SECS = 1.5;
 
     private final VisionConsumer consumer;
     private final Field field;
@@ -60,6 +70,9 @@ public class Vision extends SubsystemBase {
     private final VisionIO[] io;
     private final VisionIOInputsAutoLogged[] inputs;
     private final Alert[] disconnectedAlerts;
+    private final Alert[] stalledAlerts;
+    /** Capture time of each camera's newest frame so far, NaN before the first. */
+    private final double[] lastFrameTimestamps;
     private final VisionProcessor processor;
     private final HeadingCheck headingCheck = HeadingCheck.defaults();
     private final Alert headingMismatchAlert =
@@ -125,12 +138,24 @@ public class Vision extends SubsystemBase {
 
         inputs = new VisionIOInputsAutoLogged[io.length];
         disconnectedAlerts = new Alert[io.length];
+        stalledAlerts = new Alert[io.length];
+        lastFrameTimestamps = new double[io.length];
+        Arrays.fill(lastFrameTimestamps, Double.NaN);
         for (int i = 0; i < io.length; i++) {
             inputs[i] = new VisionIOInputsAutoLogged();
             disconnectedAlerts[i] =
                     new Alert(
                             "Vision/" + cameras.get(i).name() + "/Disconnected",
                             "Vision camera " + cameras.get(i).name() + " is disconnected.",
+                            Alert.Level.MEDIUM);
+            stalledAlerts[i] =
+                    new Alert(
+                            "Vision/" + cameras.get(i).name() + "/Stalled",
+                            "Vision camera "
+                                    + cameras.get(i).name()
+                                    + " is connected but has sent no frames for "
+                                    + FRAME_TIMEOUT_SECS
+                                    + " s.",
                             Alert.Level.MEDIUM);
         }
     }
@@ -211,6 +236,9 @@ public class Vision extends SubsystemBase {
             CameraConfig camera = cameras.get(i);
             VisionIOInputsAutoLogged cameraInputs = inputs[i];
             disconnectedAlerts[i].set(!cameraInputs.connected);
+            lastFrameTimestamps[i] = newestFrameTimestamp(cameraInputs, lastFrameTimestamps[i]);
+            double frameAge = now - lastFrameTimestamps[i];
+            stalledAlerts[i].set(isStalled(cameraInputs.connected, frameAge));
 
             var result = processor.process(i, camera, cameraInputs, consumer, now, params, precisionMode);
             if (!camera.logOnly()) {
@@ -232,6 +260,7 @@ public class Vision extends SubsystemBase {
             Logger.recordOutput(prefix + "/Name", camera.name());
             Logger.recordOutput(prefix + "/LogOnly", camera.logOnly());
             Logger.recordOutput(prefix + "/LatencySec", latency(cameraInputs, now));
+            Logger.recordOutput(prefix + "/FrameAgeSec", frameAge);
             Logger.recordOutput(prefix + "/TagPoses", tagPoses.toArray(new Pose3d[0]));
             Logger.recordOutput(prefix + "/Accepted", accepted.toArray(new Pose3d[0]));
             Logger.recordOutput(prefix + "/StdDevXY", stdDevs);
@@ -310,6 +339,26 @@ public class Vision extends SubsystemBase {
             field.getTagPose(id).ifPresent(poses::add);
         }
         return poses;
+    }
+
+    /**
+     * The newer of {@code previous} and the newest PhotonVision frame this loop (NaN stays NaN
+     * until a frame arrives).
+     */
+    static double newestFrameTimestamp(VisionIO.VisionIOInputs cameraInputs, double previous) {
+        double newest = previous;
+        for (FrameObservation frame : cameraInputs.frames) {
+            newest = Double.isNaN(newest) ? frame.timestamp() : Math.max(newest, frame.timestamp());
+        }
+        return newest;
+    }
+
+    /**
+     * Stalled: connected, has sent a frame before ({@code frameAgeSec} is not NaN), and none for
+     * longer than {@link #FRAME_TIMEOUT_SECS}.
+     */
+    static boolean isStalled(boolean connected, double frameAgeSec) {
+        return connected && frameAgeSec > FRAME_TIMEOUT_SECS;
     }
 
     /** Now minus the newest frame's capture time, or NaN with no frames this loop. */
