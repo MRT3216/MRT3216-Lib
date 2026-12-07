@@ -64,6 +64,9 @@ public class Vision extends SubsystemBase {
     /** A connected camera with no new frame for this long raises the stalled alert, seconds. */
     public static final double FRAME_TIMEOUT_SECS = 1.5;
 
+    /** Frame timestamps up to this far in the future are clock jitter, seconds. */
+    private static final double FUTURE_FRAME_TOLERANCE_SECS = 0.02;
+
     private final VisionConsumer consumer;
     private final Field field;
     private final List<CameraConfig> cameras;
@@ -236,7 +239,11 @@ public class Vision extends SubsystemBase {
             CameraConfig camera = cameras.get(i);
             VisionIOInputsAutoLogged cameraInputs = inputs[i];
             disconnectedAlerts[i].set(!cameraInputs.connected);
-            lastFrameTimestamps[i] = newestFrameTimestamp(cameraInputs, lastFrameTimestamps[i]);
+            // Forget the last frame while disconnected, so a reconnect doesn't read as a stall.
+            lastFrameTimestamps[i] =
+                    cameraInputs.connected
+                            ? newestFrameTimestamp(cameraInputs, lastFrameTimestamps[i], now)
+                            : Double.NaN;
             double frameAge = now - lastFrameTimestamps[i];
             stalledAlerts[i].set(isStalled(cameraInputs.connected, frameAge));
 
@@ -343,11 +350,16 @@ public class Vision extends SubsystemBase {
 
     /**
      * The newer of {@code previous} and the newest PhotonVision frame this loop (NaN stays NaN
-     * until a frame arrives).
+     * until a frame arrives). A frame stamped in the future (beyond clock jitter) is ignored, so one
+     * bad timestamp cannot hide a stall.
      */
-    static double newestFrameTimestamp(VisionIO.VisionIOInputs cameraInputs, double previous) {
+    static double newestFrameTimestamp(
+            VisionIO.VisionIOInputs cameraInputs, double previous, double now) {
         double newest = previous;
         for (FrameObservation frame : cameraInputs.frames) {
+            if (frame.timestamp() > now + FUTURE_FRAME_TOLERANCE_SECS) {
+                continue;
+            }
             newest = Double.isNaN(newest) ? frame.timestamp() : Math.max(newest, frame.timestamp());
         }
         return newest;
