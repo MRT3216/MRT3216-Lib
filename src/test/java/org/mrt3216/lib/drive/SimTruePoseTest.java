@@ -69,6 +69,8 @@ class SimTruePoseTest {
         assertEquals(0.5, truth.getSlipFraction(), EPS);
         truth.setSlipFraction(-1.0);
         assertEquals(0.0, truth.getSlipFraction(), EPS);
+        truth.setSlipFraction(Double.NaN);
+        assertEquals(0.0, truth.getSlipFraction(), EPS);
     }
 
     @Test

@@ -39,10 +39,11 @@ public final class SimTruePose {
     }
 
     /**
-     * Sets the fraction of wheel travel lost to slip, 0 (none) to 0.5. Values outside are clamped.
+     * Sets the fraction of wheel travel lost to slip, 0 (none) to 0.5. Values outside are clamped;
+     * NaN means none.
      */
     public void setSlipFraction(double slipFraction) {
-        this.slipFraction = Math.clamp(slipFraction, 0.0, 0.5);
+        this.slipFraction = Double.isNaN(slipFraction) ? 0.0 : Math.clamp(slipFraction, 0.0, 0.5);
     }
 
     public double getSlipFraction() {
@@ -63,7 +64,11 @@ public final class SimTruePose {
         pose = pose.transformBy(new Twist2d(twist.dx * keep, twist.dy * keep, twist.dtheta).exp());
     }
 
-    /** Teleports the true pose (e.g. when the robot pose is reset at the start of an auto). */
+    /**
+     * Teleports the true pose (e.g. when the robot pose is reset at the start of an auto). This
+     * also throws away the drift so far, so a robot that re-seeds its pose mid-match in sim hides
+     * the drift this class exists to show.
+     */
     public void reset(SwerveModulePosition[] positions, Pose2d newPose) {
         lastPositions = copy(positions);
         pose = newPose;
