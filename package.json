@@ -13,6 +13,6 @@
     "gate": "agent-workflow gate"
   },
   "devDependencies": {
-    "agent-workflow": "github:CSGuy57/agent-workflow#b4841e55247dc86eb5656b2e1b51346b732db339"
+    "agent-workflow": "github:CSGuy57/agent-workflow#9a9db2c2a8001cae23c44e4e8a2ff450618aeb3b"
   }
 }
