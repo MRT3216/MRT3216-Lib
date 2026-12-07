@@ -27,6 +27,16 @@ class ShotSolverTest {
 
     private static final Config CENTERED = config(new Transform2d(), 0.0);
 
+    /** Spinning counterclockwise in place at 1 rad/s. */
+    private static final ChassisVelocities SPIN = new ChassisVelocities(0.0, 0.0, 1.0);
+
+    /** Sliding left at 2 m/s. */
+    private static final ChassisVelocities LEFT = new ChassisVelocities(0.0, 2.0, 0.0);
+
+    /** Launcher 0.5 m in front of the robot center, firing forward. */
+    private static final Transform2d FORWARD_LAUNCHER =
+            new Transform2d(new Translation2d(0.5, 0.0), new Rotation2d());
+
     @Test
     void stillRobotAimsStraightAtTheTarget() {
         Solution s = new ShotSolver(CENTERED).solve(Pose2d.ZERO, STILL, TARGET);
@@ -88,7 +98,8 @@ class ShotSolverTest {
     @Test
     void phaseDelayShootsFromWhereTheRobotWillBe() {
         ChassisVelocities forward = new ChassisVelocities(2.0, 0.0, 0.0);
-        Solution s = new ShotSolver(config(new Transform2d(), 0.1)).solve(Pose2d.ZERO, forward, TARGET);
+        Solution s =
+                new ShotSolver(config(new Transform2d(), 0.1)).solve(Pose2d.ZERO, forward, TARGET);
         assertEquals(0.2, s.launcherPosition().getX(), EPS);
     }
 
@@ -115,8 +126,45 @@ class ShotSolverTest {
         // Moving +y past a target dead ahead: the bearing turns clockwise at about v / d.
         Config noLead = new Config(new Transform2d(), 0.0, d -> 0.0, 0.0, 1.0, 8.0, 1, 1e-6);
         Solution s =
-                new ShotSolver(noLead).solve(Pose2d.ZERO, new ChassisVelocities(0.0, 1.0, 0.0), TARGET);
+                new ShotSolver(noLead)
+                        .solve(Pose2d.ZERO, new ChassisVelocities(0.0, 1.0, 0.0), TARGET);
         assertEquals(-1.0 / 5.0, s.headingRateRadPerSec(), EPS);
+    }
+
+    @Test
+    void spinningMovesAnOffsetLauncherSideways() {
+        // Launcher 0.5 m forward, robot spinning counterclockwise at 1 rad/s: the launcher moves
+        // +y at 0.5 m/s, so the shot leads like a 0.5 m/s sideways drive.
+        Solution s = new ShotSolver(config(FORWARD_LAUNCHER, 0.0)).solve(Pose2d.ZERO, SPIN, TARGET);
+        assertTrue(s.converged());
+        assertTrue(s.aimPoint().getY() < 0.0);
+        Translation2d landing =
+                s.aimPoint().plus(new Translation2d(0.0, 0.5).times(s.timeOfFlightSecs()));
+        assertEquals(TARGET.getX(), landing.getX(), 1e-4);
+        assertEquals(TARGET.getY(), landing.getY(), 1e-4);
+
+        // Bearing rate with no lead: (r x -v) / |r|^2 = (4.5 * -0.5) / 4.5^2.
+        Config noLead =
+                new Config(FORWARD_LAUNCHER, 0.0, d -> 0.0, 0.0, 1.0, 8.0, 1, 1e-6);
+        Solution rate = new ShotSolver(noLead).solve(Pose2d.ZERO, SPIN, TARGET);
+        assertEquals(-0.5 / 4.5, rate.headingRateRadPerSec(), EPS);
+    }
+
+    @Test
+    void phaseDelayTurnsTheRobotBeforeThePieceLeaves() {
+        // Spinning at 1 rad/s with 0.1 s delay: the forward launcher swings to 0.1 rad.
+        Solution s = new ShotSolver(config(FORWARD_LAUNCHER, 0.1)).solve(Pose2d.ZERO, SPIN, TARGET);
+        assertEquals(0.5 * Math.cos(0.1), s.launcherPosition().getX(), EPS);
+        assertEquals(0.5 * Math.sin(0.1), s.launcherPosition().getY(), EPS);
+    }
+
+    @Test
+    void tooFewIterationsIsNotConvergedAndNotValid() {
+        Config oneStep = new Config(new Transform2d(), 0.0, d -> 0.2 * d, 0.0, 1.0, 8.0, 1, 1e-6);
+        Solution s = new ShotSolver(oneStep).solve(Pose2d.ZERO, LEFT, TARGET);
+        assertFalse(s.converged());
+        assertFalse(s.valid());
+        assertFalse(ShotSolver.isAimed(s.robotHeading(), s, 0.5, 0.1));
     }
 
     @Test

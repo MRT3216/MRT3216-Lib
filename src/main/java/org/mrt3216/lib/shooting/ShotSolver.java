@@ -137,8 +137,7 @@ public final class ShotSolver {
 
         // Bearing rate from relative motion: (r x v_rel) / |r|^2, with v_rel = -v_launcher.
         double r2 = toAim.getSquaredNorm();
-        double headingRate =
-                r2 < 1e-9 ? 0.0 : toAim.cross(launcherVelocity.unaryMinus()) / r2;
+        double headingRate = r2 < 1e-9 ? 0.0 : toAim.cross(launcherVelocity.unaryMinus()) / r2;
 
         return new Solution(
                 robotHeading,
@@ -158,14 +157,19 @@ public final class ShotSolver {
     }
 
     /**
-     * Whether the robot is pointed well enough to shoot: within the angle the target's radius
-     * subtends at this distance, plus a fixed tolerance (1678 gates its shots the same way).
+     * Whether the robot is pointed well enough to shoot: the solution is {@link Solution#valid()}
+     * and the heading is within the angle the target's radius subtends at this distance, plus a
+     * fixed tolerance (1678 gates its shots the same way). False for an unconverged or
+     * out-of-range solution, however well aimed.
      */
     public static boolean isAimed(
             Rotation2d currentHeading,
             Solution solution,
             double targetRadiusMeters,
             double extraToleranceRad) {
+        if (!solution.valid()) {
+            return false;
+        }
         double allowed =
                 Math.atan2(targetRadiusMeters, Math.max(solution.distanceMeters(), 1e-6))
                         + extraToleranceRad;
