@@ -33,9 +33,11 @@ import org.wpilib.math.kinematics.ChassisVelocities;
  *   <li>The distance profile runs on distance-to-target with a goal of 0, and the command is
  *       {@code speed = -driveController.calculate(distance, 0)}. Positive {@code speed} drives
  *       toward the target.
- *   <li>The speed comes from the PID term alone (profile setpoint minus measurement, times kP):
- *       a robot behind the profile is told to speed up, a robot ahead of it is told to slow down or
- *       back away. There is no profile-velocity feedforward.
+ *   <li>The speed is the profile's own velocity (feedforward, negated because the profile runs
+ *       toward 0, faded out between 5 cm and 1 cm from the target) plus a P correction on the
+ *       profile lag: a robot behind the profile is told to speed up, a robot ahead of it is told
+ *       to slow down or back away.
+ *   <li>The target is read once per loop, and {@code atGoal} uses that same read.
  *   <li>The command is field-relative until it is rotated into the robot frame at the end.
  * </ul>
  */
@@ -137,6 +139,24 @@ class DriveToPoseTest {
         return new DriveToPose(drive, () -> target[0], CONFIG, finishAtGoal);
     }
 
+    /** Defaults with both P gains at zero, so the command is the feedforward alone. */
+    private static final DriveToPose.Config FF_ONLY =
+            new DriveToPose.Config(
+                    0.0,
+                    CONFIG.driveKd(),
+                    CONFIG.driveMaxVelocity(),
+                    CONFIG.driveMaxAcceleration(),
+                    0.0,
+                    CONFIG.thetaKd(),
+                    CONFIG.thetaMaxVelocity(),
+                    CONFIG.thetaMaxAcceleration(),
+                    CONFIG.positionToleranceMeters(),
+                    CONFIG.angleToleranceRad(),
+                    CONFIG.ffMinRadiusMeters(),
+                    CONFIG.ffMaxRadiusMeters(),
+                    CONFIG.thetaFfMinErrorRad(),
+                    CONFIG.thetaFfMaxErrorRad());
+
     /** Runs initialize and then {@code loops} execute calls; returns the last robot-relative command. */
     private static ChassisVelocities run(FakeDrive drive, DriveToPose command, int loops) {
         command.initialize();
@@ -149,31 +169,33 @@ class DriveToPoseTest {
     // --- Speed term: sign and P-only behavior -----------------------------------------------
 
     @Test
-    void robotAtRestStartsWithTinyForwardSpeedTowardTheTarget() {
+    void robotAtRestStartsWithTheProfileVelocityPlusTheLagCorrection() {
         FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         ChassisVelocities out = run(drive, command(drive, target, true), 1);
 
-        // After one 20 ms step the profile is 0.5 * 3 * 0.02^2 = 0.0006 m ahead of the robot, and
-        // the P term turns that lag into a speed toward the target: 3 * 0.0006.
-        assertEquals(CONFIG.driveKp() * 0.5 * CONFIG.driveMaxAcceleration() * DT * DT, out.vx, 1e-9);
+        // After one 20 ms step the profile moves at 3 * 0.02 = 0.06 m/s toward the target
+        // (feedforward, full at 2 m) and is 0.5 * 3 * 0.02^2 = 0.0006 m ahead of the robot (P term).
+        double ff = CONFIG.driveMaxAcceleration() * DT;
+        double lag = 0.5 * CONFIG.driveMaxAcceleration() * DT * DT;
+        assertEquals(ff + CONFIG.driveKp() * lag, out.vx, 1e-9);
         assertTrue(out.vx > 0.0, "positive speed drives toward the target");
         assertEquals(0.0, out.vy, EPS);
         assertEquals(0.0, out.omega, EPS);
     }
 
     @Test
-    void speedIsPOnTheProfileLagWithNoFeedforward() {
+    void speedIsTheProfileVelocityPlusPOnTheProfileLag() {
         FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         // The robot is held still, so the profile runs away from it at 3 m/s^2. After n loops the
-        // profile is 0.5 * a * (n * dt)^2 ahead and the speed is kP times that: there is nothing
-        // else in the command (no setpoint velocity).
+        // profile moves at a * n * dt (0.6 m/s) and is 0.5 * a * (n * dt)^2 (0.06 m) ahead.
         int n = 10;
         ChassisVelocities out = run(drive, command(drive, target, true), n);
         double lag = 0.5 * CONFIG.driveMaxAcceleration() * (n * DT) * (n * DT);
-        assertEquals(CONFIG.driveKp() * lag, out.vx, 1e-6);
-        assertEquals(0.18, out.vx, 1e-6);
+        double ff = CONFIG.driveMaxAcceleration() * n * DT;
+        assertEquals(ff + CONFIG.driveKp() * lag, out.vx, 1e-6);
+        assertEquals(0.78, out.vx, 1e-6);
     }
 
     @Test
@@ -183,11 +205,11 @@ class DriveToPoseTest {
         DriveToPose command = command(drive, target, true);
         command.initialize();
         // The robot jumps to 1 m from the target while the profile still sits near 2 m: it is far
-        // ahead of the profile, so the command is negative (away from the target), kP * 1 m.
+        // ahead of the profile, so the P term (-kP * ~1 m) outweighs the 0.06 m/s feedforward.
         drive.pose = pose(1.0, 0.0, 0.0);
         command.execute();
         assertTrue(drive.lastCommand.vx < 0.0, "ahead of the profile gives a negative speed");
-        assertEquals(-CONFIG.driveKp() * (1.0 - 0.0006), drive.lastCommand.vx, 1e-6);
+        assertEquals(-CONFIG.driveKp() * (1.0 - 0.0006) + 0.06, drive.lastCommand.vx, 1e-6);
     }
 
     @Test
@@ -195,10 +217,10 @@ class DriveToPoseTest {
         FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(2.0, 0.0, 0.0)};
         drive.fieldVelocities = new ChassisVelocities(1.0, 0.0, 0.0);
-        // The profile starts at -1 m/s (distance shrinking), so after one step it is
-        // 1 * 0.02 + 0.0006 = 0.0206 m ahead of the robot, which is held at 2 m.
+        // The profile starts at -1 m/s (distance shrinking), so after one step it moves at
+        // 1.06 m/s and is 1 * 0.02 + 0.0006 = 0.0206 m ahead of the robot, which is held at 2 m.
         ChassisVelocities out = run(drive, command(drive, target, true), 1);
-        assertEquals(CONFIG.driveKp() * (1.0 * DT + 0.0006), out.vx, 1e-6);
+        assertEquals(1.06 + CONFIG.driveKp() * (1.0 * DT + 0.0006), out.vx, 1e-6);
     }
 
     @Test
@@ -220,14 +242,14 @@ class DriveToPoseTest {
         FakeDrive north = FakeDrive.fresh();
         ChassisVelocities toNorth = run(north, command(north, new Pose2d[] {pose(0.0, 2.0, 0.0)}, true), 10);
         assertEquals(0.0, toNorth.vx, EPS);
-        assertEquals(0.18, toNorth.vy, 1e-6);
+        assertEquals(0.78, toNorth.vy, 1e-6);
 
         // A diagonal target splits the speed by the direction cosines.
         FakeDrive diagonal = FakeDrive.fresh();
         ChassisVelocities toDiagonal =
                 run(diagonal, command(diagonal, new Pose2d[] {pose(3.0, 4.0, 0.0)}, true), 10);
-        assertEquals(0.18 * 0.6, toDiagonal.vx, 1e-6);
-        assertEquals(0.18 * 0.8, toDiagonal.vy, 1e-6);
+        assertEquals(0.78 * 0.6, toDiagonal.vx, 1e-6);
+        assertEquals(0.78 * 0.8, toDiagonal.vy, 1e-6);
     }
 
     @Test
@@ -238,7 +260,7 @@ class DriveToPoseTest {
         drive.pose = pose(0.0, 0.0, 90.0);
         ChassisVelocities out = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 90.0)}, true), 10);
         assertEquals(0.0, out.vx, 1e-6);
-        assertEquals(-0.18, out.vy, 1e-6);
+        assertEquals(-0.78, out.vy, 1e-6);
     }
 
     @Test
@@ -294,11 +316,12 @@ class DriveToPoseTest {
     void headingCommandIsPOnTheThetaProfileLag() {
         FakeDrive drive = FakeDrive.fresh();
         drive.pose = pose(2.0, 0.0, 0.0);
-        // Target heading 1 rad away, no translation. After one step the theta profile is
-        // 0.5 * 12 * 0.02^2 = 0.0024 rad ahead; omega = kP (5) * 0.0024.
+        // Target heading 1 rad away, no translation. After one step the theta profile turns at
+        // 12 * 0.02 = 0.24 rad/s (feedforward, full above 5 degrees of error) and is
+        // 0.5 * 12 * 0.02^2 = 0.0024 rad ahead; omega = 0.24 + kP (5) * 0.0024.
         ChassisVelocities out =
                 run(drive, command(drive, new Pose2d[] {new Pose2d(2.0, 0.0, new Rotation2d(1.0))}, true), 1);
-        assertEquals(5.0 * 0.0024, out.omega, 1e-6);
+        assertEquals(0.24 + 5.0 * 0.0024, out.omega, 1e-6);
     }
 
     @Test
@@ -371,6 +394,92 @@ class DriveToPoseTest {
         drive.pose = pose(0.0, 0.0, 0.0);
         assertFalse(finishing.isFinished());
         assertFalse(holding.isFinished());
+    }
+
+    // --- Feedforward, read count and seeds --------------------------------------------------
+
+    @Test
+    void defaultsArePinned() {
+        assertEquals(3.0, CONFIG.driveKp(), 0.0);
+        assertEquals(0.0, CONFIG.driveKd(), 0.0);
+        assertEquals(3.0, CONFIG.driveMaxVelocity(), 0.0);
+        assertEquals(3.0, CONFIG.driveMaxAcceleration(), 0.0);
+        assertEquals(5.0, CONFIG.thetaKp(), 0.0);
+        assertEquals(0.0, CONFIG.thetaKd(), 0.0);
+        assertEquals(0.01, CONFIG.ffMinRadiusMeters(), 0.0);
+        assertEquals(0.05, CONFIG.ffMaxRadiusMeters(), 0.0);
+        assertEquals(0.0, CONFIG.thetaFfMinErrorRad(), 0.0);
+        assertEquals(Math.toRadians(5.0), CONFIG.thetaFfMaxErrorRad(), 1e-12);
+    }
+
+    @Test
+    void feedforwardAloneDrivesTowardTheTargetAndIsCappedAtMaxVelocity() {
+        FakeDrive drive = FakeDrive.fresh();
+        Pose2d[] target = {pose(10.0, 0.0, 0.0)};
+        DriveToPose command = new DriveToPose(drive, () -> target[0], FF_ONLY, true);
+        command.initialize();
+        command.execute();
+        // Sign: the feedforward alone is positive, toward the target.
+        assertEquals(CONFIG.driveMaxAcceleration() * DT, drive.lastCommand.vx, 1e-9);
+        // Held still for 1.2 s, the profile would reach 3.6 m/s but is capped at 3 m/s.
+        for (int i = 1; i < 60; i++) {
+            command.execute();
+        }
+        assertEquals(CONFIG.driveMaxVelocity(), drive.lastCommand.vx, 1e-9);
+    }
+
+    @Test
+    void fadeIsZeroInsideMinFullOutsideMaxAndLinearBetween() {
+        assertEquals(0.0, DriveToPose.fade(0.005, 0.01, 0.05), 0.0);
+        assertEquals(0.0, DriveToPose.fade(0.01, 0.01, 0.05), 0.0);
+        assertEquals(0.5, DriveToPose.fade(0.03, 0.01, 0.05), 1e-12);
+        assertEquals(1.0, DriveToPose.fade(0.05, 0.01, 0.05), 0.0);
+        assertEquals(1.0, DriveToPose.fade(2.0, 0.01, 0.05), 0.0);
+        // A degenerate range is a step, never a division by zero.
+        assertEquals(0.0, DriveToPose.fade(0.0, 0.0, 0.0), 0.0);
+        assertEquals(1.0, DriveToPose.fade(0.1, 0.0, 0.0), 0.0);
+    }
+
+    @Test
+    void theTargetIsReadOncePerLoopAndAtGoalUsesThatRead() {
+        FakeDrive drive = FakeDrive.fresh();
+        int[] reads = {0};
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose command =
+                new DriveToPose(
+                        drive,
+                        () -> {
+                            reads[0]++;
+                            return target[0];
+                        },
+                        CONFIG,
+                        true);
+        command.initialize();
+        assertEquals(1, reads[0]);
+        command.execute();
+        assertEquals(2, reads[0], "execute reads the target exactly once");
+        command.isFinished();
+        command.atGoal();
+        assertEquals(2, reads[0], "isFinished and atGoal reuse this loop's read");
+
+        // A supplier that changes between reads cannot split the command from the finish check:
+        // the robot sits on the target it was driven toward this loop, so it is at goal.
+        drive.pose = pose(2.0, 0.0, 0.0);
+        command.execute();
+        target[0] = pose(5.0, 0.0, 0.0);
+        assertTrue(command.isFinished());
+    }
+
+    @Test
+    void headingProfileIsSeededWithTheMeasuredTurnRate() {
+        FakeDrive drive = FakeDrive.fresh();
+        drive.pose = pose(2.0, 0.0, 0.0);
+        drive.fieldVelocities = new ChassisVelocities(0.0, 0.0, 1.0);
+        Pose2d[] target = {new Pose2d(2.0, 0.0, new Rotation2d(1.0))};
+        DriveToPose command = new DriveToPose(drive, () -> target[0], FF_ONLY, true);
+        // Seeded at 1 rad/s, one step at 12 rad/s^2 gives 1.24 rad/s: with kP 0 that is omega.
+        ChassisVelocities out = run(drive, command, 1);
+        assertEquals(1.0 + CONFIG.thetaMaxAcceleration() * DT, out.omega, 1e-9);
     }
 
     // --- end ---------------------------------------------------------------------------------
