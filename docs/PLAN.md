@@ -11,5 +11,18 @@ Tiers: **light** (docs, small mechanical edits), **standard** (normal code), **h
 
 ## Phases
 
-None yet.
+From `docs/elite-practices.md` (Dec 7, 2026). Phases 1 to 4 can be dispatched; the high-risk work
+below runs interactively with Dan.
+
+1. [ ] **Phase 1.** DriveToPose tests. Unit tests that pin today's `DriveToPose` behaviour before any control change: tolerance, angle wrap, `end()` stopping the drive, `isFinished` with and without `finishAtGoal`. Files: `src/test/java/org/mrt3216/lib/auto/DriveToPoseTest.java` (new); no change to `auto/DriveToPose.java`. **Agent:** Codex / Claude. **Tier:** standard.
+2. [ ] **Phase 2.** Loop-stage timing. Add `util/LoggedTracer` (reset at loop start, `record(name)` logs milliseconds since the last record, as 6328 does) and call it at the end of `SwerveDrive.periodic` and `Vision.periodic`, with a unit test. Files: `util/LoggedTracer.java` (new), `drive/SwerveDrive.java`, `vision/Vision.java`, a test. **Agent:** Codex / Claude. **Tier:** standard.
+3. [ ] **Phase 3.** Shot solver. A pure `ShotSolver` (6328-style: phase-delay step, setpoint velocity at the launcher, iterated time-of-flight lookahead with a simple drag term, launcher-offset aim, aim-rate output, validity range) returning a record, with unit tests for a still robot, a robot driving straight at the target and one driving sideways. No robot wiring. Files: new package `shooting/`, tests. **Agent:** Claude / Codex. **Tier:** standard.
+4. [ ] **Phase 4.** Sim camera ground truth. Add a simulation-only true pose for the drive (integrated from the simulated modules, with optional injected wheel slip) that robots can pass to `VisionIOPhotonVisionSim`'s pose supplier instead of the estimated pose, so sim shows vision correcting drift. Testy's wiring change follows in its own repo. Files: `drive/ModuleIOSim.java` or a new sim-pose class, `drive/SwerveDrive.java`, a test. **Agent:** Codex / Claude. **Tier:** standard.
+
+### High-risk (interactive with Dan, never dispatched)
+
+- DriveToPose: read the target once per loop (issue #16), then the faded setpoint-velocity feedforward with the sign noted in `docs/elite-practices.md`, setpoint/goal logging, `withinTolerance`, heading override. After Phase 1.
+- VisionProcessor: windowed yaw-rate check (0.3 s) for single-tag frames only; per-camera frame-timeout `Alert` and frame-age log.
+- SwerveDrive: expose commanded field velocity and pose at a past time; tilt-scaled wheel odometry behind a flag, off by default.
+- Vision: log-only trial of PhotonVision's constrained SolvePnP on one camera.
 
