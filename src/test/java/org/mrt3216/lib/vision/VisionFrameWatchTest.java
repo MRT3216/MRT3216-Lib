@@ -24,10 +24,19 @@ class VisionFrameWatchTest {
 
     @Test
     void newestFrameTimestampKeepsTheNewestEverSeen() {
-        assertTrue(Double.isNaN(Vision.newestFrameTimestamp(frames(), Double.NaN)));
-        assertEquals(5.1, Vision.newestFrameTimestamp(frames(5.0, 5.1), Double.NaN), 1e-9);
-        assertEquals(5.1, Vision.newestFrameTimestamp(frames(), 5.1), 1e-9);
-        assertEquals(5.1, Vision.newestFrameTimestamp(frames(4.0), 5.1), 1e-9);
+        double now = 6.0;
+        assertTrue(Double.isNaN(Vision.newestFrameTimestamp(frames(), Double.NaN, now)));
+        assertEquals(5.1, Vision.newestFrameTimestamp(frames(5.0, 5.1), Double.NaN, now), 1e-9);
+        assertEquals(5.1, Vision.newestFrameTimestamp(frames(), 5.1, now), 1e-9);
+        assertEquals(5.1, Vision.newestFrameTimestamp(frames(4.0), 5.1, now), 1e-9);
+    }
+
+    @Test
+    void aFutureTimestampCannotHideAStall() {
+        double now = 6.0;
+        assertEquals(5.1, Vision.newestFrameTimestamp(frames(99.0), 5.1, now), 1e-9);
+        assertEquals(6.01, Vision.newestFrameTimestamp(frames(6.01), 5.1, now), 1e-9); // jitter
+        assertTrue(Double.isNaN(Vision.newestFrameTimestamp(frames(99.0), Double.NaN, now)));
     }
 
     @Test

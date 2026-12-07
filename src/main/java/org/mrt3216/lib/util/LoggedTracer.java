@@ -18,6 +18,9 @@ import org.wpilib.system.Timer;
  * periodic. Time spent in a subsystem that does not record is counted in the next one that does,
  * so give each robot subsystem a {@code record} at the end of its periodic too.
  *
+ * <p>Main robot thread only: the timing state is not thread-safe, so never call it from a
+ * notifier or the odometry thread.
+ *
  * <p>Uses the real (monotonic) clock on purpose: these are timings of this run, not inputs, so a
  * replay logs its own timings.
  */
