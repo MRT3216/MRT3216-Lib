@@ -66,6 +66,11 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                 new SwerveModulePosition()
             };
     private final SwerveDrivePoseEstimator poseEstimator;
+    /**
+     * Robot-relative velocity last sent to the modules (after wheel-speed limiting), or null when
+     * the drive is not under velocity control (disabled, characterization).
+     */
+    private ChassisVelocities commandedRobotVelocities = null;
     /** Sim only (null on a real robot): where the simulated robot really is. */
     private final SimTruePose simTruePose;
 
@@ -121,6 +126,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
 
         if (RobotState.isDisabled()) {
+            commandedRobotVelocities = null;
             for (Module module : modules) {
                 module.stop();
             }
@@ -192,10 +198,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             optimized[i] = modules[i].runSetpoint(setpoints[i]);
         }
         Logger.recordOutput("SwerveStates/SetpointsOptimized", optimized);
+        commandedRobotVelocities = kinematics.toChassisVelocities(setpoints);
     }
 
     /** Runs the drive in a straight line with the given open-loop output. */
     public void runCharacterization(double output) {
+        commandedRobotVelocities = null;
         for (Module module : modules) {
             module.runCharacterization(output);
         }
@@ -253,6 +261,33 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     @AutoLogOutput(key = "SwerveChassisVelocities/Measured")
     public ChassisVelocities getChassisVelocities() {
         return kinematics.toChassisVelocities(getModuleVelocities());
+    }
+
+    /**
+     * Field-relative velocity the drive is being commanded to, after wheel-speed limiting. Aiming
+     * and shoot-on-the-move code should prefer this to the measured velocity, which lags the
+     * command by a loop or more (6328 and 254 both aim from the setpoint). Falls back to the
+     * measured velocity when the drive is not under velocity control.
+     */
+    @AutoLogOutput(key = "SwerveChassisVelocities/CommandedField")
+    public ChassisVelocities getCommandedFieldVelocities() {
+        return commandedFieldVelocities(commandedRobotVelocities, getRotation(), getFieldVelocities());
+    }
+
+    /** The commanded robot-relative velocity turned field-relative, or {@code measuredField}. */
+    static ChassisVelocities commandedFieldVelocities(
+            ChassisVelocities commandedRobot, Rotation2d heading, ChassisVelocities measuredField) {
+        return commandedRobot == null ? measuredField : commandedRobot.toFieldRelative(heading);
+    }
+
+    /**
+     * Estimated pose at a past time, from the pose estimator's history (about 1.5 s), with vision
+     * corrections since then applied. Use it to line up something measured at time {@code t} (a
+     * game-piece detection, a shot) with where the robot was then. Empty when {@code t} is outside
+     * the history.
+     */
+    public Optional<Pose2d> getPoseAt(double timestampSeconds) {
+        return poseEstimator.sampleAt(timestampSeconds);
     }
 
     /** Measured field-relative chassis velocities. */
