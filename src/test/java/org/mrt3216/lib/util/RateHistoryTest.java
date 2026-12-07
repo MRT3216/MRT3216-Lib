@@ -11,7 +11,7 @@ class RateHistoryTest {
     private static RateHistory turnThenStop() {
         // Turning at -4 rad/s until t = 1.00, then still. Samples every 20 ms.
         RateHistory history = new RateHistory(1.0);
-        for (int i = 0; i <= 100; i++) {
+        for (int i = 0; i <= 40; i++) { // 0.5 to 1.3 s, all within the 1 s retention
             double t = 0.5 + 0.02 * i;
             history.add(t, t <= 1.0 ? -4.0 : 0.0);
         }
