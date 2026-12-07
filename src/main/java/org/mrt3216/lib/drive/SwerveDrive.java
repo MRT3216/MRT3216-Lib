@@ -66,6 +66,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                 new SwerveModulePosition()
             };
     private final SwerveDrivePoseEstimator poseEstimator;
+    /** Sim only (null on a real robot): where the simulated robot really is. */
+    private final SimTruePose simTruePose;
 
     public SwerveDrive(
             SwerveConfig config,
@@ -86,6 +88,10 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         poseEstimator =
                 new SwerveDrivePoseEstimator(
                         kinematics, rawGyroRotation, lastModulePositions, Pose2d.ZERO);
+        simTruePose =
+                RobotBase.isSimulation()
+                        ? new SimTruePose(kinematics, lastModulePositions, Pose2d.ZERO)
+                        : null;
 
         // Start odometry thread (does nothing if no real hardware registered)
         PhoenixOdometryThread.getInstance().start();
@@ -150,6 +156,13 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             }
 
             poseEstimator.updateWithTime(sampleTimestamps[i], rawGyroRotation, modulePositions);
+            if (simTruePose != null) {
+                simTruePose.update(modulePositions);
+            }
+        }
+        if (simTruePose != null) {
+            Logger.recordOutput("Drive/SimTruePose", simTruePose.getPose());
+            Logger.recordOutput("Drive/SimSlipFraction", simTruePose.getSlipFraction());
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
@@ -284,6 +297,28 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** Resets the estimated pose. */
     public void setPose(Pose2d pose) {
         poseEstimator.resetPosition(rawGyroRotation, getModulePositions(), pose);
+        if (simTruePose != null) {
+            simTruePose.reset(getModulePositions(), pose);
+        }
+    }
+
+    /**
+     * Sim only: where the simulated robot really is. Pass {@code drive::getSimTruePose} to {@code
+     * VisionIOPhotonVisionSim} so cameras render from it. On a real robot this is the estimated
+     * pose.
+     */
+    public Pose2d getSimTruePose() {
+        return simTruePose != null ? simTruePose.getPose() : getPose();
+    }
+
+    /**
+     * Sim only: fraction of wheel travel lost to slip (0 to 0.5), so odometry drifts from the true
+     * pose and vision has something to correct. Does nothing on a real robot.
+     */
+    public void setSimSlipFraction(double slipFraction) {
+        if (simTruePose != null) {
+            simTruePose.setSlipFraction(slipFraction);
+        }
     }
 
     @Override
