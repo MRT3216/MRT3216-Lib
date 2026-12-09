@@ -26,6 +26,16 @@ jobs:
   workflow-rules:
     name: Shared rules check
     runs-on: ubuntu-latest
+    env:
+      # agent-workflow is private: git fetches it with the read-only org secret, only for its own URLs, through
+      # settings for this job's processes only (nothing written to the runner's git config). Unset secret: no change.
+      GIT_CONFIG_COUNT: ${{ secrets.AGENT_WORKFLOW_READ_TOKEN && 3 || 0 }}
+      GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/CSGuy57/agent-workflow
+      GIT_CONFIG_KEY_1: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
+      GIT_CONFIG_VALUE_1: ssh://git@github.com/CSGuy57/agent-workflow
+      GIT_CONFIG_KEY_2: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
+      GIT_CONFIG_VALUE_2: git@github.com:CSGuy57/agent-workflow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
