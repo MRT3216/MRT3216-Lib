@@ -25,9 +25,34 @@ public class Module {
     private final int index;
     private final double wheelRadiusMeters;
 
-    private final Alert driveDisconnectedAlert;
-    private final Alert turnDisconnectedAlert;
-    private final Alert turnEncoderDisconnectedAlert;
+    /**
+     * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
+     * can build more than one drive. [drive, turn, encoder][module index]
+     */
+    private static final Alert[][] alerts = makeAlerts();
+
+    private static Alert[][] makeAlerts() {
+        Alert[][] a = new Alert[4][3];
+        for (int i = 0; i < 4; i++) {
+            a[i][0] =
+                    new Alert(
+                            "Drive/Module" + i + "/DriveDisconnected",
+                            "Disconnected drive motor on module " + i + ".",
+                            Alert.Level.HIGH);
+            a[i][1] =
+                    new Alert(
+                            "Drive/Module" + i + "/TurnDisconnected",
+                            "Disconnected turn motor on module " + i + ".",
+                            Alert.Level.HIGH);
+            a[i][2] =
+                    new Alert(
+                            "Drive/Module" + i + "/EncoderDisconnected",
+                            "Disconnected turn encoder on module " + i + ".",
+                            Alert.Level.HIGH);
+        }
+        return a;
+    }
+
     private SwerveModulePosition[] odometryPositions = new SwerveModulePosition[] {};
 
     public Module(
@@ -38,21 +63,6 @@ public class Module {
         this.io = io;
         this.index = index;
         this.wheelRadiusMeters = constants.WheelRadius;
-        driveDisconnectedAlert =
-                new Alert(
-                        "Drive/Module" + index + "/DriveDisconnected",
-                        "Disconnected drive motor on module " + index + ".",
-                        Alert.Level.HIGH);
-        turnDisconnectedAlert =
-                new Alert(
-                        "Drive/Module" + index + "/TurnDisconnected",
-                        "Disconnected turn motor on module " + index + ".",
-                        Alert.Level.HIGH);
-        turnEncoderDisconnectedAlert =
-                new Alert(
-                        "Drive/Module" + index + "/EncoderDisconnected",
-                        "Disconnected turn encoder on module " + index + ".",
-                        Alert.Level.HIGH);
     }
 
     /** Reads and logs inputs. Call with the odometry lock held. */
@@ -74,9 +84,9 @@ public class Module {
             odometryPositions[i] = new SwerveModulePosition(positionMeters, angle);
         }
 
-        driveDisconnectedAlert.set(!inputs.driveConnected);
-        turnDisconnectedAlert.set(!inputs.turnConnected);
-        turnEncoderDisconnectedAlert.set(!inputs.turnEncoderConnected);
+        alerts[index][0].set(!inputs.driveConnected);
+        alerts[index][1].set(!inputs.turnConnected);
+        alerts[index][2].set(!inputs.turnEncoderConnected);
     }
 
     /**
