@@ -93,6 +93,8 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxYawRate;
     private final LoggedTunableNumber maxAmbiguityWithoutHeading;
     private final LoggedTunableNumber minStdDev;
+    private final LoggedTunableNumber maxMultiTagDistance;
+    private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
 
@@ -138,6 +140,12 @@ public class Vision extends SubsystemBase {
                 new LoggedTunableNumber(
                         "Vision/MaxAmbiguityWithoutHeading", params.maxAmbiguityWithoutHeading());
         minStdDev = new LoggedTunableNumber("Vision/MinStdDevMeters", params.minStdDevMeters());
+        maxMultiTagDistance =
+                new LoggedTunableNumber(
+                        "Vision/MaxMultiTagDistanceMeters", params.maxMultiTagDistanceMeters());
+        maxMultiTagReprojectionError =
+                new LoggedTunableNumber(
+                        "Vision/MaxMultiTagReprojectionError", params.maxMultiTagReprojectionError());
 
         inputs = new VisionIOInputsAutoLogged[io.length];
         disconnectedAlerts = new Alert[io.length];
@@ -177,7 +185,9 @@ public class Vision extends SubsystemBase {
                 maxAge.get(),
                 maxYawRate.get(),
                 maxAmbiguityWithoutHeading.get(),
-                minStdDev.get());
+                minStdDev.get(),
+                maxMultiTagDistance.get(),
+                maxMultiTagReprojectionError.get());
     }
 
     /** Horizontal angle to the best target seen by a camera, for simple aiming. */
@@ -276,6 +286,19 @@ public class Vision extends SubsystemBase {
             Logger.recordOutput(
                     prefix + "/RejectReasons",
                     rejections.stream().map(r -> r.reason().name()).toArray(String[]::new));
+            // Reprojection error of every multi-tag frame, so the limit can be chosen from data.
+            Logger.recordOutput(
+                    prefix + "/MultiTagReprojectionErrorAccepted",
+                    result.accepted().stream()
+                            .filter(m -> !Double.isNaN(m.reprojectionError()))
+                            .mapToDouble(Measurement::reprojectionError)
+                            .toArray());
+            Logger.recordOutput(
+                    prefix + "/MultiTagReprojectionErrorRejected",
+                    result.rejected().stream()
+                            .filter(r -> !Double.isNaN(r.reprojectionError()))
+                            .mapToDouble(Rejection::reprojectionError)
+                            .toArray());
             Logger.recordOutput(
                     prefix + "/RobotToCamera",
                     new Pose3d(camera.robotToCamera().getTranslation(), camera.robotToCamera().getRotation()));
