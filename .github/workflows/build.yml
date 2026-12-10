@@ -29,13 +29,17 @@ jobs:
     env:
       # agent-workflow is private: git fetches it with the read-only org secret, only for its own URLs, through
       # settings for this job's processes only (nothing written to the runner's git config). Unset secret: no change.
-      GIT_CONFIG_COUNT: ${{ secrets.AGENT_WORKFLOW_READ_TOKEN && 3 || 0 }}
+      GIT_CONFIG_COUNT: ${{ secrets.AGENT_WORKFLOW_READ_TOKEN && 4 || 0 }}
       GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
       GIT_CONFIG_VALUE_0: https://github.com/CSGuy57/agent-workflow
       GIT_CONFIG_KEY_1: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
       GIT_CONFIG_VALUE_1: ssh://git@github.com/CSGuy57/agent-workflow
       GIT_CONFIG_KEY_2: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
       GIT_CONFIG_VALUE_2: git@github.com:CSGuy57/agent-workflow
+      # actions/checkout keeps this repo's token as an auth header for all of github.com, and git would send
+      # it instead of the read token above: clear it for CSGuy57's URLs only.
+      GIT_CONFIG_KEY_3: http.https://github.com/CSGuy57/.extraheader
+      GIT_CONFIG_VALUE_3: ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
