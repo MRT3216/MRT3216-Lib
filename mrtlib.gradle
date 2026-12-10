@@ -140,6 +140,12 @@ def checkLibClean = tasks.register("checkLibClean") {
             return
         }
         def status = libGit(['status', '--porcelain'])
+        if (status == null) {
+            throw new GradleException(
+                "Deploy blocked: could not read git status in lib/ on event branch '${robotBranch()}', "
+                + "so the uncommitted-changes check cannot run. Check that git works in lib/ "
+                + "(git submodule update --init), or deploy with -PallowDirtyLib.")
+        }
         if (status) {
             throw new GradleException(
                 "Deploy blocked: lib/ has uncommitted changes on event branch '${robotBranch()}':\n"
@@ -196,11 +202,29 @@ afterEvaluate {
                     workingDir(projectDir)
                     commandLine 'git', 'add', '-A'
                 }.result.get()
-                providers.exec {
+                // Exit 0: nothing staged, so nothing to commit. Exit 1: staged changes.
+                def staged = providers.exec {
+                    workingDir(projectDir)
+                    commandLine 'git', 'diff', '--cached', '--quiet'
+                    ignoreExitValue = true
+                }.result.get().exitValue
+                if (staged == 0) {
+                    println "Nothing to commit on '$branch'."
+                    return
+                }
+                // A rejected commit (hook, missing git identity) must stop the deploy, or the log's
+                // GitSHA would not name the code that ran.
+                def commit = providers.exec {
                     workingDir(projectDir)
                     commandLine 'git', 'commit', '-m', commitMessage
                     ignoreExitValue = true
-                }.result.get()
+                }
+                if (commit.result.get().exitValue != 0) {
+                    throw new GradleException(
+                        "Deploy blocked: the event-branch commit on '$branch' failed, so the log could "
+                        + "not name the code being deployed:\n" + commit.standardOutput.asText.get()
+                        + commit.standardError.asText.get())
+                }
                 println "Committed to '$branch' with message '$commitMessage'"
             }
         }

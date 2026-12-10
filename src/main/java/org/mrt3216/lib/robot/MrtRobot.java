@@ -91,6 +91,10 @@ public abstract class MrtRobot extends LoggedRobot {
     /**
      * Builds the robot's subsystems, bindings and autos. Called once, after logging has started.
      *
+     * <p>It runs inside this class's constructor, so the subclass's own fields are not initialized
+     * yet: build everything here (for example {@code return new RobotContainer();}) and do not read
+     * the subclass's fields.
+     *
      * @return the robot body
      */
     protected abstract RobotBody createBody();
