@@ -51,6 +51,18 @@ under `lib/` is in the next build and deploy, and the debugger steps into lib co
 `mrtlib.gradle` also stops the build with a clear message if `lib/` was never checked out, or if
 the robot's `vendordeps/` versions differ from the lib's.
 
+### Robot start-up (`org.mrt3216.lib.robot`)
+
+A robot's `Robot` extends `MrtRobot`, passes a `RobotSetup` (name, mode, tuning mode, expected
+controller serial, its `BuildConstants`) and builds its `RobotContainer` in `createBody()`. The base
+sets up AdvantageKit logging for real, sim and replay; records robot and Lib git metadata; runs the
+wrong-robot serial check, command logging, `LoggedTracer` and a low-battery alert. Design:
+`docs/design/robot-base.md`.
+
+`mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to
+deploy while `tuningMode` is true (`-PallowTuningMode` overrides) or while `lib/` has uncommitted
+changes (`-PallowDirtyLib` overrides), then commits the robot repo's changes before deploying.
+
 ## Student cheat sheet
 
 **Clone a robot repo (once):**

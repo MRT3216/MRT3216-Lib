@@ -22,10 +22,12 @@ public class Robot extends MrtRobot {
     public Robot() {
         super(new RobotSetup(
                 "Testy",                       // robot name, used in alerts
-                Constants.currentMode,          // REAL / SIM / REPLAY (lib enum)
+                Constants.currentMode,          // REAL / SIM / REPLAY (lib RobotMode enum)
                 Constants.tuningMode,
                 Constants.EXPECTED_SERIAL,
-                BuildConstants.asBuildInfo())); // robot repo git info
+                new BuildInfo(                  // robot repo git info, from its generated BuildConstants
+                        BuildConstants.MAVEN_NAME, BuildConstants.BUILD_DATE, BuildConstants.GIT_SHA,
+                        BuildConstants.GIT_DATE, BuildConstants.GIT_BRANCH, BuildConstants.DIRTY)));
     }
 
     @Override
@@ -66,10 +68,11 @@ in each robot's `Constants`.
 ### 3. Lib commit in the log
 
 `mrtlib.gradle` gets a `createLibVersionFile` task that runs `git rev-parse HEAD`,
-`git status --porcelain` and `git log -1 --format=%cI` inside `lib/` and writes
-`org.mrt3216.lib.LibBuildConstants` to `build/generated/lib-version/` (added as a source dir).
-Compile depends on it, like the robot's `createVersionFile`. If git is missing, the values are
-`unknown` and the build still works.
+`git log -1 --format=%cI` and `git status --porcelain` inside `lib/` and writes
+`mrtlib-version.properties` into the robot's resources (`build/generated/mrtlib-resources/`).
+`LibVersion.load()` reads it at start-up. A resource file rather than a generated class, so Lib's
+own build (which has no robot) still compiles; if the file or git is missing, the values are
+`unknown` and nothing fails. Metadata also gains `RobotName` and `TuningMode`.
 
 ### 4. Low-battery alert
 
@@ -81,7 +84,8 @@ own copy (WPILib 2026, not on Lib).
 ### 5. Gradle checks in `mrtlib.gradle`
 
 - `eventDeploy` (commit working changes when deploying from a branch starting with `event`) and
-  `checkTuningMode` (refuse an event deploy while `tuningMode = true`, `-PallowTuningMode` to
+  `checkTuningMode` (registered only if the robot's `build.gradle` does not define its own, so a
+  robot that moves its `lib` pointer before removing its copies still builds) (refuse an event deploy while `tuningMode = true`, `-PallowTuningMode` to
   override) move into `mrtlib.gradle` unchanged. The robot's `build.gradle` keeps one line naming
   its constants file: `ext.mrtConstantsFile = 'src/main/java/frc/robot/Constants.java'` (default
   that path, so Testy needs nothing).

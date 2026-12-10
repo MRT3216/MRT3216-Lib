@@ -79,3 +79,135 @@ tasks.register("libStatus") {
         }
     }
 }
+
+// 4. Record which lib commit this build contains, for the log metadata (LibGitSHA, LibGitDate,
+// LibGitDirty, read by org.mrt3216.lib.robot.LibVersion). If git is missing the values are
+// "unknown" and the build still works.
+def libVersionDir = layout.buildDirectory.dir("generated/mrtlib-resources")
+def libGit = { List<String> args ->
+    try {
+        def result = providers.exec {
+            workingDir(libDir)
+            commandLine(['git'] + args)
+            ignoreExitValue = true
+        }
+        return result.result.get().exitValue == 0 ? result.standardOutput.asText.get().trim() : null
+    } catch (Exception e) {
+        return null
+    }
+}
+def createLibVersionFile = tasks.register("createLibVersionFile") {
+    group = "MRT3216"
+    description = "Writes the MRT3216-Lib commit into the robot's resources for log metadata."
+    outputs.dir(libVersionDir)
+    outputs.upToDateWhen { false }
+    doLast {
+        def sha = libGit(['rev-parse', 'HEAD']) ?: "unknown"
+        def date = libGit(['log', '-1', '--format=%cI']) ?: "unknown"
+        def status = libGit(['status', '--porcelain'])
+        def dirty = status == null ? "unknown" : (status.isEmpty() ? "0" : "1")
+        def out = libVersionDir.get().file("mrtlib-version.properties").asFile
+        out.parentFile.mkdirs()
+        out.text = "sha=${sha}\ndate=${date}\ndirty=${dirty}\n"
+    }
+}
+sourceSets.main.resources.srcDir(libVersionDir)
+tasks.named("processResources") { dependsOn(createLibVersionFile) }
+
+// 5. Event deploys. On a branch whose name starts with "event", a deploy:
+//    - refuses to run while lib/ has uncommitted changes (the robot repo cannot commit them, and a
+//      commit made inside lib/ at an event is not on Lib main, so robot CI fails at checkout).
+//      Override for one deploy with: ./gradlew deploy -PallowDirtyLib
+//    - refuses to run while Constants.tuningMode is true (a dashboard edit could change the robot
+//      in a match). Override with -PallowTuningMode. A robot whose constants are elsewhere sets
+//      ext.mrtConstantsFile in its build.gradle.
+//    - commits the robot repo's working changes first, so the log's GitSHA names what ran.
+// A robot whose build.gradle still defines its own eventDeploy or checkTuningMode keeps those.
+def isDeploying = { project.gradle.startParameter.taskNames.any({ it.toLowerCase().contains("deploy") }) }
+def robotBranch = {
+    providers.exec {
+        workingDir(projectDir)
+        commandLine 'git', 'branch', '--show-current'
+        ignoreExitValue = true
+    }.standardOutput.asText.get().trim()
+}
+
+def checkLibClean = tasks.register("checkLibClean") {
+    group = "MRT3216"
+    description = "Refuses an event-branch deploy while lib/ has uncommitted changes."
+    doLast {
+        if (!isDeploying() || project.hasProperty("allowDirtyLib") || !robotBranch().startsWith("event")) {
+            return
+        }
+        def status = libGit(['status', '--porcelain'])
+        if (status) {
+            throw new GradleException(
+                "Deploy blocked: lib/ has uncommitted changes on event branch '${robotBranch()}':\n"
+                + status + "\n\nCommit and push them to MRT3216-Lib (or undo them), or deploy with "
+                + "-PallowDirtyLib if you really mean it. The log will mark LibGitDirty.")
+        }
+    }
+}
+
+afterEvaluate {
+    if (tasks.findByName("checkTuningMode") == null) {
+        tasks.register("checkTuningMode") {
+            group = "MRT3216"
+            description = "Refuses an event-branch deploy while Constants.tuningMode is true."
+            doLast {
+                if (!isDeploying() || project.hasProperty("allowTuningMode")) {
+                    return
+                }
+                def branch = robotBranch()
+                if (!branch.startsWith("event")) {
+                    return
+                }
+                def path = project.findProperty("mrtConstantsFile") ?: "src/main/java/frc/robot/Constants.java"
+                def constants = file(path).text
+                def setting = (constants =~ /(?m)^\s*public static final boolean tuningMode\s*=\s*(true|false)\s*;/)
+                if (!setting.find()) {
+                    throw new GradleException(
+                        "Deploy blocked: could not find 'tuningMode = true/false' in ${path}, so the "
+                        + "event-branch tuning check cannot run. Set ext.mrtConstantsFile in "
+                        + "build.gradle, or deploy with -PallowTuningMode.")
+                }
+                if (setting.group(1) == "true") {
+                    throw new GradleException(
+                        "Deploy blocked: tuningMode is true on event branch '$branch'. Set it to false "
+                        + "for competition, or deploy with -PallowTuningMode if you really mean it.")
+                }
+            }
+        }
+    }
+    if (tasks.findByName("eventDeploy") == null) {
+        tasks.register("eventDeploy") {
+            group = "MRT3216"
+            description = "Commits the robot repo's working changes when deploying from an event branch."
+            doLast {
+                if (!isDeploying()) {
+                    return
+                }
+                def branch = robotBranch()
+                if (!branch.startsWith("event")) {
+                    return
+                }
+                def commitMessage = "Update at \"${new Date().toString()}\""
+                providers.exec {
+                    workingDir(projectDir)
+                    commandLine 'git', 'add', '-A'
+                }.result.get()
+                providers.exec {
+                    workingDir(projectDir)
+                    commandLine 'git', 'commit', '-m', commitMessage
+                    ignoreExitValue = true
+                }.result.get()
+                println "Committed to '$branch' with message '$commitMessage'"
+            }
+        }
+        tasks.matching { it.name == "createVersionFile" }.configureEach { dependsOn("eventDeploy") }
+    }
+    tasks.named("eventDeploy") {
+        dependsOn("checkTuningMode")
+        dependsOn(checkLibClean)
+    }
+}
