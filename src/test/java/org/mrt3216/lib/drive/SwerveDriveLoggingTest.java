@@ -29,6 +29,20 @@ class SwerveDriveLoggingTest {
         "/RealOutputs/Odometry/Robot"
     };
 
+    /** Drive health inputs added for issue 34: supply current, temperature, faults, CAN bus. */
+    private static final String[] HEALTH_KEYS = {
+        "/Drive/Module0/DriveSupplyCurrentAmps",
+        "/Drive/Module0/DriveTemperatureCelsius",
+        "/Drive/Module0/DriveFaultField",
+        "/Drive/Module3/TurnSupplyCurrentAmps",
+        "/Drive/Module3/TurnTemperatureCelsius",
+        "/Drive/Module3/TurnFaultField",
+        "/Drive/CanBus/BusUtilization",
+        "/Drive/CanBus/BusOffCount",
+        "/Drive/CanBus/ReceiveErrorCount",
+        "/Drive/CanBus/Available"
+    };
+
     /** Keeps the newest table the logger sends out. */
     private static final class CaptureReceiver implements LogDataReceiver {
         volatile LogTable last;
@@ -74,9 +88,18 @@ class SwerveDriveLoggingTest {
             for (String key : REQUIRED_KEYS) {
                 assertTrue(values.containsKey(key), () -> "missing log key " + key + "; present:\n" + present);
             }
+            for (String key : HEALTH_KEYS) {
+                assertTrue(
+                        values.containsKey(key),
+                        () -> "missing drive health key " + key + "; present:\n" + allKeys(values));
+            }
         } finally {
             Logger.end();
         }
+    }
+
+    private static String allKeys(Map<String, LogTable.LogValue> values) {
+        return String.join("\n", new java.util.TreeSet<>(values.keySet()));
     }
 
     private static SwerveConfig config() {

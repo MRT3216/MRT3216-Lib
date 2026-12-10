@@ -31,6 +31,7 @@ import org.wpilib.math.util.Units;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
+import org.wpilib.units.measure.Temperature;
 import org.wpilib.units.measure.Voltage;
 
 /**
@@ -79,6 +80,9 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final StatusSignal<AngularVelocity> driveVelocity;
     private final StatusSignal<Voltage> driveAppliedVolts;
     private final StatusSignal<Current> driveCurrent;
+    private final StatusSignal<Current> driveSupplyCurrent;
+    private final StatusSignal<Temperature> driveTemperature;
+    private final StatusSignal<Integer> driveFaultField;
 
     // Inputs from turn motor
     private final StatusSignal<Angle> turnAbsolutePosition;
@@ -87,6 +91,12 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final StatusSignal<AngularVelocity> turnVelocity;
     private final StatusSignal<Voltage> turnAppliedVolts;
     private final StatusSignal<Current> turnCurrent;
+    private final StatusSignal<Current> turnSupplyCurrent;
+    private final StatusSignal<Temperature> turnTemperature;
+    private final StatusSignal<Integer> turnFaultField;
+
+    /** Update rate of the supply current, temperature and fault signals. */
+    private static final double HEALTH_SIGNAL_HZ = 10.0;
 
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
@@ -191,6 +201,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         driveVelocity = driveTalon.getVelocity();
         driveAppliedVolts = driveTalon.getMotorVoltage();
         driveCurrent = driveTalon.getStatorCurrent();
+        driveSupplyCurrent = driveTalon.getSupplyCurrent();
+        driveTemperature = driveTalon.getDeviceTemp();
+        driveFaultField = driveTalon.getFaultField();
 
         // Turn status signals
         turnAbsolutePosition = cancoder.getAbsolutePosition();
@@ -199,6 +212,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
+        turnSupplyCurrent = turnTalon.getSupplyCurrent();
+        turnTemperature = turnTalon.getDeviceTemp();
+        turnFaultField = turnTalon.getFaultField();
 
         // Status frame rates: odometry signals fast, everything else at 50 Hz
         BaseStatusSignal.setUpdateFrequencyForAll(
@@ -212,6 +228,15 @@ public class ModuleIOTalonFX implements ModuleIO {
                 turnVelocity,
                 turnAppliedVolts,
                 turnCurrent);
+        // Health signals (supply current, temperature, faults) change slowly: 10 Hz is plenty
+        BaseStatusSignal.setUpdateFrequencyForAll(
+                HEALTH_SIGNAL_HZ,
+                driveSupplyCurrent,
+                driveTemperature,
+                driveFaultField,
+                turnSupplyCurrent,
+                turnTemperature,
+                turnFaultField);
         driveTalon.optimizeBusUtilization();
         turnTalon.optimizeBusUtilization();
     }
@@ -223,6 +248,14 @@ public class ModuleIOTalonFX implements ModuleIO {
         var turnStatus =
                 BaseStatusSignal.refreshAll(turnPosition, turnVelocity, turnAppliedVolts, turnCurrent);
         var turnEncoderStatus = BaseStatusSignal.refreshAll(turnAbsolutePosition);
+        // Health signals refresh on their own so a slow frame never marks the motor disconnected
+        BaseStatusSignal.refreshAll(
+                driveSupplyCurrent,
+                driveTemperature,
+                driveFaultField,
+                turnSupplyCurrent,
+                turnTemperature,
+                turnFaultField);
 
         // Start coupling tracking at the first good steer reading, so the drive position does not
         // jump at boot by however far the module happened to be turned.
@@ -244,6 +277,9 @@ public class ModuleIOTalonFX implements ModuleIO {
                                 couplingRatio));
         inputs.driveAppliedVolts = driveAppliedVolts.getValueAsDouble();
         inputs.driveCurrentAmps = driveCurrent.getValueAsDouble();
+        inputs.driveSupplyCurrentAmps = driveSupplyCurrent.getValueAsDouble();
+        inputs.driveTemperatureCelsius = driveTemperature.getValueAsDouble();
+        inputs.driveFaultField = driveFaultField.getValue();
 
         // Turn inputs
         inputs.turnConnected = turnConnectedDebounce.calculate(turnStatus.isOK());
@@ -253,6 +289,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());
         inputs.turnAppliedVolts = turnAppliedVolts.getValueAsDouble();
         inputs.turnCurrentAmps = turnCurrent.getValueAsDouble();
+        inputs.turnSupplyCurrentAmps = turnSupplyCurrent.getValueAsDouble();
+        inputs.turnTemperatureCelsius = turnTemperature.getValueAsDouble();
+        inputs.turnFaultField = turnFaultField.getValue();
 
         // Odometry samples since last cycle. The thread fills all queues in one locked step, so
         // drive and turn sample i were read together.

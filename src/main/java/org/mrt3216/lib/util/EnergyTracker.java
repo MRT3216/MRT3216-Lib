@@ -12,7 +12,7 @@ import org.littletonrobotics.junction.Logger;
  * Tracks current, power and energy per subsystem and for the whole robot, so you can see which
  * mechanism drains the battery in a match.
  *
- * <p>Each subsystem calls {@link #report} once per loop with the currents from its logged inputs;
+ * <p>Each subsystem calls {@link #reportSupplyCurrent} once per loop with the supply currents from its logged inputs;
  * {@code Robot.robotPeriodic()} calls {@link #periodic} after the scheduler runs. Keys can be
  * hierarchical ({@code "Drive/Module0"}); totals roll up into each parent ({@code "Drive"}).
  */
@@ -33,8 +33,12 @@ public final class EnergyTracker {
         batteryVoltage = volts;
     }
 
-    /** Adds this loop's current draw for a subsystem. Absolute values are summed. */
-    public void report(String key, double... amps) {
+    /**
+     * Adds this loop's current draw for a subsystem. Pass <b>supply</b> (battery side) current,
+     * never stator current: the energy is amps times battery volts, which is only right for supply
+     * current, and stator current over-counts it. Absolute values are summed.
+     */
+    public void reportSupplyCurrent(String key, double... amps) {
         double sum = 0.0;
         for (double amp : amps) {
             sum += Math.abs(amp);

@@ -11,9 +11,9 @@ class EnergyTrackerTest {
     void energyRollsUpToParents() {
         EnergyTracker tracker = new EnergyTracker(0.02);
         tracker.setBatteryVoltage(12.0);
-        tracker.report("Drive/Module0", 10.0, -10.0); // 20 A
-        tracker.report("Drive/Module1", 5.0); // 5 A
-        tracker.report("Intake", 1.0);
+        tracker.reportSupplyCurrent("Drive/Module0", 10.0, -10.0); // 20 A
+        tracker.reportSupplyCurrent("Drive/Module1", 5.0); // 5 A
+        tracker.reportSupplyCurrent("Intake", 1.0);
 
         // 20 A * 12 V * 0.02 s = 4.8 J
         assertEquals(4.8, tracker.getJoules("Drive/Module0"), 1e-9);

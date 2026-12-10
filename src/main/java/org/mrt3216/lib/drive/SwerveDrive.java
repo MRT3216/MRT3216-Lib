@@ -9,6 +9,7 @@ import static org.wpilib.units.Units.Volts;
 
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.EnergyTracker;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
@@ -44,6 +45,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
+    private final CanBusIO canBusIO;
+    private final CanBusIOInputsAutoLogged canBusInputs = new CanBusIOInputsAutoLogged();
     /** One yaw-rate sample per loop, for vision's fast-turn window. */
     private final RateHistory yawRateHistory = new RateHistory(1.0);
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
@@ -74,6 +77,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** Sim only (null on a real robot): where the simulated robot really is. */
     private final SimTruePose simTruePose;
 
+    /** Builds a drive that does not log CAN bus status. */
     public SwerveDrive(
             SwerveConfig config,
             GyroIO gyroIO,
@@ -81,7 +85,23 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             ModuleIO frModuleIO,
             ModuleIO blModuleIO,
             ModuleIO brModuleIO) {
+        this(config, gyroIO, new CanBusIO() {}, flModuleIO, frModuleIO, blModuleIO, brModuleIO);
+    }
+
+    /**
+     * @param canBusIO CAN bus status source for the drive bus: {@link CanBusIOPhoenix} on a robot,
+     *     the default no-op in sim, and the logged inputs in replay
+     */
+    public SwerveDrive(
+            SwerveConfig config,
+            GyroIO gyroIO,
+            CanBusIO canBusIO,
+            ModuleIO flModuleIO,
+            ModuleIO frModuleIO,
+            ModuleIO blModuleIO,
+            ModuleIO brModuleIO) {
         this.config = config;
+        this.canBusIO = canBusIO;
         this.gyroIO = gyroIO;
         modules[0] = new Module(flModuleIO, 0, config.frontLeft());
         modules[1] = new Module(frModuleIO, 1, config.frontRight());
@@ -112,12 +132,27 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                                 (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
     }
 
+    /**
+     * Reports each module's supply current to the energy tracker under {@code Drive/Module<i>}. Call
+     * once per loop, before {@link EnergyTracker#periodic}.
+     */
+    public void reportEnergy(EnergyTracker tracker) {
+        for (int i = 0; i < modules.length; i++) {
+            tracker.reportSupplyCurrent(
+                    "Drive/Module" + i,
+                    modules[i].getDriveSupplyCurrentAmps(),
+                    modules[i].getTurnSupplyCurrentAmps());
+        }
+    }
+
     @Override
     public void periodic() {
         PhoenixOdometryThread.ODOMETRY_LOCK.lock(); // Stop the thread writing while we read
         try {
             gyroIO.updateInputs(gyroInputs);
             Logger.processInputs("Drive/Gyro", gyroInputs);
+            canBusIO.updateInputs(canBusInputs);
+            Logger.processInputs("Drive/CanBus", canBusInputs);
             for (Module module : modules) {
                 module.periodic();
             }
