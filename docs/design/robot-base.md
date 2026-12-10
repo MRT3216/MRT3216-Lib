@@ -1,6 +1,6 @@
 # Design sketch: robot start-up and deploy checks in Lib (issue #35)
 
-Status: **sketch for Dan's yes. No code yet.** Two choices to confirm are marked **Q1** and **Q2**.
+Status: **design approved by Dan (Dec 10)**: Q1 base class, Q2 block an event deploy while `lib/` is dirty, with `-PallowDirtyLib` to override.
 
 ## Problem
 
