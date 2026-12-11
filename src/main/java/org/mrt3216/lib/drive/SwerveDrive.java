@@ -61,6 +61,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final Translation2d[] moduleTranslations;
     private final SwerveDriveKinematics kinematics;
     private Rotation2d rawGyroRotation = Rotation2d.ZERO;
+    // Set by periodic when any odometry sample this loop took its yaw from the wheels.
+    private boolean yawFromWheelsThisLoop = false;
     private final SwerveModulePosition[] lastModulePositions =
             new SwerveModulePosition[] {
                 new SwerveModulePosition(),
@@ -172,6 +174,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
 
         // Replay every odometry sample through the estimator
+        yawFromWheelsThisLoop = false;
         double[] sampleTimestamps = modules[0].getOdometryTimestamps();
         int sampleCount = sampleTimestamps.length;
         for (Module module : modules) {
@@ -193,6 +196,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             if (gyroInputs.connected && i < gyroInputs.odometryYawPositions.length) {
                 rawGyroRotation = gyroInputs.odometryYawPositions[i];
             } else {
+                yawFromWheelsThisLoop = true;
                 // No gyro: integrate the rotation from the module deltas instead
                 Twist2d twist = kinematics.toTwist2d(moduleDeltas);
                 rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
@@ -352,6 +356,15 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             output += module.getFFCharacterizationVelocity() / 4.0;
         }
         return output;
+    }
+
+    /**
+     * Whether every {@link #getGyroRotation} update this loop came from a gyro sample. False when
+     * the gyro is disconnected or any odometry sample lacked a gyro yaw, because those updates are
+     * integrated from the wheels instead.
+     */
+    public boolean isGyroYawFromGyro() {
+        return gyroInputs.connected && !yawFromWheelsThisLoop;
     }
 
     /** Raw gyro yaw from logged inputs (not fused with vision). */
