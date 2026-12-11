@@ -11,7 +11,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
-import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.util.ControllerUtil;
 import org.wpilib.command2.Command;
@@ -165,7 +164,7 @@ public final class DriveCommands {
 
     /**
      * Measures drive kS and kV by ramping voltage. Voltage control only. Results print to the
-     * console and log to {@code Characterization/Drive} when the command is cancelled.
+     * console when the command is cancelled.
      */
     public static Command feedforwardCharacterization(SwerveDrive drive) {
         List<Double> velocitySamples = new LinkedList<>();
@@ -192,12 +191,6 @@ public final class DriveCommands {
                         .finallyDo(
                                 () -> {
                                     int n = velocitySamples.size();
-                                    if (n == 0) {
-                                        System.out.println(
-                                                "********** Drive FF Characterization: no samples collected; "
-                                                        + "let the ramp run before cancelling **********");
-                                        return;
-                                    }
                                     double sumX = 0.0;
                                     double sumY = 0.0;
                                     double sumXY = 0.0;
@@ -212,8 +205,6 @@ public final class DriveCommands {
                                     double kV = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
 
                                     NumberFormat formatter = new DecimalFormat("#0.00000");
-                                    Logger.recordOutput("Characterization/Drive/kS", kS);
-                                    Logger.recordOutput("Characterization/Drive/kV", kV);
                                     System.out.println("********** Drive FF Characterization Results **********");
                                     System.out.println("\tkS: " + formatter.format(kS));
                                     System.out.println("\tkV: " + formatter.format(kV));
@@ -222,8 +213,7 @@ public final class DriveCommands {
 
     /**
      * Measures the wheel radius by spinning in place and comparing gyro rotation to wheel travel.
-     * Results print to the console and log to {@code Characterization/WheelRadius} when the command
-     * is cancelled.
+     * Results print to the console when the command is cancelled.
      */
     public static Command wheelRadiusCharacterization(SwerveDrive drive) {
         SlewRateLimiter limiter = new SlewRateLimiter(WHEEL_RADIUS_RAMP_RATE);
@@ -246,7 +236,6 @@ public final class DriveCommands {
                                     state.positions = drive.getWheelRadiusCharacterizationPositions();
                                     state.lastAngle = drive.getGyroRotation();
                                     state.gyroDelta = 0.0;
-                                    state.sampled = true;
                                 }),
                         Commands.run(
                                         () -> {
@@ -256,30 +245,14 @@ public final class DriveCommands {
                                         })
                                 .finallyDo(
                                         () -> {
-                                            if (!state.sampled) {
-                                                System.out.println(
-                                                        "********** Wheel Radius Characterization: no samples "
-                                                                + "collected; let it spin for at least a second before "
-                                                                + "cancelling **********");
-                                                return;
-                                            }
                                             double[] positions = drive.getWheelRadiusCharacterizationPositions();
                                             double wheelDelta = 0.0;
                                             for (int i = 0; i < 4; i++) {
                                                 wheelDelta += Math.abs(positions[i] - state.positions[i]) / 4.0;
                                             }
-                                            if (wheelDelta <= 0.0) {
-                                                System.out.println(
-                                                        "********** Wheel Radius Characterization: the wheels did "
-                                                                + "not move; check that the characterization ran **********");
-                                                return;
-                                            }
                                             double wheelRadius = (state.gyroDelta * driveBaseRadius) / wheelDelta;
 
                                             NumberFormat formatter = new DecimalFormat("#0.000");
-                                            Logger.recordOutput("Characterization/WheelRadius/WheelDeltaRad", wheelDelta);
-                                            Logger.recordOutput("Characterization/WheelRadius/GyroDeltaRad", state.gyroDelta);
-                                            Logger.recordOutput("Characterization/WheelRadius/RadiusMeters", wheelRadius);
                                             System.out.println(
                                                     "********** Wheel Radius Characterization Results **********");
                                             System.out.println(
@@ -299,6 +272,5 @@ public final class DriveCommands {
         double[] positions = new double[4];
         Rotation2d lastAngle = Rotation2d.ZERO;
         double gyroDelta = 0.0;
-        boolean sampled = false;
     }
 }
