@@ -21,8 +21,8 @@ below runs interactively with Dan. Status checked against `main` on Dec 9, 2026.
 
 ### High-risk (interactive with Dan, never dispatched)
 
-- DriveToPose: heading override. (Done in PR #18: target read once per loop, issue #16; profile-velocity feedforward; setpoint/goal logging; `atGoal` tolerance check.)
+- DriveToPose: heading override. **Open, not in code.** PR #18 did other DriveToPose work (target read once per loop, issue #16; profile-velocity feedforward; setpoint/goal logging; `atGoal` tolerance check).
 - [x] VisionProcessor: windowed yaw-rate check (0.3 s) for single-tag frames only; per-camera frame-timeout `Alert` and frame-age log. Done in PR #19 (merged Dec 7).
-- SwerveDrive: tilt-scaled wheel odometry behind a flag, off by default. (Done in PR #24: commanded field velocity and pose at a past time.)
+- SwerveDrive: tilt-scaled wheel odometry behind a flag, off by default. **Open, not in code.** PR #24 did other SwerveDrive work (commanded field velocity and pose at a past time).
 - Vision: log-only trial of PhotonVision's constrained SolvePnP on one camera.
 

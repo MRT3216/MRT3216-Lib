@@ -17,6 +17,10 @@ import org.wpilib.system.Timer;
 /**
  * Simulated PhotonVision camera. Renders the AprilTags the robot would see from its simulated pose
  * and feeds them through the real {@link VisionIOPhotonVision} code path.
+ *
+ * <p>The simulated world is one static instance shared by every camera and every {@code Vision}
+ * in the JVM: the first instance created fixes the field layout, and later instances add their
+ * cameras to that same world. Create only one {@code Vision} per JVM, in sim and in tests.
  */
 public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
     private static VisionSystemSim visionSim;
