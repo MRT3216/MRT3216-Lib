@@ -128,8 +128,14 @@ public class ModuleIOTalonFX implements ModuleIO {
                 constants.DriveMotorInverted
                         ? InvertedValue.Clockwise_Positive
                         : InvertedValue.CounterClockwise_Positive;
-        tryUntilOk(5, () -> driveTalon.getConfigurator().apply(driveConfig, 0.25));
-        tryUntilOk(5, () -> driveTalon.setPosition(0.0, 0.25));
+        tryUntilOk(
+                "Drive motor CAN " + constants.DriveMotorId + ": config",
+                5,
+                () -> driveTalon.getConfigurator().apply(driveConfig, 0.25));
+        tryUntilOk(
+                "Drive motor CAN " + constants.DriveMotorId + ": position reset",
+                5,
+                () -> driveTalon.setPosition(0.0, 0.25));
 
         // Configure turn motor
         var turnConfig = constants.SteerMotorInitialConfigs;
@@ -157,7 +163,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                 constants.SteerMotorInverted
                         ? InvertedValue.Clockwise_Positive
                         : InvertedValue.CounterClockwise_Positive;
-        tryUntilOk(5, () -> turnTalon.getConfigurator().apply(turnConfig, 0.25));
+        tryUntilOk(
+                "Turn motor CAN " + constants.SteerMotorId + ": config",
+                5,
+                () -> turnTalon.getConfigurator().apply(turnConfig, 0.25));
 
         // Configure CANcoder
         CANcoderConfiguration cancoderConfig = constants.EncoderInitialConfigs;
@@ -166,7 +175,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                 constants.EncoderInverted
                         ? SensorDirectionValue.Clockwise_Positive
                         : SensorDirectionValue.CounterClockwise_Positive;
-        tryUntilOk(5, () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
+        tryUntilOk(
+                "CANcoder CAN " + constants.EncoderId + ": config",
+                5,
+                () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
 
         // Register with the odometry thread
         PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();

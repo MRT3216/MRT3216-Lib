@@ -1,0 +1,111 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.drive;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogDataReceiver;
+import org.littletonrobotics.junction.LogTable;
+import org.littletonrobotics.junction.Logger;
+
+/**
+ * The drive's pose, module velocities and chassis velocities reach the log. These were written
+ * with {@code @AutoLogOutput}, which AdvantageKit scans only in the robot's own package, so in
+ * this library they were never recorded (issue 31). {@link SwerveDrive#periodic} now writes them
+ * with {@code Logger.recordOutput}; this test fails if any of the keys goes missing.
+ */
+class SwerveDriveLoggingTest {
+    private static final String[] REQUIRED_KEYS = {
+        "/RealOutputs/SwerveStates/Measured",
+        "/RealOutputs/SwerveChassisVelocities/Measured",
+        "/RealOutputs/SwerveChassisVelocities/CommandedField",
+        "/RealOutputs/Odometry/Robot"
+    };
+
+    /** Keeps the newest table the logger sends out. */
+    private static final class CaptureReceiver implements LogDataReceiver {
+        volatile LogTable last;
+
+        @Override
+        public void putTable(LogTable table) {
+            last = table;
+        }
+    }
+
+    @Test
+    void periodicRecordsTheDriveOutputs() throws InterruptedException {
+        Logger.AdvancedHooks.disableRobotBaseCheck();
+        CaptureReceiver receiver = new CaptureReceiver();
+        Logger.addDataReceiver(receiver);
+        Logger.start();
+        try {
+            SwerveDrive drive =
+                    new SwerveDrive(
+                            config(),
+                            new GyroIO() {},
+                            new ModuleIO() {},
+                            new ModuleIO() {},
+                            new ModuleIO() {},
+                            new ModuleIO() {});
+
+            Logger.AdvancedHooks.invokePeriodicBeforeUser();
+            drive.periodic();
+            Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
+
+            long deadline = System.currentTimeMillis() + 4000;
+            while (receiver.last == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10);
+            }
+            assertNotNull(receiver.last, "no log table reached the receiver");
+            Map<String, LogTable.LogValue> values = receiver.last.getAll(false);
+            StringBuilder present = new StringBuilder();
+            for (String k : values.keySet()) {
+                if (k.startsWith("/RealOutputs")) {
+                    present.append(k).append(" -> ").append(values.get(k).type).append("\n");
+                }
+            }
+            for (String key : REQUIRED_KEYS) {
+                assertTrue(values.containsKey(key), () -> "missing log key " + key + "; present:\n" + present);
+            }
+        } finally {
+            Logger.end();
+        }
+    }
+
+    private static SwerveConfig config() {
+        return new SwerveConfig(
+                null,
+                0,
+                null,
+                module(0.3, 0.3),
+                module(0.3, -0.3),
+                module(-0.3, 0.3),
+                module(-0.3, -0.3),
+                4.0,
+                250.0,
+                true,
+                50.0,
+                5.0,
+                1.5,
+                null,
+                null,
+                null);
+    }
+
+    private static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+            module(double x, double y) {
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.LocationX = x;
+        m.LocationY = y;
+        m.WheelRadius = 0.05;
+        return m;
+    }
+}

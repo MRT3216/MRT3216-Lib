@@ -113,26 +113,39 @@ public class VisionIOLimelight implements VisionIO {
             List<RobotPoseObservation> poses,
             List<Integer> tagIds) {
         for (TimestampedDoubleArray sample : subscriber.readQueue()) {
-            double[] value = sample.value;
-            if (value.length < 11) {
-                continue;
-            }
-            int firstTagIndex = tagIds.size();
-            int tagCount = 0;
-            for (int i = 11; i + VALUES_PER_TAG <= value.length; i += VALUES_PER_TAG) {
-                tagIds.add((int) value[i]);
-                tagCount++;
-            }
-            poses.add(
-                    new RobotPoseObservation(
-                            // Publish time (ns) minus pipeline latency (ms)
-                            sample.timestamp * 1.0e-9 - value[6] * 1.0e-3,
-                            parsePose(value),
-                            tagCount,
-                            value[9],
-                            type,
-                            firstTagIndex));
+            parseSample(sample.value, sample.timestamp, type, poses, tagIds);
         }
+    }
+
+    /**
+     * Parses one botpose array into a pose observation plus its tag IDs. Package-private so a test
+     * can drive it without a NetworkTables subscriber. Arrays shorter than the 11-field header are
+     * dropped.
+     */
+    static void parseSample(
+            double[] value,
+            long timestampNanos,
+            RobotPoseType type,
+            List<RobotPoseObservation> poses,
+            List<Integer> tagIds) {
+        if (value.length < 11) {
+            return;
+        }
+        int firstTagIndex = tagIds.size();
+        int tagCount = 0;
+        for (int i = 11; i + VALUES_PER_TAG <= value.length; i += VALUES_PER_TAG) {
+            tagIds.add((int) value[i]);
+            tagCount++;
+        }
+        poses.add(
+                new RobotPoseObservation(
+                        // Publish time (ns) minus pipeline latency (ms)
+                        timestampNanos * 1.0e-9 - value[6] * 1.0e-3,
+                        parsePose(value),
+                        tagCount,
+                        value[9],
+                        type,
+                        firstTagIndex));
     }
 
     /** Parses the 3D pose from a Limelight botpose array. */

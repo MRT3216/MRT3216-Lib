@@ -8,7 +8,6 @@ package org.mrt3216.lib.drive;
 import static org.wpilib.units.Units.Volts;
 
 import java.util.Optional;
-import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.RateHistory;
@@ -49,7 +48,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final RateHistory yawRateHistory = new RateHistory(1.0);
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
-    private final Alert gyroDisconnectedAlert =
+    /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
+    private static final Alert gyroDisconnectedAlert =
             new Alert(
                     "Drive/GyroDisconnected",
                     "Disconnected gyro, using kinematics as fallback.",
@@ -173,6 +173,13 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
 
+        // Written here, not by @AutoLogOutput: AdvantageKit scans that annotation only in the
+        // robot's own package (AutoLogOutputManager), and this class is org.mrt3216.lib.
+        Logger.recordOutput("SwerveStates/Measured", getModuleVelocities());
+        Logger.recordOutput("SwerveChassisVelocities/Measured", getChassisVelocities());
+        Logger.recordOutput("SwerveChassisVelocities/CommandedField", getCommandedFieldVelocities());
+        Logger.recordOutput("Odometry/Robot", getPose());
+
         // From logged inputs and the robot clock, so replay builds the same history.
         yawRateHistory.add(Timer.getTimestamp(), yawRateRadPerSec());
         LoggedTracer.record("Drive");
@@ -239,7 +246,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     }
 
     /** Measured module velocities (angle and wheel speed). */
-    @AutoLogOutput(key = "SwerveStates/Measured")
     public SwerveModuleVelocity[] getModuleVelocities() {
         SwerveModuleVelocity[] velocities = new SwerveModuleVelocity[4];
         for (int i = 0; i < 4; i++) {
@@ -258,7 +264,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     }
 
     /** Measured robot-relative chassis velocities. */
-    @AutoLogOutput(key = "SwerveChassisVelocities/Measured")
     public ChassisVelocities getChassisVelocities() {
         return kinematics.toChassisVelocities(getModuleVelocities());
     }
@@ -269,7 +274,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
      * command by a loop or more (6328 and 254 both aim from the setpoint). Falls back to the
      * measured velocity when the drive is not under velocity control.
      */
-    @AutoLogOutput(key = "SwerveChassisVelocities/CommandedField")
     public ChassisVelocities getCommandedFieldVelocities() {
         return commandedFieldVelocities(commandedRobotVelocities, getRotation(), getFieldVelocities());
     }
@@ -319,7 +323,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     }
 
     /** Estimated robot pose on the field. */
-    @AutoLogOutput(key = "Odometry/Robot")
     public Pose2d getPose() {
         return poseEstimator.getEstimatedPosition();
     }

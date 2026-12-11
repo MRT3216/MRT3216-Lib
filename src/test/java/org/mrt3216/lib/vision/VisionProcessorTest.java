@@ -119,6 +119,84 @@ class VisionProcessorTest {
         assertEquals(Double.POSITIVE_INFINITY, measurement.stdDevs().get(2, 0));
     }
 
+    /** Defaults with the two multi-tag limits set (0 means off). */
+    private static VisionParams limits(double maxDistanceMeters, double maxReprojectionError) {
+        VisionParams d = VisionParams.defaults();
+        return new VisionParams(
+                d.kMultiTag(),
+                d.kSingleTag(),
+                d.kPrecise(),
+                d.kMegatag2(),
+                d.maxHeadingErrorRad(),
+                d.fieldMarginMeters(),
+                d.maxZMeters(),
+                d.maxRollPitchRad(),
+                d.maxAgeSecs(),
+                d.maxYawRateRadPerSec(),
+                d.maxAmbiguityWithoutHeading(),
+                d.minStdDevMeters(),
+                maxDistanceMeters,
+                maxReprojectionError);
+    }
+
+    private static Result processMultiTag(VisionParams params) {
+        return new VisionProcessor(FIELD, Set.of())
+                .process(0, CAMERA, multiTagFrame(ROBOT, NOW - 0.05), STILL_FACING_TAG, NOW, params, false);
+    }
+
+    @Test
+    void multiTagLimitsAreOffByDefault() {
+        VisionParams d = VisionParams.defaults();
+        assertEquals(0.0, d.maxMultiTagDistanceMeters());
+        assertEquals(0.0, d.maxMultiTagReprojectionError());
+        // The test frame is about 2.3 m from the tag with a 0.3 px error: accepted with no limits.
+        assertEquals(1, processMultiTag(d).accepted().size());
+    }
+
+    @Test
+    void multiTagBeyondTheDistanceLimitIsRejected() {
+        double distance = cameraToTag(ROBOT).getTranslation().getNorm();
+        assertRejected(processMultiTag(limits(distance - 0.1, 0.0)), RejectReason.MULTITAG_TOO_FAR);
+        assertEquals(1, processMultiTag(limits(distance + 0.1, 0.0)).accepted().size());
+    }
+
+    @Test
+    void multiTagAboveTheReprojectionLimitIsRejected() {
+        assertRejected(processMultiTag(limits(0.0, 0.2)), RejectReason.MULTITAG_REPROJECTION);
+        assertEquals(1, processMultiTag(limits(0.0, 0.5)).accepted().size());
+    }
+
+    @Test
+    void multiTagLimitsDoNotAffectSingleTagFrames() {
+        // Single-tag has its own distance limit on the camera; these limits are multi-tag only.
+        Transform3d best = cameraToTag(ROBOT);
+        Result result =
+                new VisionProcessor(FIELD, Set.of())
+                        .process(
+                                0,
+                                CAMERA,
+                                singleTagFrame(best, best, 0.0),
+                                STILL_FACING_TAG,
+                                NOW,
+                                limits(0.01, 0.01),
+                                false);
+        assertEquals(1, result.accepted().size());
+    }
+
+    @Test
+    void reprojectionErrorIsCarriedOnAcceptedAndRejectedMultiTagFrames() {
+        assertEquals(0.3, processMultiTag(VisionParams.defaults()).accepted().get(0).reprojectionError(), EPS);
+        Result rejected = processMultiTag(limits(0.0, 0.2));
+        assertEquals(0.3, rejected.rejected().get(0).reprojectionError(), EPS);
+    }
+
+    @Test
+    void singleTagMeasurementsHaveNoReprojectionError() {
+        Transform3d best = cameraToTag(ROBOT);
+        Result result = process(singleTagFrame(best, best, 0.0), STILL_FACING_TAG);
+        assertTrue(Double.isNaN(result.accepted().get(0).reprojectionError()));
+    }
+
     @Test
     void singleTagPicksTheSolutionThatMatchesTheGyro() {
         // The "best" solve is the mirror image: it puts the robot turned 30 degrees.

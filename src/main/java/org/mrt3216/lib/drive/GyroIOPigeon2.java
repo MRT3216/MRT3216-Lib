@@ -31,8 +31,14 @@ public class GyroIOPigeon2 implements GyroIO {
 
         Pigeon2Configuration pigeonConfig =
                 config.pigeonConfigs() != null ? config.pigeonConfigs() : new Pigeon2Configuration();
-        PhoenixUtil.tryUntilOk(5, () -> pigeon.getConfigurator().apply(pigeonConfig, 0.25));
-        PhoenixUtil.tryUntilOk(5, () -> pigeon.getConfigurator().setYaw(0.0, 0.25));
+        PhoenixUtil.tryUntilOk(
+                "Pigeon CAN " + config.pigeonId() + ": config",
+                5,
+                () -> pigeon.getConfigurator().apply(pigeonConfig, 0.25));
+        PhoenixUtil.tryUntilOk(
+                "Pigeon CAN " + config.pigeonId() + ": yaw reset",
+                5,
+                () -> pigeon.getConfigurator().setYaw(0.0, 0.25));
 
         PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
