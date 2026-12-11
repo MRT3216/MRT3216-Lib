@@ -14,6 +14,8 @@ public interface CanBusIO {
     class CanBusIOInputs {
         /** False when no real bus is behind this IO (sim, or a drive built without one). */
         public boolean available = false;
+        /** Phoenix status code of the last read ("OK" when it worked). Empty when there is no bus. */
+        public String statusCode = "";
         /** CAN controller state, e.g. ErrorActive or BusOff. Empty when not available. */
         public String state = "";
         /** Bus utilization as Phoenix reports it. */

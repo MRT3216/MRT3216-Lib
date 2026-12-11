@@ -40,7 +40,8 @@ class SwerveDriveLoggingTest {
         "/Drive/CanBus/BusUtilization",
         "/Drive/CanBus/BusOffCount",
         "/Drive/CanBus/ReceiveErrorCount",
-        "/Drive/CanBus/Available"
+        "/Drive/CanBus/Available",
+        "/Drive/CanBus/StatusCode"
     };
 
     /** Keeps the newest table the logger sends out. */

@@ -147,12 +147,14 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     @Override
     public void periodic() {
+        // Outside the odometry lock: a slow CAN status read must not delay odometry sampling.
+        canBusIO.updateInputs(canBusInputs);
+        Logger.processInputs("Drive/CanBus", canBusInputs);
+
         PhoenixOdometryThread.ODOMETRY_LOCK.lock(); // Stop the thread writing while we read
         try {
             gyroIO.updateInputs(gyroInputs);
             Logger.processInputs("Drive/Gyro", gyroInputs);
-            canBusIO.updateInputs(canBusInputs);
-            Logger.processInputs("Drive/CanBus", canBusInputs);
             for (Module module : modules) {
                 module.periodic();
             }

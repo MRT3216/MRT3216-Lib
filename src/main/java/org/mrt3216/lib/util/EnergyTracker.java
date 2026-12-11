@@ -12,8 +12,8 @@ import org.littletonrobotics.junction.Logger;
  * Tracks current, power and energy per subsystem and for the whole robot, so you can see which
  * mechanism drains the battery in a match.
  *
- * <p>Each subsystem calls {@link #reportSupplyCurrent} once per loop with the supply currents from its logged inputs;
- * {@code Robot.robotPeriodic()} calls {@link #periodic} after the scheduler runs. Keys can be
+ * <p>Each subsystem calls {@link #reportSupplyCurrent} once per loop with the supply currents from
+ * its logged inputs; {@code Robot.robotPeriodic()} calls {@link #periodic} after the scheduler runs. Keys can be
  * hierarchical ({@code "Drive/Module0"}); totals roll up into each parent ({@code "Drive"}).
  */
 public final class EnergyTracker {
