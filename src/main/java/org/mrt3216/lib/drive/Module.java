@@ -89,6 +89,16 @@ public class Module {
         alerts[index][2].set(!inputs.turnEncoderConnected);
     }
 
+    /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */
+    public double getDriveSupplyCurrentAmps() {
+        return inputs.driveSupplyCurrentAmps;
+    }
+
+    /** Supply (battery side) current of the turn motor, amps, from the logged inputs. */
+    public double getTurnSupplyCurrentAmps() {
+        return inputs.turnSupplyCurrentAmps;
+    }
+
     /**
      * Runs the module at the given setpoint.
      *

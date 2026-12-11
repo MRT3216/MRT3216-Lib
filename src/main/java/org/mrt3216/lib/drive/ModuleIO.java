@@ -16,7 +16,13 @@ public interface ModuleIO {
         public double drivePositionRad = 0.0;
         public double driveVelocityRadPerSec = 0.0;
         public double driveAppliedVolts = 0.0;
+        /** Stator (motor winding) current, amps. */
         public double driveCurrentAmps = 0.0;
+        /** Current drawn from the battery side, amps. This is what the battery and breaker see. */
+        public double driveSupplyCurrentAmps = 0.0;
+        public double driveTemperatureCelsius = 0.0;
+        /** Device fault bit field as the motor controller reports it; 0 means no active fault. */
+        public int driveFaultField = 0;
 
         public boolean turnConnected = false;
         public boolean turnEncoderConnected = false;
@@ -24,7 +30,13 @@ public interface ModuleIO {
         public Rotation2d turnPosition = Rotation2d.ZERO;
         public double turnVelocityRadPerSec = 0.0;
         public double turnAppliedVolts = 0.0;
+        /** Stator (motor winding) current, amps. */
         public double turnCurrentAmps = 0.0;
+        /** Current drawn from the battery side, amps. */
+        public double turnSupplyCurrentAmps = 0.0;
+        public double turnTemperatureCelsius = 0.0;
+        /** Device fault bit field as the motor controller reports it; 0 means no active fault. */
+        public int turnFaultField = 0;
 
         public double[] odometryTimestamps = new double[] {};
         public double[] odometryDrivePositionsRad = new double[] {};
