@@ -219,7 +219,8 @@ public final class DriveCommands {
             sumX2 += x * x;
         }
         double denominator = n * sumX2 - sumX * sumX;
-        if (!(Math.abs(denominator) > 1e-12)) {
+        // Relative to the data, so all-equal velocities fail even with rounding noise.
+        if (!(denominator > 1e-9 * n * sumX2)) {
             return null;
         }
         double kS = (sumY * sumX2 - sumX * sumXY) / denominator;
@@ -270,7 +271,9 @@ public final class DriveCommands {
                                         () ->
                                                 drive.runVelocity(
                                                         new ChassisVelocities(
-                                                                0.0, 0.0, limiter.calculate(WHEEL_RADIUS_MAX_VELOCITY))),
+                                                                0.0,
+                                                                0.0,
+                                                                limiter.calculate(WHEEL_RADIUS_MAX_VELOCITY))),
                                         drive)),
                         Commands.sequence(
                                 // Reset at the start of every run: the state outlives one scheduling.

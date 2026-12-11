@@ -164,6 +164,7 @@ class DriveCharacterizationTest {
         assertNull(DriveCommands.fitFeedforward(List.of(1.0), List.of(0.5)));
         // Every velocity the same (wheels never moved): the old code divided by zero here.
         assertNull(DriveCommands.fitFeedforward(List.of(0.0, 0.0, 0.0), List.of(0.0, 0.1, 0.2)));
+        assertNull(DriveCommands.fitFeedforward(List.of(0.3, 0.3, 0.3), List.of(0.0, 0.1, 0.2)));
     }
 
     private static void schedule(Command command) {
