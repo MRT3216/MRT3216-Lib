@@ -258,7 +258,8 @@ public final class DriveCommands {
     /**
      * Measures the wheel radius by spinning in place and comparing gyro rotation to wheel travel.
      * Results print to the console and log to {@code Characterization/WheelRadius} when the command
-     * is cancelled. Cancelling during the first second, with the gyro disconnected at any point,
+     * is cancelled. Cancelling during the first second, with any yaw update taken from the wheels
+     * (gyro disconnected or missing samples),
      * with wheels that did not turn, or before the gyro has turned half a revolution prints why
      * instead.
      */
@@ -291,7 +292,7 @@ public final class DriveCommands {
                                             state.positions = drive.getWheelRadiusCharacterizationPositions();
                                             state.lastAngle = drive.getGyroRotation();
                                             state.gyroDelta = 0.0;
-                                            state.gyroValid = drive.isGyroConnected();
+                                            state.gyroValid = drive.isGyroYawFromGyro();
                                             state.sampled = true;
                                         }),
                                 Commands.run(
@@ -299,9 +300,9 @@ public final class DriveCommands {
                                             Rotation2d rotation = drive.getGyroRotation();
                                             state.gyroDelta += Math.abs(rotation.minus(state.lastAngle).getRadians());
                                             state.lastAngle = rotation;
-                                            // A disconnected gyro makes getGyroRotation integrate the
-                                            // wheels, which would measure the wheels against themselves.
-                                            state.gyroValid &= drive.isGyroConnected();
+                                            // Without a gyro sample, getGyroRotation integrates the wheels,
+                                            // which would measure the wheels against themselves.
+                                            state.gyroValid &= drive.isGyroYawFromGyro();
                                         })))
                 // On the whole group, so cancelling during the first second still reports.
                 .finallyDo(() -> reportWheelRadius(drive, state, driveBaseRadius));
@@ -316,8 +317,9 @@ public final class DriveCommands {
         }
         if (!state.gyroValid) {
             System.out.println(
-                    "********** Wheel Radius Characterization: the gyro was disconnected during the "
-                            + "run, so there is no independent rotation to measure against; no result **********");
+                    "********** Wheel Radius Characterization: the gyro yaw came from the wheels during "
+                            + "the run (gyro disconnected or missing samples), so there is no independent "
+                            + "rotation to measure against; no result **********");
             return;
         }
         double[] positions = drive.getWheelRadiusCharacterizationPositions();

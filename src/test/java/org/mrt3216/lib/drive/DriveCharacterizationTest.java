@@ -193,7 +193,32 @@ class DriveCharacterizationTest {
         cancel(radius);
 
         String out = output();
-        assertTrue(out.contains("Wheel Radius Characterization: the gyro was disconnected"), out);
+        assertTrue(out.contains("Wheel Radius Characterization: the gyro yaw came from the wheels"), out);
+        assertFalse(out.contains("Results"), out);
+        assertFalse(out.contains("NaN"), out);
+    }
+
+    @Test
+    void wheelRadiusRefusesAResultWhenAConnectedGyroMissesSamples() {
+        FakeGyroIO gyro = new FakeGyroIO();
+        Wheels wheels = new Wheels();
+        SwerveDrive drive = newDrive(gyro, wheels);
+        Command radius = DriveCommands.wheelRadiusCharacterization(drive);
+
+        schedule(radius);
+        step(1.1);
+        step(LOOP);
+        for (int i = 0; i < 25; i++) {
+            gyro.yawRad += 0.2;
+            wheels.positionRad += 1.0;
+            // Still connected, but some loops have no yaw sample: those updates come from the wheels.
+            gyro.sendSamples = i % 5 != 2;
+            step(LOOP);
+        }
+        cancel(radius);
+
+        String out = output();
+        assertTrue(out.contains("Wheel Radius Characterization: the gyro yaw came from the wheels"), out);
         assertFalse(out.contains("Results"), out);
         assertFalse(out.contains("NaN"), out);
     }
@@ -287,14 +312,15 @@ class DriveCharacterizationTest {
     /** A gyro whose yaw and connection the test sets; one odometry sample per loop. */
     private static final class FakeGyroIO implements GyroIO {
         boolean connected = true;
+        boolean sendSamples = true;
         double yawRad = 0.0;
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = connected;
             inputs.yawPosition = new Rotation2d(yawRad);
-            inputs.odometryYawTimestamps = new double[] {Timer.getTimestamp()};
-            inputs.odometryYawPositions = new Rotation2d[] {new Rotation2d(yawRad)};
+            inputs.odometryYawTimestamps = sendSamples ? new double[] {Timer.getTimestamp()} : new double[0];
+            inputs.odometryYawPositions = sendSamples ? new Rotation2d[] {new Rotation2d(yawRad)} : new Rotation2d[0];
         }
     }
 
