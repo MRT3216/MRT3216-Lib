@@ -52,6 +52,8 @@ public final class DriveCommands {
     private static final double FF_RAMP_RATE = 0.1; // volts per second
     private static final double WHEEL_RADIUS_MAX_VELOCITY = 0.25; // rad/s
     private static final double WHEEL_RADIUS_RAMP_RATE = 0.05; // rad/s^2
+    // Least gyro rotation for a wheel-radius result: less is mostly noise.
+    static final double WHEEL_RADIUS_MIN_GYRO_DELTA = Math.PI; // rad, half a turn
 
     private DriveCommands() {}
 
@@ -256,8 +258,9 @@ public final class DriveCommands {
     /**
      * Measures the wheel radius by spinning in place and comparing gyro rotation to wheel travel.
      * Results print to the console and log to {@code Characterization/WheelRadius} when the command
-     * is cancelled; cancelling during the first second, or with wheels that did not turn, prints
-     * why instead.
+     * is cancelled. Cancelling during the first second, with the gyro disconnected at any point,
+     * with wheels that did not turn, or before the gyro has turned half a revolution prints why
+     * instead.
      */
     public static Command wheelRadiusCharacterization(SwerveDrive drive) {
         SlewRateLimiter limiter = new SlewRateLimiter(WHEEL_RADIUS_RAMP_RATE);
@@ -288,6 +291,7 @@ public final class DriveCommands {
                                             state.positions = drive.getWheelRadiusCharacterizationPositions();
                                             state.lastAngle = drive.getGyroRotation();
                                             state.gyroDelta = 0.0;
+                                            state.gyroValid = drive.isGyroConnected();
                                             state.sampled = true;
                                         }),
                                 Commands.run(
@@ -295,6 +299,9 @@ public final class DriveCommands {
                                             Rotation2d rotation = drive.getGyroRotation();
                                             state.gyroDelta += Math.abs(rotation.minus(state.lastAngle).getRadians());
                                             state.lastAngle = rotation;
+                                            // A disconnected gyro makes getGyroRotation integrate the
+                                            // wheels, which would measure the wheels against themselves.
+                                            state.gyroValid &= drive.isGyroConnected();
                                         })))
                 // On the whole group, so cancelling during the first second still reports.
                 .finallyDo(() -> reportWheelRadius(drive, state, driveBaseRadius));
@@ -307,6 +314,12 @@ public final class DriveCommands {
                             + "for at least a second before cancelling **********");
             return;
         }
+        if (!state.gyroValid) {
+            System.out.println(
+                    "********** Wheel Radius Characterization: the gyro was disconnected during the "
+                            + "run, so there is no independent rotation to measure against; no result **********");
+            return;
+        }
         double[] positions = drive.getWheelRadiusCharacterizationPositions();
         double wheelDelta = 0.0;
         for (int i = 0; i < 4; i++) {
@@ -316,6 +329,13 @@ public final class DriveCommands {
             System.out.println(
                     "********** Wheel Radius Characterization: the wheels did not move; check that "
                             + "the robot is enabled and the wheels can turn **********");
+            return;
+        }
+        if (!(state.gyroDelta >= WHEEL_RADIUS_MIN_GYRO_DELTA)) {
+            System.out.println(
+                    "********** Wheel Radius Characterization: the gyro turned only "
+                            + new DecimalFormat("#0.000").format(state.gyroDelta)
+                            + " radians; let the robot turn at least half a revolution **********");
             return;
         }
         double wheelRadius = (state.gyroDelta * driveBaseRadius) / wheelDelta;
@@ -340,5 +360,6 @@ public final class DriveCommands {
         Rotation2d lastAngle = Rotation2d.ZERO;
         double gyroDelta = 0.0;
         boolean sampled = false;
+        boolean gyroValid = false;
     }
 }

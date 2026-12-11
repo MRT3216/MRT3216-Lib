@@ -25,8 +25,10 @@ import org.junit.jupiter.api.Test;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
+import org.wpilib.system.Timer;
 
 /**
  * {@link DriveCommands} characterization: cancelling early prints why there is no result instead
@@ -120,7 +122,8 @@ class DriveCharacterizationTest {
 
     @Test
     void wheelRadiusResetsItsSampleFlagOnEachRun() {
-        SwerveDrive drive = newDrive();
+        FakeGyroIO gyro = new FakeGyroIO();
+        SwerveDrive drive = newDrive(gyro, new Wheels());
         Command radius = DriveCommands.wheelRadiusCharacterization(drive);
 
         // First run takes its sample, but the fake wheels never turn.
@@ -141,6 +144,81 @@ class DriveCharacterizationTest {
         String second = output();
         assertTrue(second.contains("Wheel Radius Characterization: no samples collected"), second);
         assertFalse(second.contains("NaN"), second);
+    }
+
+    @Test
+    void wheelRadiusReportsTheRadiusFromGyroAndWheels() {
+        FakeGyroIO gyro = new FakeGyroIO();
+        Wheels wheels = new Wheels();
+        SwerveDrive drive = newDrive(gyro, wheels);
+        Command radius = DriveCommands.wheelRadiusCharacterization(drive);
+        double baseRadius = drive.getConfig().driveBaseRadiusMeters();
+        // Per loop: the gyro turns 0.2 rad and each wheel turns enough for a 0.05 m wheel.
+        double gyroStep = 0.2;
+        double wheelStep = gyroStep * baseRadius / 0.05;
+
+        schedule(radius);
+        step(1.1);
+        step(LOOP);
+        for (int i = 0; i < 25; i++) {
+            gyro.yawRad += gyroStep;
+            wheels.positionRad += wheelStep;
+            step(LOOP);
+        }
+        cancel(radius);
+
+        String out = output();
+        assertTrue(out.contains("Wheel Radius Characterization Results"), out);
+        assertTrue(out.contains("Wheel Radius: 0.050 meters"), out);
+        assertFalse(out.contains("NaN"), out);
+    }
+
+    @Test
+    void wheelRadiusRefusesAResultWhenTheGyroDisconnects() {
+        FakeGyroIO gyro = new FakeGyroIO();
+        Wheels wheels = new Wheels();
+        SwerveDrive drive = newDrive(gyro, wheels);
+        Command radius = DriveCommands.wheelRadiusCharacterization(drive);
+
+        schedule(radius);
+        step(1.1);
+        step(LOOP);
+        for (int i = 0; i < 25; i++) {
+            gyro.yawRad += 0.2;
+            wheels.positionRad += 1.0;
+            // Drops out partway: yaw would then be integrated from the wheels themselves.
+            gyro.connected = i < 10;
+            step(LOOP);
+        }
+        cancel(radius);
+
+        String out = output();
+        assertTrue(out.contains("Wheel Radius Characterization: the gyro was disconnected"), out);
+        assertFalse(out.contains("Results"), out);
+        assertFalse(out.contains("NaN"), out);
+    }
+
+    @Test
+    void wheelRadiusRefusesAResultWhenTheGyroBarelyTurned() {
+        FakeGyroIO gyro = new FakeGyroIO();
+        Wheels wheels = new Wheels();
+        SwerveDrive drive = newDrive(gyro, wheels);
+        Command radius = DriveCommands.wheelRadiusCharacterization(drive);
+
+        schedule(radius);
+        step(1.1);
+        step(LOOP);
+        for (int i = 0; i < 5; i++) {
+            gyro.yawRad += 0.1; // 0.5 rad in all, under half a turn
+            wheels.positionRad += 1.0;
+            step(LOOP);
+        }
+        cancel(radius);
+
+        String out = output();
+        assertTrue(out.contains("Wheel Radius Characterization: the gyro turned only"), out);
+        assertFalse(out.contains("Results"), out);
+        assertFalse(out.contains("NaN"), out);
     }
 
     @Test
@@ -194,6 +272,56 @@ class DriveCharacterizationTest {
     private static SwerveDrive newDrive() {
         return new SwerveDrive(
                 config(), new GyroIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {});
+    }
+
+    private static SwerveDrive newDrive(FakeGyroIO gyro, Wheels wheels) {
+        return new SwerveDrive(
+                config(),
+                gyro,
+                new FakeModuleIO(wheels),
+                new FakeModuleIO(wheels),
+                new FakeModuleIO(wheels),
+                new FakeModuleIO(wheels));
+    }
+
+    /** A gyro whose yaw and connection the test sets; one odometry sample per loop. */
+    private static final class FakeGyroIO implements GyroIO {
+        boolean connected = true;
+        double yawRad = 0.0;
+
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            inputs.connected = connected;
+            inputs.yawPosition = new Rotation2d(yawRad);
+            inputs.odometryYawTimestamps = new double[] {Timer.getTimestamp()};
+            inputs.odometryYawPositions = new Rotation2d[] {new Rotation2d(yawRad)};
+        }
+    }
+
+    /** Drive position shared by the four fake modules (all wheels turn together). */
+    private static final class Wheels {
+        double positionRad = 0.0;
+    }
+
+    /** A module at zero degrees whose drive position the test sets; one odometry sample per loop. */
+    private static final class FakeModuleIO implements ModuleIO {
+        private final Wheels wheels;
+
+        FakeModuleIO(Wheels wheels) {
+            this.wheels = wheels;
+        }
+
+        @Override
+        public void updateInputs(ModuleIOInputs inputs) {
+            inputs.driveConnected = true;
+            inputs.turnConnected = true;
+            inputs.turnEncoderConnected = true;
+            inputs.drivePositionRad = wheels.positionRad;
+            inputs.turnPosition = Rotation2d.ZERO;
+            inputs.odometryTimestamps = new double[] {Timer.getTimestamp()};
+            inputs.odometryDrivePositionsRad = new double[] {wheels.positionRad};
+            inputs.odometryTurnPositions = new Rotation2d[] {Rotation2d.ZERO};
+        }
     }
 
     /** Writes to two streams, so the captured output still shows in the test log. */

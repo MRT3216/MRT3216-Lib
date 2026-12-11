@@ -317,6 +317,14 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return output;
     }
 
+    /**
+     * Whether the gyro reported connected this loop. When it is not, {@link #getGyroRotation} is
+     * integrated from the wheels instead.
+     */
+    public boolean isGyroConnected() {
+        return gyroInputs.connected;
+    }
+
     /** Raw gyro yaw from logged inputs (not fused with vision). */
     public Rotation2d getGyroRotation() {
         return rawGyroRotation;
