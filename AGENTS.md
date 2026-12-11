@@ -20,8 +20,10 @@ repo's settings are in `agent-workflow.json`. Project specifics:
 - Vendor library bumps start here; each robot then copies the same JSON into its `vendordeps/`.
   All vendor libraries move to a newer WPILib alpha together.
 - A change here reaches a robot only when that robot moves its `lib` pointer, in its own PR.
-- Reviews: docs-only PRs get none. A code PR runs `npm run review` before pushing (cloud threads
-  write "Review: pending (run locally)"). Add `--high-risk` for drive control, motor output and
+- Reviews: docs-only PRs get none. Other PRs follow the shared block: the dispatch PC posts the
+  `agent-workflow/review` check and a cloud thread waits for it instead of reviewing its own work
+  (`npm run review` is for a local session before pushing). Label a PR `high-risk` (or put
+  `Tier: high-risk` in its body) for drive control, motor output and
   current limits, the odometry thread, and vision pose fusion (`VisionProcessor`).
 
 <!-- agent-workflow:begin -->
