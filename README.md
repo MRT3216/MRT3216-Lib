@@ -135,6 +135,9 @@ This compiles the lib and runs its unit tests (`src/test`). CI runs the same com
 All vendor libraries move to a newer WPILib alpha together, once every one of them has a build
 for it.
 
+Hardware and version facts about SystemCore itself (3.3 V analog, shared USB bus, IMU drift,
+CANivore timesync, which image each alpha needs) are in [`docs/systemcore-notes.md`](docs/systemcore-notes.md).
+
 ## License
 
 BSD 3-Clause, see `LICENSE`. The swerve, vision and pathfinding code is based on the AdvantageKit
