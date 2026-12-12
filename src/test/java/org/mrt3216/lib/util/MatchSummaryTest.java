@@ -181,6 +181,15 @@ class MatchSummaryTest {
     }
 
     @Test
+    void anAlertThatTurnedOnBeforeTheMatchWasIdentifiedStillCounts() {
+        MatchSummary s = new MatchSummary(0.03);
+        s.recordAlert("Vision/Camera0/Disconnected", true); // first FMS loop, before startMatch
+        s.startMatch("Event_Qualification1_1");
+        s.recordAlert("Vision/Camera0/Disconnected", true);
+        assertTrue(s.toJson().contains("\"alertsRaised\":{\"Vision/Camera0/Disconnected\":1}"));
+    }
+
+    @Test
     void writesWhenTheDropAlsoClearsTheFmsBit() {
         MatchSummary s = new MatchSummary(0.03);
         FakeWriter w = new FakeWriter();

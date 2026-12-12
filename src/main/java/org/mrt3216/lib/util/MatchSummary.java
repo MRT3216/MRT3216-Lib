@@ -96,6 +96,14 @@ public final class MatchSummary {
             return;
         }
         reset();
+        // An alert already on when the match is identified (it may have turned on in the same loop,
+        // before this ran) counts once, so clearing the counts never hides it.
+        alertActive.forEach(
+                (id, active) -> {
+                    if (active) {
+                        alertCounts.put(id, 1);
+                    }
+                });
         matchKey = key;
         fileName = key.replaceAll("[^A-Za-z0-9_.-]", "_") + ".summary.json";
     }
