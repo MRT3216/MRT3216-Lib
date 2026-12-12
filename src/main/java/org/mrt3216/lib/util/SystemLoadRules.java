@@ -8,7 +8,8 @@ package org.mrt3216.lib.util;
  * can be unit tested. Call {@link #update} once per measuring window with that window's numbers.
  *
  * <p>Sustained alerts (CPU, overruns, GC, memory) turn on only after their condition has held for
- * the hold time, and turn off as soon as it clears. The stall alert turns on at once for a single
+ * the hold time, and turn off as soon as it clears. CPU, overrun and GC alerts count only while the
+ * robot was enabled for the whole window (disabled start-up is slow and harmless). The stall alert turns on at once for a single
  * long loop while enabled and stays latched for a few seconds so the drive team can see it. A
  * {@code NaN} CPU or memory value (no {@code /proc}, as in simulation) never raises its alert.
  */
@@ -100,9 +101,11 @@ public final class SystemLoadRules {
             stallUntil = now + config.stallLatchSecs();
         }
         return new Status(
-                cpu.update(cpuPercent >= config.cpuPercent(), now, config.cpuHoldSecs()),
+                cpu.update(enabled && cpuPercent >= config.cpuPercent(), now, config.cpuHoldSecs()),
                 overrun.update(
-                        overrunShare >= config.overrunShare(), now, config.overrunHoldSecs()),
+                        enabled && overrunShare >= config.overrunShare(),
+                        now,
+                        config.overrunHoldSecs()),
                 now < stallUntil,
                 gc.update(enabled && gcMsPerSec >= config.gcMsPerSec(), now, config.gcHoldSecs()),
                 memory.update(

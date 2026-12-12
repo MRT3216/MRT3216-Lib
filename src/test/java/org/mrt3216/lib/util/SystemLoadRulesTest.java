@@ -51,6 +51,14 @@ class SystemLoadRulesTest {
     }
 
     @Test
+    void cpuAndOverrunsAreIgnoredWhileDisabled() {
+        rules.update(0, false, 99, 0.9, 30, 0, 500);
+        SystemLoadRules.Status s = rules.update(10, false, 99, 0.9, 30, 0, 500);
+        assertFalse(s.highCpu());
+        assertFalse(s.overruns());
+    }
+
+    @Test
     void stallLatchesThenReleases() {
         assertTrue(rules.update(10, true, 40, 0.01, 250, 0, 500).stall());
         assertTrue(calm(12).stall());

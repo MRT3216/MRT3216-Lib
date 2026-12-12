@@ -22,8 +22,11 @@ import org.wpilib.util.Alert;
  * memory go quiet (logged as -1, no alert) and the rest still works.
  */
 public final class SystemLoadMonitor {
-    /** A loop longer than this counts as an overrun. */
-    public static final double OVERRUN_MS = 20.0;
+    /**
+     * A loop longer than this counts as an overrun. The loop runs every 20 ms, so a healthy robot
+     * measures about 20 ms plus jitter: the limit is 1.5 periods, not one.
+     */
+    public static final double OVERRUN_MS = 30.0;
 
     private static final double WINDOW_SECS = 1.0;
 
@@ -86,6 +89,9 @@ public final class SystemLoadMonitor {
 
     /** Call once per robot loop. */
     public void update() {
+        if (Logger.hasReplaySource()) {
+            return; // alerts reflect this machine, not the logged robot
+        }
         long now = System.nanoTime();
         if (windowStartNanos < 0) {
             windowStartNanos = now;
