@@ -37,6 +37,8 @@ import org.wpilib.util.Alert;
  */
 public abstract class MrtRobot extends LoggedRobot {
     /** Where the log goes on the robot (AdvantageKit's default), so the summary lands next to it. */
+    private static final java.util.regex.Pattern UNSAFE_FILE_CHARS =
+            java.util.regex.Pattern.compile("[^A-Za-z0-9_.-]");
     private static final String SUMMARY_DIRECTORY = "/U/logs";
 
     private final RobotSetup setup;
@@ -51,6 +53,7 @@ public abstract class MrtRobot extends LoggedRobot {
     private final SummaryInputs summaryInputs = new SummaryInputs();
     private final MatchSummary summary = MatchSummary.shared();
     private double lastLoopSecs = Double.NaN;
+    private String lastSummaryFileName = "";
     private Command autonomousCommand;
 
     /** @param setup this robot's start-up settings */
@@ -191,7 +194,11 @@ public abstract class MrtRobot extends LoggedRobot {
         summary.recordBrownedOut(summaryInputs.brownedOut);
         summary.recordAlert("Robot/LowBattery", lowBattery.isOn());
         // The file name is looked up each time: the match number arrives after boot.
-        summary.setFileName(summaryFileName());
+        String fileName = summaryFileName();
+        if (!fileName.equals(lastSummaryFileName)) {
+            lastSummaryFileName = fileName;
+            summary.setFileName(fileName);
+        }
         summary.updateDriverStation(
                 summaryInputs.fmsAttached,
                 summaryInputs.dsAttached,
@@ -211,7 +218,7 @@ public abstract class MrtRobot extends LoggedRobot {
                         + MatchState.getMatchNumber()
                         + "_"
                         + MatchState.getReplayNumber();
-        return name.replaceAll("[^A-Za-z0-9_.-]", "_") + ".summary.json";
+        return UNSAFE_FILE_CHARS.matcher(name).replaceAll("_") + ".summary.json";
     }
 
     private void updateLowBattery() {
@@ -230,7 +237,7 @@ public abstract class MrtRobot extends LoggedRobot {
     public void autonomousInit() {
         // A new match starts with clean counts. Only in an FMS match, so practice at the pit keeps its
         // running totals.
-        if (RobotState.isFMSAttached()) {
+        if (summaryInputs.fmsAttached) {
             summary.reset();
         }
         autonomousCommand = body.getAutonomousCommand();

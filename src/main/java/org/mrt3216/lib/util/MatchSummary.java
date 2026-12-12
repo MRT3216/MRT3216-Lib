@@ -62,6 +62,7 @@ public final class MatchSummary {
     private double lastLogSecs = Double.NaN;
 
     private boolean sawDsState = false;
+    private boolean wasFmsAttached = false;
     private boolean wasDsAttached = false;
     private boolean wasEStopped = false;
     private boolean wasEnabled = false;
@@ -95,11 +96,11 @@ public final class MatchSummary {
         wasBrownedOut = false;
         loopOverruns = 0;
         worstLoopSecs = 0.0;
-        connected.clear();
+        // `connected` and `alertActive` stay, so a device already down at the start is not counted
+        // as a new drop, and an alert already on is not counted as raised again.
         disconnects.clear();
         visionAccepted.clear();
         visionRejected.clear();
-        alertActive.clear();
         alertCounts.clear();
         peakTemperatures.clear();
         lastLogSecs = Double.NaN;
@@ -231,12 +232,15 @@ public final class MatchSummary {
             }
         }
         sawDsState = true;
+        boolean fmsMatch = fmsAttached || wasFmsAttached;
+        wasFmsAttached = fmsAttached;
         wasDsAttached = dsAttached;
         wasEStopped = eStopped;
         wasEnabled = enabled;
         wasAutonomous = autonomous;
 
-        if (reason != null && fmsAttached && writer != null) {
+        // A drop can clear the FMS bit in the same loop, so the previous loop counts too.
+        if (reason != null && fmsMatch && writer != null) {
             writer.write(fileName, toJson(reason));
         }
         return reason;

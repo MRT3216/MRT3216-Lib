@@ -163,6 +163,16 @@ class MatchSummaryTest {
     }
 
     @Test
+    void writesWhenTheDropAlsoClearsTheFmsBit() {
+        MatchSummary s = new MatchSummary(0.03);
+        FakeWriter w = new FakeWriter();
+        s.setOutput(w, "m.json");
+        s.updateDriverStation(true, true, false, true, false);
+        assertEquals("DS disconnect", s.updateDriverStation(false, false, false, false, false));
+        assertEquals(1, w.names.size());
+    }
+
+    @Test
     void doesNotWriteOutsideAnFmsMatchOrWithoutAWriter() {
         MatchSummary s = new MatchSummary(0.03);
         FakeWriter w = new FakeWriter();
