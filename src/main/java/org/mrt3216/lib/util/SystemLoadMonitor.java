@@ -36,27 +36,28 @@ public final class SystemLoadMonitor {
     private final List<GarbageCollectorMXBean> gcBeans =
             ManagementFactory.getGarbageCollectorMXBeans();
 
-    private final Alert cpuAlert =
+    // Static: Alert IDs are global per JVM, so a second monitor (tests) must share them.
+    private static final Alert cpuAlert =
             new Alert(
                     "Robot/HighCpu",
                     "Robot controller CPU is very high. Loops may be late.",
                     Alert.Level.MEDIUM);
-    private final Alert overrunAlert =
+    private static final Alert overrunAlert =
             new Alert(
                     "Robot/LoopOverruns",
                     "Many robot loops are running long. Check LoggedTracer/ for the slow stage.",
                     Alert.Level.MEDIUM);
-    private final Alert stallAlert =
+    private static final Alert stallAlert =
             new Alert(
                     "Robot/LoopStall",
                     "A robot loop stalled while enabled. Check LoggedTracer/ and SystemLoad/.",
                     Alert.Level.HIGH);
-    private final Alert gcAlert =
+    private static final Alert gcAlert =
             new Alert(
                     "Robot/HeavyGc",
                     "Heavy garbage collection while enabled. Look for code that allocates every loop.",
                     Alert.Level.MEDIUM);
-    private final Alert memoryAlert =
+    private static final Alert memoryAlert =
             new Alert(
                     "Robot/LowMemory",
                     "Robot controller memory is low.",
