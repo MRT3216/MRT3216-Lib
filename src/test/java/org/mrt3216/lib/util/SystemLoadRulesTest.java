@@ -91,8 +91,8 @@ class SystemLoadRulesTest {
         long[] b = SystemLoadMonitor.parseCpuStat("cpu  200 0 200 750 150 0 0 0 0 0\n");
         assertEquals(1000, a[0]);
         assertEquals(800, a[1]);
-        // 400 jiffies passed, 100 of them idle (50 idle + 50 iowait)
-        assertEquals(75.0, SystemLoadMonitor.cpuPercent(a, b), 1e-9);
+        // 300 jiffies passed, 100 of them idle (50 idle + 50 iowait)
+        assertEquals(200.0 / 3.0, SystemLoadMonitor.cpuPercent(a, b), 1e-9);
     }
 
     @Test
