@@ -25,6 +25,8 @@ import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.ctre.phoenix6.signals.SensorDirectionValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Queue;
+import org.mrt3216.lib.mechanisms.MotorResetMonitor;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.util.Units;
@@ -106,6 +108,11 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final Debouncer turnEncoderConnectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
 
+    private final double odometryFrequencyHz;
+    // Reset detection: re-sends the status rates once after a reboot, while disabled
+    private final MotorResetMonitor resetWatch = new MotorResetMonitor();
+    private boolean resetBaselineTaken = false;
+
     // Steer-to-drive coupling, in wheel rotations per module rotation
     private final double couplingRatio;
     // Module angle (continuous rotations) when coupling tracking started; NaN until then
@@ -120,6 +127,7 @@ public class ModuleIOTalonFX implements ModuleIO {
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
                     constants) {
         this.constants = constants;
+        this.odometryFrequencyHz = config.odometryFrequencyHz();
         this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
         driveTalon = new TalonFX(constants.DriveMotorId, config.canBus());
         turnTalon = new TalonFX(constants.SteerMotorId, config.canBus());
@@ -216,9 +224,17 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnTemperature = turnTalon.getDeviceTemp();
         turnFaultField = turnTalon.getFaultField();
 
+        applyStatusRates();
+    }
+
+    /**
+     * Sends the status-signal rates. A rebooted TalonFX goes back to default rates, so this runs
+     * again after a reset. It blocks on CAN replies: call it only while disabled (or in the constructor).
+     */
+    private void applyStatusRates() {
         // Status frame rates: odometry signals fast, everything else at 50 Hz
         BaseStatusSignal.setUpdateFrequencyForAll(
-                config.odometryFrequencyHz(), drivePosition, turnPosition);
+                odometryFrequencyHz, drivePosition, turnPosition);
         BaseStatusSignal.setUpdateFrequencyForAll(
                 50.0,
                 driveVelocity,
@@ -256,6 +272,23 @@ public class ModuleIOTalonFX implements ModuleIO {
                 turnSupplyCurrent,
                 turnTemperature,
                 turnFaultField);
+
+        // A reboot resets position and the status rates. Report it in the logged inputs, and put the
+        // rates back once the robot is disabled.
+        boolean driveReset = driveTalon.hasResetOccurred();
+        boolean turnReset = turnTalon.hasResetOccurred();
+        if (!resetBaselineTaken) {
+            // The first call only sets the baseline; do not count boot itself as a reboot
+            resetBaselineTaken = true;
+            driveReset = false;
+            turnReset = false;
+        }
+        inputs.driveResetOccurred = driveReset;
+        inputs.turnResetOccurred = turnReset;
+        resetWatch.update(driveReset || turnReset);
+        if (resetWatch.takeReapplyRequest(RobotState.isDisabled())) {
+            applyStatusRates();
+        }
 
         // Start coupling tracking at the first good steer reading, so the drive position does not
         // jump at boot by however far the module happened to be turned.
