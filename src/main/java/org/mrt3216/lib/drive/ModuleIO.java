@@ -23,6 +23,8 @@ public interface ModuleIO {
         public double driveTemperatureCelsius = 0.0;
         /** Device fault bit field as the motor controller reports it; 0 means no active fault. */
         public int driveFaultField = 0;
+        /** True for the loop in which the drive motor reported a reboot. */
+        public boolean driveResetOccurred = false;
 
         public boolean turnConnected = false;
         public boolean turnEncoderConnected = false;
@@ -37,6 +39,8 @@ public interface ModuleIO {
         public double turnTemperatureCelsius = 0.0;
         /** Device fault bit field as the motor controller reports it; 0 means no active fault. */
         public int turnFaultField = 0;
+        /** True for the loop in which the turn motor reported a reboot. */
+        public boolean turnResetOccurred = false;
 
         public double[] odometryTimestamps = new double[] {};
         public double[] odometryDrivePositionsRad = new double[] {};

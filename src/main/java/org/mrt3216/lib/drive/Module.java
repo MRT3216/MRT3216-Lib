@@ -9,6 +9,7 @@ import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.mechanisms.MotorResetMonitor;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
@@ -27,12 +28,12 @@ public class Module {
 
     /**
      * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
-     * can build more than one drive. [drive, turn, encoder][module index]
+     * can build more than one drive. [drive, turn, encoder, drive reset, turn reset][module index]
      */
     private static final Alert[][] alerts = makeAlerts();
 
     private static Alert[][] makeAlerts() {
-        Alert[][] a = new Alert[4][3];
+        Alert[][] a = new Alert[4][5];
         for (int i = 0; i < 4; i++) {
             a[i][0] =
                     new Alert(
@@ -49,9 +50,23 @@ public class Module {
                             "Drive/Module" + i + "/EncoderDisconnected",
                             "Disconnected turn encoder on module " + i + ".",
                             Alert.Level.HIGH);
+            a[i][3] =
+                    new Alert(
+                            "Drive/Module" + i + "/DriveReset",
+                            "Drive motor on module " + i + " rebooted; its position restarted.",
+                            Alert.Level.HIGH);
+            a[i][4] =
+                    new Alert(
+                            "Drive/Module" + i + "/TurnReset",
+                            "Turn motor on module " + i + " rebooted.",
+                            Alert.Level.HIGH);
         }
         return a;
     }
+
+    // Both motors count as homed from boot: a later reboot restarts their position. Log and alert only.
+    private final MotorResetMonitor driveReset = new MotorResetMonitor();
+    private final MotorResetMonitor turnReset = new MotorResetMonitor();
 
     private SwerveModulePosition[] odometryPositions = new SwerveModulePosition[] {};
 
@@ -63,6 +78,8 @@ public class Module {
         this.io = io;
         this.index = index;
         this.wheelRadiusMeters = constants.WheelRadius;
+        driveReset.markHomed();
+        turnReset.markHomed();
     }
 
     /** Reads and logs inputs. Call with the odometry lock held. */
@@ -87,6 +104,10 @@ public class Module {
         alerts[index][0].set(!inputs.driveConnected);
         alerts[index][1].set(!inputs.turnConnected);
         alerts[index][2].set(!inputs.turnEncoderConnected);
+        driveReset.update(inputs.driveResetOccurred);
+        turnReset.update(inputs.turnResetOccurred);
+        alerts[index][3].set(driveReset.positionLost());
+        alerts[index][4].set(turnReset.positionLost());
     }
 
     /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */

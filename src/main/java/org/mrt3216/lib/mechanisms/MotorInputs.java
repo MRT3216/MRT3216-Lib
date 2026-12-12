@@ -46,6 +46,12 @@ public class MotorInputs {
     public double statorCurrentAmps = 0.0;
     public double supplyCurrentAmps = 0.0;
     public double temperatureCelsius = 0.0;
+    /**
+     * True for the loop in which the motor controller reported that it rebooted (TalonFX {@code
+     * hasResetOccurred()}). Feed it to {@link MotorResetMonitor}. Always false in sim unless a test
+     * sets it.
+     */
+    public boolean resetOccurred = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.
@@ -54,6 +60,19 @@ public class MotorInputs {
      * @param motor the YAMS motor controller
      */
     public static void update(MotorInputs inputs, SmartMotorController motor) {
+        update(inputs, motor, false);
+    }
+
+    /**
+     * Same as {@link #update(MotorInputs, SmartMotorController)}, with the reset flag the IO read from
+     * the device (for a TalonFX, {@code hasResetOccurred()}; it reports each reset once).
+     *
+     * @param inputs the inputs to fill
+     * @param motor the YAMS motor controller
+     * @param resetOccurred whether the device reported a reboot since the last call
+     */
+    public static void update(MotorInputs inputs, SmartMotorController motor, boolean resetOccurred) {
+        inputs.resetOccurred = resetOccurred;
         inputs.positionRotations = motor.getMechanismPosition().in(Rotations);
         inputs.velocityRotationsPerSec = motor.getMechanismVelocity().in(RotationsPerSecond);
         inputs.setpointRotations =
