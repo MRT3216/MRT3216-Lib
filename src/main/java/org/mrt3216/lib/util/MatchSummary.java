@@ -46,6 +46,7 @@ public final class MatchSummary {
     private final double loopOverrunSecs;
     private MatchSummaryWriter writer = null;
     private String fileName = "match.summary.json";
+    private String matchKey = "";
 
     private double minBatteryVolts = Double.NaN;
     private int brownouts = 0;
@@ -84,9 +85,19 @@ public final class MatchSummary {
         this.fileName = fileName;
     }
 
-    /** @param fileName the file name for this match; the match number is known only after boot */
-    public synchronized void setFileName(String fileName) {
-        this.fileName = fileName;
+    /**
+     * Starts a match: clears the counts and names the file after it, unless this is the match already
+     * running (a DS reconnect, or auto enabled again), which keeps what it has.
+     *
+     * @param key the match identity: event, match type, number and replay number
+     */
+    public synchronized void startMatch(String key) {
+        if (key.equals(matchKey)) {
+            return;
+        }
+        reset();
+        matchKey = key;
+        fileName = key.replaceAll("[^A-Za-z0-9_.-]", "_") + ".summary.json";
     }
 
     /** Clears every count, for the start of a match. The output settings stay. */

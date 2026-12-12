@@ -37,8 +37,6 @@ import org.wpilib.util.Alert;
  */
 public abstract class MrtRobot extends LoggedRobot {
     /** Where the log goes on the robot (AdvantageKit's default), so the summary lands next to it. */
-    private static final java.util.regex.Pattern UNSAFE_FILE_CHARS =
-            java.util.regex.Pattern.compile("[^A-Za-z0-9_.-]");
     private static final String SUMMARY_DIRECTORY = "/U/logs";
 
     private final RobotSetup setup;
@@ -53,7 +51,6 @@ public abstract class MrtRobot extends LoggedRobot {
     private final SummaryInputs summaryInputs = new SummaryInputs();
     private final MatchSummary summary = MatchSummary.shared();
     private double lastLoopSecs = Double.NaN;
-    private String lastSummaryFileName = "";
     private Command autonomousCommand;
 
     /** @param setup this robot's start-up settings */
@@ -98,7 +95,7 @@ public abstract class MrtRobot extends LoggedRobot {
         logActiveCommands();
         disabledTimer.start();
         if (setup.mode() == RobotMode.REAL) {
-            summary.setOutput(MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY)), summaryFileName());
+            summary.setOutput(MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY)), "match.summary.json");
         }
 
         body = createBody();
@@ -182,6 +179,8 @@ public abstract class MrtRobot extends LoggedRobot {
         summaryInputs.eStopped = RobotState.isEStopped();
         summaryInputs.enabled = RobotState.isEnabled();
         summaryInputs.autonomous = RobotState.isAutonomous();
+        summaryInputs.lowBatteryAlert = lowBattery.isOn();
+        summaryInputs.matchKey = matchKey();
         Logger.processInputs("Summary/Inputs", summaryInputs);
 
         // The logged timestamp, not the wall clock, so a replay sees the same loop times.
@@ -190,15 +189,14 @@ public abstract class MrtRobot extends LoggedRobot {
             summary.recordLoopPeriod(nowSecs - lastLoopSecs);
         }
         lastLoopSecs = nowSecs;
+        // A new FMS match starts with clean counts; the same match (a DS reconnect, auto re-enabled)
+        // keeps them. Outside FMS the counts run on, so practice at the pit keeps its totals.
+        if (summaryInputs.fmsAttached) {
+            summary.startMatch(summaryInputs.matchKey);
+        }
         summary.recordBattery(summaryInputs.batteryVolts);
         summary.recordBrownedOut(summaryInputs.brownedOut);
-        summary.recordAlert("Robot/LowBattery", lowBattery.isOn());
-        // The file name is looked up each time: the match number arrives after boot.
-        String fileName = summaryFileName();
-        if (!fileName.equals(lastSummaryFileName)) {
-            lastSummaryFileName = fileName;
-            summary.setFileName(fileName);
-        }
+        summary.recordAlert("Robot/LowBattery", summaryInputs.lowBatteryAlert);
         summary.updateDriverStation(
                 summaryInputs.fmsAttached,
                 summaryInputs.dsAttached,
@@ -208,17 +206,15 @@ public abstract class MrtRobot extends LoggedRobot {
         summary.periodic(nowSecs);
     }
 
-    /** The summary's file name: event, match type and number, so it sorts with the log's. */
-    private static String summaryFileName() {
+    /** Identifies the FMS match: event, match type, number and replay number. */
+    private static String matchKey() {
         String event = MatchState.getEventName();
-        String name =
-                (event.isEmpty() ? "match" : event)
-                        + "_"
-                        + MatchState.getMatchType().name()
-                        + MatchState.getMatchNumber()
-                        + "_"
-                        + MatchState.getReplayNumber();
-        return UNSAFE_FILE_CHARS.matcher(name).replaceAll("_") + ".summary.json";
+        return (event.isEmpty() ? "match" : event)
+                + "_"
+                + MatchState.getMatchType().name()
+                + MatchState.getMatchNumber()
+                + "_"
+                + MatchState.getReplayNumber();
     }
 
     private void updateLowBattery() {
@@ -235,11 +231,6 @@ public abstract class MrtRobot extends LoggedRobot {
 
     @Override
     public void autonomousInit() {
-        // A new match starts with clean counts. Only in an FMS match, so practice at the pit keeps its
-        // running totals.
-        if (summaryInputs.fmsAttached) {
-            summary.reset();
-        }
         autonomousCommand = body.getAutonomousCommand();
         if (autonomousCommand != null) {
             CommandScheduler.getInstance().schedule(autonomousCommand);

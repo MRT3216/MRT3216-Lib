@@ -163,6 +163,24 @@ class MatchSummaryTest {
     }
 
     @Test
+    void sameMatchKeepsCountsAndANewMatchClearsThemAndRenamesTheFile() {
+        MatchSummary s = new MatchSummary(0.03);
+        FakeWriter w = new FakeWriter();
+        s.setOutput(w, "x.json");
+        s.startMatch("Event_Qualification12_1");
+        s.recordBrownedOut(true);
+        // Disconnect during auto, then auto enabled again under the same match.
+        s.updateDriverStation(true, true, false, true, true);
+        s.updateDriverStation(true, false, false, false, false);
+        s.startMatch("Event_Qualification12_1");
+        assertTrue(s.toJson().contains("\"brownouts\":1"));
+        assertEquals("Event_Qualification12_1.summary.json", w.names.get(0));
+
+        s.startMatch("Event_Qualification13_1");
+        assertTrue(s.toJson().contains("\"brownouts\":0"));
+    }
+
+    @Test
     void writesWhenTheDropAlsoClearsTheFmsBit() {
         MatchSummary s = new MatchSummary(0.03);
         FakeWriter w = new FakeWriter();
