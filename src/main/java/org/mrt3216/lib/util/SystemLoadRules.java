@@ -84,7 +84,8 @@ public final class SystemLoadRules {
      * @param enabled whether the robot was enabled for the whole window
      * @param cpuPercent CPU use in percent, or NaN when unknown
      * @param overrunShare share of loops over the overrun limit (0 to 1)
-     * @param longestLoopMs the longest loop in the window
+     * @param longestEnabledLoopMs the longest loop in the window that ran while enabled (0 if
+     *     none), so a stall right after enabling counts even if the window began disabled
      * @param gcMsPerSec garbage-collection time per second
      * @param availableMemoryMb available memory, or NaN when unknown
      * @return which alerts should be on
@@ -94,10 +95,10 @@ public final class SystemLoadRules {
             boolean enabled,
             double cpuPercent,
             double overrunShare,
-            double longestLoopMs,
+            double longestEnabledLoopMs,
             double gcMsPerSec,
             double availableMemoryMb) {
-        if (enabled && longestLoopMs >= config.stallMs()) {
+        if (longestEnabledLoopMs >= config.stallMs()) {
             stallUntil = now + config.stallLatchSecs();
         }
         return new Status(

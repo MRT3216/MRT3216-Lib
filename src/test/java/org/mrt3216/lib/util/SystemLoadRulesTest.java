@@ -66,8 +66,15 @@ class SystemLoadRulesTest {
     }
 
     @Test
-    void stallWhileDisabledIsIgnored() {
-        assertFalse(rules.update(0, false, 40, 0.01, 250, 0, 500).stall());
+    void noEnabledLoopMeansNoStall() {
+        // The monitor passes 0 when no loop in the window ran enabled.
+        assertFalse(rules.update(0, false, 40, 0.01, 0, 0, 500).stall());
+    }
+
+    @Test
+    void stallRightAfterEnablingCountsEvenIfTheWindowBeganDisabled() {
+        // enabled flag is false (window crossed the enable edge) but an enabled loop stalled
+        assertTrue(rules.update(0, false, 40, 0.01, 250, 0, 500).stall());
     }
 
     @Test

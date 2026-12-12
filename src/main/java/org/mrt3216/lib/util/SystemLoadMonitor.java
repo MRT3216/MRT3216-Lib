@@ -67,6 +67,7 @@ public final class SystemLoadMonitor {
     private int loops;
     private int overruns;
     private double longestMs;
+    private double longestEnabledMs;
     private boolean enabledAllWindow = true;
     private long[] lastCpu;
     private long lastGcMs;
@@ -107,7 +108,11 @@ public final class SystemLoadMonitor {
             overruns++;
         }
         longestMs = Math.max(longestMs, loopMs);
-        enabledAllWindow &= RobotState.isEnabled();
+        boolean enabled = RobotState.isEnabled();
+        enabledAllWindow &= enabled;
+        if (enabled) {
+            longestEnabledMs = Math.max(longestEnabledMs, loopMs);
+        }
 
         double windowSecs = (now - windowStartNanos) / 1e9;
         if (windowSecs < WINDOW_SECS) {
@@ -134,7 +139,7 @@ public final class SystemLoadMonitor {
                         enabledAllWindow,
                         cpuPercent,
                         overrunShare,
-                        longestMs,
+                        longestEnabledMs,
                         gcPerSec,
                         availMb);
         cpuAlert.set(status.highCpu());
@@ -147,6 +152,7 @@ public final class SystemLoadMonitor {
         loops = 0;
         overruns = 0;
         longestMs = 0;
+        longestEnabledMs = 0;
         enabledAllWindow = true;
     }
 
