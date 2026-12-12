@@ -5,6 +5,7 @@ package org.mrt3216.lib.mechanisms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -95,6 +96,55 @@ class BenchMechanismTest {
     }
 
     @Test
+    void goToCommandRejectsNaN() {
+        assertThrows(
+                IllegalArgumentException.class, () -> simMechanism().goToCommand(Double.NaN));
+    }
+
+    @Test
+    void stoppingClearsAtSetpointImmediately() {
+        BenchMechanism mechanism = simMechanism();
+        Command command = mechanism.goToCommand(0.0);
+        command.initialize();
+        for (int i = 0; i < 5; i++) {
+            loop(mechanism, command);
+        }
+        assertTrue(mechanism.atSetpoint(), "already at zero");
+        command.end(true);
+        assertFalse(mechanism.atSetpoint());
+    }
+
+    @Test
+    void simVelocityModeSettlesNearTheTarget() {
+        MechanismIOSim io = new MechanismIOSim(DCMotor.getKrakenX60(1), 10.0, 0.05, 5.0);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.setVelocity(1.0);
+        for (int i = 0; i < 150; i++) {
+            io.updateInputs(inputs);
+        }
+        assertEquals(1.0, inputs.velocityRotationsPerSec, 0.05);
+        assertTrue(Double.isNaN(inputs.setpointRotations), "no position setpoint in velocity mode");
+    }
+
+    @Test
+    void simResetPositionAndPidTakeEffect() {
+        MechanismIOSim io = new MechanismIOSim(DCMotor.getKrakenX60(1), 10.0, 0.05, 5.0);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.resetPosition(3.0);
+        io.updateInputs(inputs);
+        assertEquals(3.0, inputs.positionRotations, 0.01);
+
+        // With zero gains the position loop applies no voltage, so the mechanism stays put.
+        io.setPid(0.0, 0.0, 0.0);
+        io.setPosition(0.0);
+        for (int i = 0; i < 50; i++) {
+            io.updateInputs(inputs);
+        }
+        assertEquals(3.0, inputs.positionRotations, 0.01);
+        assertEquals(0.0, inputs.setpointRotations);
+    }
+
+    @Test
     void atSetpointIsDecidedFromLoggedInputsOnly() {
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         inputs.positionRotations = 1.99;
@@ -125,7 +175,6 @@ class BenchMechanismTest {
             inputs.temperatureCelsius = source.temperatureCelsius;
         }
     }
-
 
     @Test
     void recordedInputsReplayToTheSameDecisions() {

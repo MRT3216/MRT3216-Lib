@@ -83,6 +83,9 @@ public class BenchMechanism extends SubsystemBase {
 
     /** Drives to a position and ends when there; stops the motor if interrupted. */
     public Command goToCommand(double rotations) {
+        if (Double.isNaN(rotations)) {
+            throw new IllegalArgumentException("goToCommand needs a real position, not NaN");
+        }
         return Commands.run(() -> setGoal(rotations), this)
                 .until(() -> atSetpoint && goalRotations == rotations)
                 .finallyDo(interrupted -> stop());
@@ -94,17 +97,22 @@ public class BenchMechanism extends SubsystemBase {
     }
 
     private void setGoal(double rotations) {
+        if (rotations != goalRotations) {
+            atSetpoint = false;
+        }
         goalRotations = rotations;
         io.setPosition(rotations);
     }
 
     private void setVoltage(double volts) {
         goalRotations = Double.NaN;
+        atSetpoint = false;
         io.setVoltage(volts);
     }
 
     private void stop() {
         goalRotations = Double.NaN;
+        atSetpoint = false;
         io.stop();
     }
 }
