@@ -25,12 +25,11 @@ repo's settings are in `agent-workflow.json`. Project specifics:
   (`npm run review` is for a local session before pushing). Label a PR `high-risk` (or put
   `Tier: high-risk` in its body) for drive control, motor output and
   current limits, the odometry thread, and vision pose fusion (`VisionProcessor`).
-
-<!-- agent-workflow:begin -->
 - **In the cloud**, don't run `./gradlew build` (the WPILib and Maven hosts are blocked): write "Build: not run in cloud; GitHub Actions CI is the check" in the PR body. No submodule here.
 - **Autos changes** (PathPlanner paths, auto commands) get a `Tier: high-risk` line in the PR body; the merge gate has no autos paths, so nothing else stops them.
 - **Reviews:** a new Instinct Verdict naming the head SHA is needed after any re-push.
 
+<!-- agent-workflow:begin -->
 ## Multi-agent workflow (shared; do not edit here)
 
 This block is synced from the agent-workflow repo (`npx --no-install agent-workflow rules sync`); a project edit is overwritten and `npm test` fails until the block matches again. Project-specific rules go outside the markers.
