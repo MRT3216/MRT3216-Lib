@@ -161,6 +161,8 @@ public abstract class MrtRobot extends LoggedRobot {
     public void robotPeriodic() {
         // Times each stage of the loop under LoggedTracer/ (the drive and vision record their own).
         LoggedTracer.reset();
+        // Before any subsystem reports, so a new match's first sample is not cleared by the reset.
+        readSummaryInputs();
         // Runs the scheduler: polls buttons, runs commands and calls every subsystem's periodic().
         CommandScheduler.getInstance().run();
         LoggedTracer.record("Commands");
@@ -170,8 +172,8 @@ public abstract class MrtRobot extends LoggedRobot {
         updateSummary();
     }
 
-    /** Reads the robot-level values as logged inputs and feeds the match summary. */
-    private void updateSummary() {
+    /** Reads the robot-level values as logged inputs and starts a new match before anything reports. */
+    private void readSummaryInputs() {
         summaryInputs.batteryVolts = RobotController.getBatteryVoltage();
         summaryInputs.brownedOut = RobotController.isBrownedOut();
         summaryInputs.fmsAttached = RobotState.isFMSAttached();
@@ -182,18 +184,21 @@ public abstract class MrtRobot extends LoggedRobot {
         summaryInputs.lowBatteryAlert = lowBattery.isOn();
         summaryInputs.matchKey = matchKey();
         Logger.processInputs("Summary/Inputs", summaryInputs);
+        // A new FMS match starts with clean counts; the same match (a DS reconnect, auto re-enabled)
+        // keeps them. Outside FMS the counts run on, so practice at the pit keeps its totals.
+        if (summaryInputs.fmsAttached) {
+            summary.startMatch(summaryInputs.matchKey);
+        }
+    }
 
+    /** Feeds the robot-level values to the match summary, after the subsystems have reported. */
+    private void updateSummary() {
         // The logged timestamp, not the wall clock, so a replay sees the same loop times.
         double nowSecs = Logger.getTimestamp() / 1e6;
         if (!Double.isNaN(lastLoopSecs)) {
             summary.recordLoopPeriod(nowSecs - lastLoopSecs);
         }
         lastLoopSecs = nowSecs;
-        // A new FMS match starts with clean counts; the same match (a DS reconnect, auto re-enabled)
-        // keeps them. Outside FMS the counts run on, so practice at the pit keeps its totals.
-        if (summaryInputs.fmsAttached) {
-            summary.startMatch(summaryInputs.matchKey);
-        }
         summary.recordBattery(summaryInputs.batteryVolts);
         summary.recordBrownedOut(summaryInputs.brownedOut);
         summary.recordAlert("Robot/LowBattery", summaryInputs.lowBatteryAlert);
