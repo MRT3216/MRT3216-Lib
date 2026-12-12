@@ -69,6 +69,8 @@ public final class SystemLoadMonitor {
     private double longestMs;
     private double longestEnabledMs;
     private boolean enabledAllWindow = true;
+    private boolean wasEnabled;
+    SystemLoadRules.Status lastStatus;
     private long[] lastCpu;
     private long lastGcMs;
 
@@ -93,8 +95,13 @@ public final class SystemLoadMonitor {
         if (Logger.hasReplaySource()) {
             return; // alerts reflect this machine, not the logged robot
         }
-        long now = System.nanoTime();
+        update(System.nanoTime(), RobotState.isEnabled());
+    }
+
+    /** Package-private so tests can drive the clock and the enabled state. */
+    void update(long now, boolean enabled) {
         if (windowStartNanos < 0) {
+            wasEnabled = enabled;
             windowStartNanos = now;
             lastLoopNanos = now;
             lastCpu = readCpu();
@@ -108,9 +115,13 @@ public final class SystemLoadMonitor {
             overruns++;
         }
         longestMs = Math.max(longestMs, loopMs);
-        boolean enabled = RobotState.isEnabled();
-        enabledAllWindow &= enabled;
-        if (enabled) {
+        // The interval since the last update belongs to the state it started in: a long disabled
+        // loop is not a stall on the first enabled update, and a long enabled loop that ends at the
+        // first disabled update still is one.
+        boolean intervalEnabled = wasEnabled;
+        wasEnabled = enabled;
+        enabledAllWindow &= intervalEnabled && enabled;
+        if (intervalEnabled) {
             longestEnabledMs = Math.max(longestEnabledMs, loopMs);
         }
 
@@ -142,6 +153,7 @@ public final class SystemLoadMonitor {
                         longestEnabledMs,
                         gcPerSec,
                         availMb);
+        lastStatus = status;
         cpuAlert.set(status.highCpu());
         overrunAlert.set(status.overruns());
         stallAlert.set(status.stall());
