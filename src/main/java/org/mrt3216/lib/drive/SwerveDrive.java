@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.EnergyTracker;
 import org.mrt3216.lib.util.LoggedTracer;
+import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
 import org.wpilib.command2.Command;
@@ -213,6 +214,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
+        MatchSummary.shared().recordConnection("Drive/Gyro", gyroInputs.connected);
+        MatchSummary.shared()
+                .recordAlert("Drive/GyroDisconnected", !gyroInputs.connected && RobotBase.isReal());
 
         // Written here, not by @AutoLogOutput: AdvantageKit scans that annotation only in the
         // robot's own package (AutoLogOutputManager), and this class is org.mrt3216.lib.

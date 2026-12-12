@@ -1,0 +1,71 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.util;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Where {@link MatchSummary} puts its JSON. The interface keeps file IO out of the unit tests; {@link
+ * #toDirectory} is the real one.
+ */
+public interface MatchSummaryWriter {
+    /**
+     * Writes one summary. May return before the file exists (the real writer uses a background
+     * thread), and must never throw: a full or missing USB stick cannot be allowed to hurt the robot.
+     *
+     * @param fileName file name only, for example {@code Q12.summary.json}
+     * @param json the whole file content
+     */
+    void write(String fileName, String json);
+
+    /**
+     * Writes into {@code directory} on a background thread: the content goes to a temporary file and
+     * is then renamed over the final name, so power cut mid-write leaves the older complete file, not
+     * half a file. Does nothing if the directory does not exist (no USB stick), and does not create it.
+     *
+     * @param directory the log folder, for example {@code /U/logs}
+     * @return the writer
+     */
+    static MatchSummaryWriter toDirectory(Path directory) {
+        // One daemon thread, so writes happen in order and never keep the JVM alive.
+        ExecutorService executor =
+                Executors.newSingleThreadExecutor(
+                        task -> {
+                            Thread thread = new Thread(task, "MatchSummaryWriter");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        return (fileName, json) ->
+                executor.execute(
+                        () -> {
+                            try {
+                                if (!Files.isDirectory(directory)) {
+                                    return;
+                                }
+                                Path temp = directory.resolve(fileName + ".tmp");
+                                Files.writeString(temp, json, StandardCharsets.UTF_8);
+                                try {
+                                    Files.move(
+                                            temp,
+                                            directory.resolve(fileName),
+                                            StandardCopyOption.REPLACE_EXISTING,
+                                            StandardCopyOption.ATOMIC_MOVE);
+                                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                                    Files.move(
+                                            temp,
+                                            directory.resolve(fileName),
+                                            StandardCopyOption.REPLACE_EXISTING);
+                                }
+                            } catch (IOException | RuntimeException e) {
+                                // Best effort: the summary is also in the log under Summary/.
+                            }
+                        });
+    }
+}
