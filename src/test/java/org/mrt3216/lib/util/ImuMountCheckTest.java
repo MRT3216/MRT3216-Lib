@@ -81,6 +81,19 @@ class ImuMountCheckTest {
     }
 
     @Test
+    void tiltedStationaryCartWithGravityInTheAccelerometerIsNotMotion() {
+        ImuMountCheck check = new ImuMountCheck();
+        // 30 degree tilt leaves about 4.9 m/s^2 of steady gravity in the horizontal reading.
+        for (int i = 0; i < 300; i++) {
+            check.update(DT, 1.0, 0.0, 0.0, 0.0, Math.toRadians(30), 0.0, 4.9, 0.0);
+        }
+        for (int i = 0; i < 100; i++) {
+            check.update(DT, 0.0, 0.0, 0.0, 0.0, Math.toRadians(30), 0.0, 4.9, 0.0);
+        }
+        assertEquals(Verdict.UNKNOWN, check.levelAtRest());
+    }
+
+    @Test
     void levelCheckWaitsUntilTheRobotHasDriven() {
         ImuMountCheck check = new ImuMountCheck();
         for (int i = 0; i < 200; i++) {

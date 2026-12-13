@@ -25,7 +25,8 @@ package org.mrt3216.lib.util;
  * give no yaw or acceleration evidence, because the gyro does not move. A check reads {@link
  * Verdict#WRONG} only after clear contrary evidence, and {@link Verdict#OK} only after clear
  * agreement. Gyro acceleration is expected in the robot frame (X forward, Y left), in m/s^2; the
- * gravity share on a few degrees of tilt is small next to the {@value #HARD_ACCEL} m/s^2 threshold.
+ * gravity share is small on a few degrees of tilt, and a steady gravity share from a larger tilt is
+ * removed by a slow baseline before it counts as motion.
  */
 public final class ImuMountCheck {
     /** Outcome of one check. */
@@ -64,9 +65,13 @@ public final class ImuMountCheck {
 
     private static final double REST_YAW_RATE = 0.05;
     private static final double REST_SECS = 1.0;
+    private static final double BASELINE_SECS = 1.0;
     private static final double ACCEL_FILTER = 0.2;
     private static final double ONE_SIDED_RATIO = 3.0;
 
+    private double baseAx;
+    private double baseAy;
+    private boolean haveBase;
     private double lastVx;
     private double lastVy;
     private boolean haveLast;
@@ -110,11 +115,22 @@ public final class ImuMountCheck {
             return;
         }
         double speed = Math.hypot(wheelVx, wheelVy);
+        // Slow baseline of the raw acceleration: a tilt leaves a steady gravity share in it, which
+        // is not motion. Motion is the part that moves away from the baseline.
+        if (!haveBase) {
+            baseAx = gyroAx;
+            baseAy = gyroAy;
+            haveBase = true;
+        } else {
+            double k = Math.min(1.0, dtSec / BASELINE_SECS);
+            baseAx += k * (gyroAx - baseAx);
+            baseAy += k * (gyroAy - baseAy);
+        }
         // Wheel speed alone is not driving: a robot on a cart spins its wheels without moving. The
         // gyro must also feel motion (turning, or acceleration above the noise).
         if (speed > DRIVEN_SPEED
                 && (Math.abs(gyroOmega) > MIN_YAW_RATE
-                        || Math.hypot(gyroAx, gyroAy) > MIN_GYRO_ACCEL)) {
+                        || Math.hypot(gyroAx - baseAx, gyroAy - baseAy) > MIN_GYRO_ACCEL)) {
             hasDriven = true;
         }
 
@@ -190,6 +206,7 @@ public final class ImuMountCheck {
     /** Forgets all evidence, for example after the gyro or its mount setting is changed. */
     public void reset() {
         haveLast = false;
+        haveBase = false;
         wheelAx = wheelAy = gyroAx = gyroAy = 0.0;
         yawAgreeSecs = yawContraSecs = accelAgreeSecs = accelContraSecs = 0.0;
         restSecs = 0.0;

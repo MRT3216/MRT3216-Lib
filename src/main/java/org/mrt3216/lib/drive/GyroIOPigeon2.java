@@ -28,6 +28,8 @@ public class GyroIOPigeon2 implements GyroIO {
     private final StatusSignal<Angle> roll;
     private final StatusSignal<LinearAcceleration> accelX;
     private final StatusSignal<LinearAcceleration> accelY;
+    private final StatusSignal<Double> gravityX;
+    private final StatusSignal<Double> gravityY;
     private final Queue<Double> yawPositionQueue;
     private final Queue<Double> yawTimestampQueue;
 
@@ -39,6 +41,8 @@ public class GyroIOPigeon2 implements GyroIO {
         roll = pigeon.getRoll();
         accelX = pigeon.getAccelerationX();
         accelY = pigeon.getAccelerationY();
+        gravityX = pigeon.getGravityVectorX();
+        gravityY = pigeon.getGravityVectorY();
 
         Pigeon2Configuration pigeonConfig =
                 config.pigeonConfigs() != null ? config.pigeonConfigs() : new Pigeon2Configuration();
@@ -55,7 +59,8 @@ public class GyroIOPigeon2 implements GyroIO {
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         yaw.setUpdateFrequency(config.odometryFrequencyHz());
         yawVelocity.setUpdateFrequency(50.0);
-        BaseStatusSignal.setUpdateFrequencyForAll(20.0, pitch, roll, accelX, accelY);
+        BaseStatusSignal.setUpdateFrequencyForAll(
+                20.0, pitch, roll, accelX, accelY, gravityX, gravityY);
         pigeon.optimizeBusUtilization();
         yawTimestampQueue = odometryThread.makeTimestampQueue();
         yawPositionQueue = odometryThread.registerSignal(yaw.clone());
@@ -68,12 +73,16 @@ public class GyroIOPigeon2 implements GyroIO {
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
         // Mount-check signals: their status does not decide whether the gyro is connected.
         inputs.diagnosticsConnected =
-                BaseStatusSignal.refreshAll(pitch, roll, accelX, accelY).isOK();
+                BaseStatusSignal.refreshAll(pitch, roll, accelX, accelY, gravityX, gravityY)
+                        .isOK();
         inputs.pitchPosition = Rotation2d.fromDegrees(pitch.getValueAsDouble());
         inputs.rollPosition = Rotation2d.fromDegrees(roll.getValueAsDouble());
-        // The Pigeon reports acceleration in g.
-        inputs.accelXMetersPerSecSq = accelX.getValueAsDouble() * STANDARD_GRAVITY;
-        inputs.accelYMetersPerSecSq = accelY.getValueAsDouble() * STANDARD_GRAVITY;
+        // The Pigeon reports acceleration in g and includes gravity; its gravity vector (in g) is
+        // subtracted so a tilted, stationary robot reads no horizontal acceleration.
+        inputs.accelXMetersPerSecSq =
+                (accelX.getValueAsDouble() - gravityX.getValueAsDouble()) * STANDARD_GRAVITY;
+        inputs.accelYMetersPerSecSq =
+                (accelY.getValueAsDouble() - gravityY.getValueAsDouble()) * STANDARD_GRAVITY;
 
         inputs.odometryYawTimestamps =
                 yawTimestampQueue.stream().mapToDouble((Double value) -> value).toArray();
