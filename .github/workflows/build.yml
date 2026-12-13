@@ -24,6 +24,9 @@ jobs:
         run: ./gradlew build
 
   workflow-rules:
+    # Fork PRs skip this job: it needs the private agent-workflow package and a secret GitHub never passes to
+    # forks. They still get the compile-and-test build. Branches in this repo (people's and agents') always run it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Shared rules check
     runs-on: ubuntu-latest
     steps:
