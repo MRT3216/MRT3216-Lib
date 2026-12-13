@@ -15,6 +15,8 @@ public interface GyroIO {
         public boolean connected = false;
         public Rotation2d yawPosition = Rotation2d.ZERO;
         public double yawVelocityRadPerSec = 0.0;
+        /** True when the pitch, roll and acceleration readings below are fresh and valid. */
+        public boolean diagnosticsConnected = false;
         /** Pitch (nose up positive) and roll, sampled at a low rate, for the mount check. */
         public Rotation2d pitchPosition = Rotation2d.ZERO;
         public Rotation2d rollPosition = Rotation2d.ZERO;

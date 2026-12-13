@@ -56,7 +56,7 @@ public final class ImuMountCheck {
     /** Seconds of one-sided evidence before a verdict is given. */
     public static final double EVIDENCE_SECS = 0.5;
 
-    /** The robot counts as having driven once the wheels pass this speed (m/s). */
+    /** The robot counts as having driven once the wheels pass this speed (m/s) and the gyro moves. */
     public static final double DRIVEN_SPEED = 0.5;
 
     /** At rest means wheels and gyro both below these. */
@@ -110,7 +110,11 @@ public final class ImuMountCheck {
             return;
         }
         double speed = Math.hypot(wheelVx, wheelVy);
-        if (speed > DRIVEN_SPEED) {
+        // Wheel speed alone is not driving: a robot on a cart spins its wheels without moving. The
+        // gyro must also feel motion (turning, or acceleration above the noise).
+        if (speed > DRIVEN_SPEED
+                && (Math.abs(gyroOmega) > MIN_YAW_RATE
+                        || Math.hypot(gyroAx, gyroAy) > MIN_GYRO_ACCEL)) {
             hasDriven = true;
         }
 
@@ -172,6 +176,15 @@ public final class ImuMountCheck {
     /** Whether the gyro's acceleration points where the wheels accelerate. */
     public Verdict accelDirection() {
         return verdict(accelAgreeSecs, accelContraSecs);
+    }
+
+    /**
+     * Call when a loop's inputs were unusable (for example the gyro's diagnostic readings failed),
+     * so the next loop does not difference wheel velocities across the gap. Evidence is kept.
+     */
+    public void skipLoop() {
+        haveLast = false;
+        restSecs = 0.0;
     }
 
     /** Forgets all evidence, for example after the gyro or its mount setting is changed. */

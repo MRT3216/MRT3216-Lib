@@ -168,7 +168,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         double now = Timer.getTimestamp();
         double dt = now - lastImuCheckTime;
         lastImuCheckTime = now;
-        if (!gyroInputs.connected || Double.isNaN(dt)) {
+        if (!gyroInputs.connected || !gyroInputs.diagnosticsConnected || Double.isNaN(dt)) {
+            // Old or default pitch, roll and acceleration must not count as evidence.
+            imuMountCheck.skipLoop();
             return;
         }
         ChassisVelocities wheels = getChassisVelocities();

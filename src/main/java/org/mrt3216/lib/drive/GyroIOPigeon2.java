@@ -67,7 +67,8 @@ public class GyroIOPigeon2 implements GyroIO {
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
         // Mount-check signals: their status does not decide whether the gyro is connected.
-        BaseStatusSignal.refreshAll(pitch, roll, accelX, accelY);
+        inputs.diagnosticsConnected =
+                BaseStatusSignal.refreshAll(pitch, roll, accelX, accelY).isOK();
         inputs.pitchPosition = Rotation2d.fromDegrees(pitch.getValueAsDouble());
         inputs.rollPosition = Rotation2d.fromDegrees(roll.getValueAsDouble());
         // The Pigeon reports acceleration in g.

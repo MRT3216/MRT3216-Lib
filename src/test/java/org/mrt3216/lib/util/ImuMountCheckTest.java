@@ -73,9 +73,11 @@ class ImuMountCheckTest {
     @Test
     void robotOnACartGivesNoEvidence() {
         // Wheels turn, the gyro does not move. Nothing is judged, even with a tilted resting pose.
-        ImuMountCheck check = run(1.0, 0.0, 0.0, 0.0, 0.0);
+        ImuMountCheck check = run(1.0, 0.0, Math.toRadians(30), 0.0, 0.0);
         assertEquals(Verdict.UNKNOWN, check.yawSense());
         assertEquals(Verdict.UNKNOWN, check.accelDirection());
+        // A tilted, stationary chassis: wheel speed without gyro motion is not driving.
+        assertEquals(Verdict.UNKNOWN, check.levelAtRest());
     }
 
     @Test
@@ -85,6 +87,16 @@ class ImuMountCheckTest {
             check.update(DT, 0.0, 0.0, 0.0, 0.0, Math.toRadians(30), 0.0, 0.0, 0.0);
         }
         assertEquals(Verdict.UNKNOWN, check.levelAtRest());
+    }
+
+    @Test
+    void skippedLoopKeepsEvidenceAndDoesNotDifferenceAcrossTheGap() {
+        ImuMountCheck check = run(1.0, 0.0, 0.0, 0.0, 1.0);
+        check.skipLoop();
+        assertEquals(Verdict.OK, check.yawSense());
+        // A jump in wheel velocity right after the gap must not be read as hard acceleration.
+        check.update(DT, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assertEquals(Verdict.OK, check.accelDirection());
     }
 
     @Test
