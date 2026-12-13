@@ -180,6 +180,10 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                             gyroInputs.gravityXG,
                             gyroInputs.gravityYG,
                             gyroInputs.gravityZG);
+        } else {
+            // Break the jerk chain: the first good reading after an outage must not be
+            // differenced against one from before it.
+            collisionDetector.reportInvalid();
         }
         Logger.recordOutput("Drive/Collision/Hit", hit);
         Logger.recordOutput("Drive/Collision/Count", collisionDetector.hitCount());

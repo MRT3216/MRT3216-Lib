@@ -82,7 +82,7 @@ public final class CollisionDetector {
             double gravityY,
             double gravityZ) {
         if (!allFinite(timestampSecs, accelX, accelY, accelZ, gravityX, gravityY, gravityZ)) {
-            havePrevious = false; // a bad reading breaks the jerk chain
+            reportInvalid(); // a bad reading breaks the jerk chain
             return false;
         }
         double x = accelX - gravityX;
@@ -116,6 +116,16 @@ public final class CollisionDetector {
         previousY = y;
         previousZ = z;
         return hit;
+    }
+
+    /**
+     * Tells the detector this loop's reading is not valid (the gyro is disconnected or its status
+     * failed). The jerk chain breaks, so the next good reading is not differenced against one from
+     * before the outage, and the reported jerk drops to 0 instead of going stale.
+     */
+    public void reportInvalid() {
+        havePrevious = false;
+        lastJerkGPerSec = 0.0;
     }
 
     /** True from a hit until {@code latchSecs} later. */

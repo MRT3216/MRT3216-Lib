@@ -80,6 +80,22 @@ class CollisionDetectorTest {
     }
 
     @Test
+    void aFailedRefreshBreaksTheChainSoRecoveryIsNotAHit() {
+        CollisionDetector d = new CollisionDetector();
+        feed(d, 0.00, 0, 0, 0, FLAT);
+        feed(d, 0.02, 0, 0, 0, FLAT);
+        d.reportInvalid(); // gyro status failed this loop, well inside maxGapSecs
+        assertEquals(0.0, d.lastJerkGPerSec(), 0.0);
+        // Back within the gap limit, reading far from the pre-outage value: still no hit.
+        assertFalse(feed(d, 0.06, 0, 0.9, 0, FLAT));
+        assertEquals(0, d.hitCount());
+        assertEquals(0.0, d.lastJerkGPerSec(), 0.0);
+        // The chain restarts from that reading, so a real step afterwards counts.
+        assertTrue(feed(d, 0.08, 0, 0, 0, FLAT));
+        assertEquals(1, d.hitCount());
+    }
+
+    @Test
     void aLongGapDoesNotMakeAHit() {
         CollisionDetector d = new CollisionDetector();
         feed(d, 0.0, 0, 0, 0, FLAT);
