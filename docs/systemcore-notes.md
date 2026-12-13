@@ -55,12 +55,14 @@ links here.
 
 ## Image and WPILib versions
 
-- **WPILib 2027 alpha 8** (our pin since Dec 12) requires **SystemCore image 14 or later**. Alpha 7
-  also needed image 14. It came out Oct 30 and is "largely compatible with alpha 7 vendordeps"; the next release, Beta 1,
+- **WPILib 2027 alpha 7** (our pin) requires **SystemCore image 14**. **Alpha 8** (Oct 30) requires
+  image 14 or later and is "largely compatible with alpha 7 vendordeps"; the next release, Beta 1,
   will break vendordeps. Source: [allwpilib releases](https://github.com/wpilibsuite/allwpilib/releases).
-- A SystemCore delivered with a newer image may not run alpha 7 code (hence the move to alpha 8). On day one, write down the
-  image version (Testy plan, phase 1) before reimaging. The move to alpha 8 was Lib issue
-  [#57](https://github.com/MRT3216/MRT3216-Lib/issues/57).
+- We tried alpha 8 on Dec 13 and went back: the pinned PhotonLib fails to load on it (`libcscore.so`
+  missing; see the README versions section). Moving to alpha 8 needs a PhotonLib build for it, in Lib
+  issue [#57](https://github.com/MRT3216/MRT3216-Lib/issues/57).
+- A SystemCore delivered with a newer image may not run alpha 7 code. On day one, write down the
+  image version (Testy plan, phase 1) before reimaging.
 
 ## Vision
 
