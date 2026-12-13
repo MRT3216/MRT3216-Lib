@@ -7,10 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
+import org.mrt3216.lib.vision.VisionProcessor.RejectReason;
+import org.mrt3216.lib.vision.VisionProcessor.Result;
+import org.mrt3216.lib.vision.VisionProcessor.RobotHistory;
+import org.wpilib.fields.Field;
+import org.wpilib.fields.FieldTag;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation3d;
@@ -157,5 +167,79 @@ class VisionFaultInjectorTest {
         faults.apply(in);
         last = Vision.newestFrameTimestamp(in, last, now);
         assertFalse(Vision.isStalled(true, now - last));
+    }
+
+    // ---- Through the processor: what the injected faults do to fusion ----
+
+    private static final double NOW = 10.0;
+    private static final Pose3d TAG_1 = new Pose3d(8.0, 4.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI));
+    private static final Field FIELD =
+            new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", List.of(new FieldTag(1, TAG_1)));
+    private static final Transform3d ROBOT_TO_CAMERA =
+            new Transform3d(new Translation3d(0.3, 0.0, 0.2), Rotation3d.ZERO);
+    private static final CameraConfig CAMERA = new CameraConfig("Test", ROBOT_TO_CAMERA);
+    private static final Pose3d ROBOT = new Pose3d(5.7, 4.0, 0.0, Rotation3d.ZERO);
+    private static final RobotHistory STILL_FACING_TAG =
+            new RobotHistory() {
+                @Override
+                public Optional<Rotation2d> headingAt(double timestampSeconds) {
+                    return Optional.of(Rotation2d.ZERO);
+                }
+
+                @Override
+                public double yawRateRadPerSec() {
+                    return 0.0;
+                }
+            };
+
+    /** One clean single-tag frame captured 50 ms ago, as the camera would see it from ROBOT. */
+    private static VisionIOInputs cleanSingleTagFrame() {
+        Transform3d cameraToTag = new Transform3d(ROBOT.transformBy(ROBOT_TO_CAMERA), TAG_1);
+        VisionIOInputs in = new VisionIOInputs();
+        in.connected = true;
+        in.frames =
+                new FrameObservation[] {new FrameObservation(NOW - 0.05, false, Transform3d.ZERO, 0.0)};
+        in.tags = new TagObservation[] {new TagObservation(0, 1, cameraToTag, cameraToTag, 0.1, false)};
+        return in;
+    }
+
+    private static Result fuse(VisionIOInputs in) {
+        return new VisionProcessor(FIELD, Set.of())
+                .process(0, CAMERA, in, STILL_FACING_TAG, NOW, VisionParams.defaults(), false);
+    }
+
+    @Test
+    void addedLatencyIsFusedAtTheCaptureTimeNotTheDeliveryTime() {
+        VisionIOInputs in = cleanSingleTagFrame();
+        new VisionFaultInjector().setExtraLatencySecs(0.08).apply(in);
+        Result result = fuse(in);
+        assertEquals(1, result.accepted().size());
+        // The measurement keeps the (earlier) capture time, so the pose estimator can rewind to it.
+        assertEquals(NOW - 0.13, result.accepted().get(0).timestamp(), 1e-9);
+    }
+
+    @Test
+    void latencyPastTheAgeLimitIsRejectedAsTooOld() {
+        VisionIOInputs in = cleanSingleTagFrame();
+        new VisionFaultInjector().setExtraLatencySecs(0.3).apply(in); // 0.35 s old, limit 0.3 s
+        Result result = fuse(in);
+        assertEquals(0, result.accepted().size());
+        assertEquals(1, result.rejected().size());
+        assertEquals(RejectReason.TOO_OLD, result.rejected().get(0).reason());
+    }
+
+    @Test
+    void heavyNoiseOnASingleTagFrameIsRejectedAndTinyNoiseIsNot() {
+        VisionIOInputs noisy = cleanSingleTagFrame();
+        new VisionFaultInjector(5L).setNoise(0.5, 1.0).apply(noisy);
+        Result rejected = fuse(noisy);
+        assertEquals(0, rejected.accepted().size());
+        assertEquals(1, rejected.rejected().size());
+
+        VisionIOInputs slightlyNoisy = cleanSingleTagFrame();
+        new VisionFaultInjector(5L).setNoise(0.001, 0.001).apply(slightlyNoisy);
+        Result accepted = fuse(slightlyNoisy);
+        assertEquals(1, accepted.accepted().size());
+        assertEquals(ROBOT.getX(), accepted.accepted().get(0).pose().getX(), 0.05);
     }
 }
