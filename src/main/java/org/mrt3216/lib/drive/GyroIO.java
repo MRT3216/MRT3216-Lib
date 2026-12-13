@@ -15,6 +15,12 @@ public interface GyroIO {
         public boolean connected = false;
         public Rotation2d yawPosition = Rotation2d.ZERO;
         public double yawVelocityRadPerSec = 0.0;
+        /** Pitch (nose up positive) and roll, sampled at a low rate, for the mount check. */
+        public Rotation2d pitchPosition = Rotation2d.ZERO;
+        public Rotation2d rollPosition = Rotation2d.ZERO;
+        /** Robot-frame acceleration (X forward, Y left), m/s^2, sampled at a low rate. */
+        public double accelXMetersPerSecSq = 0.0;
+        public double accelYMetersPerSecSq = 0.0;
         public double[] odometryYawTimestamps = new double[] {};
         public Rotation2d[] odometryYawPositions = new Rotation2d[] {};
     }
