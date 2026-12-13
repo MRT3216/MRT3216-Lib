@@ -14,7 +14,8 @@ import org.wpilib.math.util.Units;
 /**
  * {@link VisionIOLimelight#limelightCameraPose} turns a WPILib robot-to-camera transform into the
  * Limelight's [forward, side, up, roll, pitch, yaw]. Limelight robot space is X forward, Y right,
- * Z up, so WPILib's left-positive Y and every rotation flip sign.
+ * Z up, so WPILib's left-positive Y flips, and pitch flips (Limelight's positive pitch is up). Roll
+ * and yaw pass through until a bench check settles their direction (Lib issue #33).
  */
 class VisionIOLimelightTest {
     private static final double EPS = 1e-9;
@@ -29,7 +30,7 @@ class VisionIOLimelightTest {
     }
 
     @Test
-    void pitchedUpIsPositivePitchAndYawRollFlip() {
+    void pitchedUpIsPositivePitchAndRollYawPassThrough() {
         // Pitched up 10 degrees: WPILib pitch is positive pointing down, so -10 here.
         double[] pose =
                 VisionIOLimelight.limelightCameraPose(
@@ -39,7 +40,7 @@ class VisionIOLimelightTest {
                                         Units.degreesToRadians(20),
                                         Units.degreesToRadians(-10),
                                         Units.degreesToRadians(15))));
-        assertArrayEquals(new double[] {0.0, 0.0, 0.0, -20.0, 10.0, -15.0}, pose, EPS);
+        assertArrayEquals(new double[] {0.0, 0.0, 0.0, 20.0, 10.0, 15.0}, pose, EPS);
     }
 
     @Test
@@ -52,7 +53,7 @@ class VisionIOLimelightTest {
                                         Units.degreesToRadians(5),
                                         Units.degreesToRadians(-10),
                                         Units.degreesToRadians(15))));
-        assertArrayEquals(new double[] {0.25, 0.10, 0.45, -5.0, 10.0, -15.0}, pose, EPS);
+        assertArrayEquals(new double[] {0.25, 0.10, 0.45, 5.0, 10.0, 15.0}, pose, EPS);
     }
 
     @Test
