@@ -56,7 +56,7 @@ links here.
 ## Image and WPILib versions
 
 - **WPILib 2027 alpha 8** (our pin since Dec 12) requires **SystemCore image 14 or later**. Alpha 7
-  also needed image 14. Alpha 8 (Oct 30) and is "largely compatible with alpha 7 vendordeps"; the next release, Beta 1,
+  also needed image 14. It came out Oct 30 and is "largely compatible with alpha 7 vendordeps"; the next release, Beta 1,
   will break vendordeps. Source: [allwpilib releases](https://github.com/wpilibsuite/allwpilib/releases).
 - A SystemCore delivered with a newer image may not run alpha 7 code (hence the move to alpha 8). On day one, write down the
   image version (Testy plan, phase 1) before reimaging. The move to alpha 8 was Lib issue
