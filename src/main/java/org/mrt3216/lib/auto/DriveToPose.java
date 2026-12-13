@@ -81,6 +81,45 @@ public class DriveToPose extends Command {
             double finishSpeedToleranceMps,
             double finishOmegaToleranceRadPerSec) {
         /**
+         * The 14-value form from before the re-seed threshold and finish tolerances existed: those
+         * three take their {@link #defaults()} values (1 cm, 0.1 m/s, 15 degrees per second).
+         */
+        public Config(
+                double driveKp,
+                double driveKd,
+                double driveMaxVelocity,
+                double driveMaxAcceleration,
+                double thetaKp,
+                double thetaKd,
+                double thetaMaxVelocity,
+                double thetaMaxAcceleration,
+                double positionToleranceMeters,
+                double angleToleranceRad,
+                double ffMinRadiusMeters,
+                double ffMaxRadiusMeters,
+                double thetaFfMinErrorRad,
+                double thetaFfMaxErrorRad) {
+            this(
+                    driveKp,
+                    driveKd,
+                    driveMaxVelocity,
+                    driveMaxAcceleration,
+                    thetaKp,
+                    thetaKd,
+                    thetaMaxVelocity,
+                    thetaMaxAcceleration,
+                    positionToleranceMeters,
+                    angleToleranceRad,
+                    ffMinRadiusMeters,
+                    ffMaxRadiusMeters,
+                    thetaFfMinErrorRad,
+                    thetaFfMaxErrorRad,
+                    DEFAULT_RETARGET_THRESHOLD_METERS,
+                    DEFAULT_FINISH_SPEED_TOLERANCE_MPS,
+                    DEFAULT_FINISH_OMEGA_TOLERANCE_RAD_PER_SEC);
+        }
+
+        /**
          * Gentle starting values; raise the limits once the robot tracks well. Feedforward fades
          * between 1 and 5 cm (6328's values) and between 0 and 5 degrees of heading error. A target
          * that moves more than 1 cm in a loop re-seeds the profile. The command finishes only below
@@ -102,11 +141,15 @@ public class DriveToPose extends Command {
                     0.05,
                     0.0,
                     Math.toRadians(5.0),
-                    0.01,
-                    0.1,
-                    Math.toRadians(15.0));
+                    DEFAULT_RETARGET_THRESHOLD_METERS,
+                    DEFAULT_FINISH_SPEED_TOLERANCE_MPS,
+                    DEFAULT_FINISH_OMEGA_TOLERANCE_RAD_PER_SEC);
         }
     }
+
+    private static final double DEFAULT_RETARGET_THRESHOLD_METERS = 0.01;
+    private static final double DEFAULT_FINISH_SPEED_TOLERANCE_MPS = 0.1;
+    private static final double DEFAULT_FINISH_OMEGA_TOLERANCE_RAD_PER_SEC = Math.toRadians(15.0);
 
     private final SwerveDrive drive;
     private final Supplier<Pose2d> targetSupplier;

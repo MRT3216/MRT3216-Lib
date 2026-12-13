@@ -491,6 +491,28 @@ class DriveToPoseTest {
     }
 
     @Test
+    void theFourteenValueConfigKeepsCompilingAndTakesTheDefaultThresholds() {
+        // Robot code written before issue 38 builds its Config from 14 values; that still works.
+        DriveToPose.Config old =
+                new DriveToPose.Config(
+                        CONFIG.driveKp(),
+                        CONFIG.driveKd(),
+                        CONFIG.driveMaxVelocity(),
+                        CONFIG.driveMaxAcceleration(),
+                        CONFIG.thetaKp(),
+                        CONFIG.thetaKd(),
+                        CONFIG.thetaMaxVelocity(),
+                        CONFIG.thetaMaxAcceleration(),
+                        CONFIG.positionToleranceMeters(),
+                        CONFIG.angleToleranceRad(),
+                        CONFIG.ffMinRadiusMeters(),
+                        CONFIG.ffMaxRadiusMeters(),
+                        CONFIG.thetaFfMinErrorRad(),
+                        CONFIG.thetaFfMaxErrorRad());
+        assertEquals(CONFIG, old);
+    }
+
+    @Test
     void feedforwardAloneDrivesTowardTheTargetAndIsCappedAtMaxVelocity() {
         FakeDrive drive = FakeDrive.fresh();
         Pose2d[] target = {pose(10.0, 0.0, 0.0)};
