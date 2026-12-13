@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.CollisionDetector;
 import org.mrt3216.lib.util.EnergyTracker;
+import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.RateHistory;
@@ -61,6 +62,20 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                     "Drive/GyroDisconnected",
                     "Disconnected gyro, using kinematics as fallback.",
                     Alert.Level.HIGH);
+
+    private static final Alert imuYawReversedAlert =
+            new Alert(
+                    "Drive/GyroYawReversed",
+                    "Gyro yaw turns the opposite way to the wheels. Check the gyro mount and"
+                            + " its configuration.",
+                    Alert.Level.HIGH);
+    private static final Alert imuMountAlert =
+            new Alert(
+                    "Drive/GyroMountSuspect",
+                    "Gyro mount looks wrong (tilted, flipped or turned). Check Drive/ImuMount/.",
+                    Alert.Level.MEDIUM);
+    private final ImuMountCheck imuMountCheck = new ImuMountCheck();
+    private double lastImuCheckTime = Double.NaN;
 
     private final Translation2d[] moduleTranslations;
     private final SwerveDriveKinematics kinematics;
@@ -173,6 +188,38 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
     }
 
+    /** Feeds the mount check from this loop's logged gyro inputs and the wheels' measured motion. */
+    private void updateImuMountCheck() {
+        double now = Timer.getTimestamp();
+        double dt = now - lastImuCheckTime;
+        lastImuCheckTime = now;
+        if (!gyroInputs.connected || !gyroInputs.diagnosticsConnected || Double.isNaN(dt)) {
+            // Old or default pitch, roll and acceleration must not count as evidence.
+            imuMountCheck.skipLoop();
+            return;
+        }
+        ChassisVelocities wheels = getChassisVelocities();
+        imuMountCheck.update(
+                dt,
+                wheels.vx,
+                wheels.vy,
+                wheels.omega,
+                gyroInputs.yawVelocityRadPerSec,
+                gyroInputs.pitchPosition.getRadians(),
+                gyroInputs.rollPosition.getRadians(),
+                gyroInputs.accelXMetersPerSecSq,
+                gyroInputs.accelYMetersPerSecSq);
+        boolean yawReversed = imuMountCheck.yawSense() == ImuMountCheck.Verdict.WRONG;
+        boolean mountSuspect =
+                imuMountCheck.levelAtRest() == ImuMountCheck.Verdict.WRONG
+                        || imuMountCheck.accelDirection() == ImuMountCheck.Verdict.WRONG;
+        imuYawReversedAlert.set(yawReversed && RobotBase.isReal());
+        imuMountAlert.set(mountSuspect && RobotBase.isReal());
+        Logger.recordOutput("Drive/ImuMount/YawSense", imuMountCheck.yawSense());
+        Logger.recordOutput("Drive/ImuMount/LevelAtRest", imuMountCheck.levelAtRest());
+        Logger.recordOutput("Drive/ImuMount/AccelDirection", imuMountCheck.accelDirection());
+    }
+
     @Override
     public void periodic() {
         // Outside the odometry lock: a slow CAN status read must not delay odometry sampling.
@@ -242,6 +289,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         MatchSummary.shared().recordConnection("Drive/Gyro", gyroInputs.connected);
         MatchSummary.shared()
                 .recordAlert("Drive/GyroDisconnected", !gyroInputs.connected && RobotBase.isReal());
+
+        updateImuMountCheck();
 
         // Written here, not by @AutoLogOutput: AdvantageKit scans that annotation only in the
         // robot's own package (AutoLogOutputManager), and this class is org.mrt3216.lib.

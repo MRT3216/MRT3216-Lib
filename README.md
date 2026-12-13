@@ -2,7 +2,7 @@
 
 Shared robot code for FRC Team 3216, used by MRT3216-2027-Testy and the 2027 competition robot.
 
-- WPILib **2027.0.0-alpha-7** (Systemcore), Java 25, Commands v2
+- WPILib **2027.0.0-alpha-8** (Systemcore), Java 25, Commands v2
 - AdvantageKit for logging and replay, Phoenix 6 swerve, PhotonVision and Limelight vision,
   PathPlanner autos, YAMS mechanisms
 
@@ -18,7 +18,7 @@ robot repo. Code that more than one robot would copy lives here.
 | `auto` | `AutoSetup` (PathPlanner `AutoBuilder`, pathfinding, logged chooser), `DriveToPose` |
 | `mechanisms` | `MechanismIO` (hardware boundary), `MechanismIOYams`, `MechanismIOSim`, `MotorInputs` (log a YAMS motor as AdvantageKit inputs), `MechanismTelemetry`, `BenchMechanism` (reference mechanism); see [`docs/how-to-add-a-mechanism.md`](docs/how-to-add-a-mechanism.md) |
 | `shooting` | `ShotSolver`: where to aim a launcher while driving (phase delay, launcher offset, time-of-flight lookahead, aim-rate feedforward, range check), unit tested, not wired to any robot yet |
-| `util` | `AllianceFlipUtil`, `LoggedTunableNumber`, `ControllerUtil`, `GeometryUtil`, `EnergyTracker`, `PhoenixUtil`, `LoggedTracer`, `MatchSummary` |
+| `util` | `AllianceFlipUtil`, `LoggedTunableNumber`, `ControllerUtil`, `GeometryUtil`, `EnergyTracker`, `PhoenixUtil`, `LoggedTracer`, `MatchSummary`, `ImuMountCheck` |
 
 Every subsystem follows the AdvantageKit IO pattern: hardware is read into an `@AutoLog` inputs
 object, and all decisions are made from those logged inputs, so a log replays exactly.
@@ -125,15 +125,16 @@ This compiles the lib and runs its unit tests (`src/test`). CI runs the same com
 
 | Library | Version |
 |---|---|
-| WPILib / GradleRIO | 2027.0.0-alpha-7 |
+| WPILib / GradleRIO | 2027.0.0-alpha-8 |
 | AdvantageKit | 27.0.0-alpha-7 |
 | Phoenix 6 | 26.70.0-alpha-2 |
 | PathPlannerLib | 2027.0.0-alpha-4.1 |
 | PhotonLib | dev-v2027.0.0-alpha-2-88-g14cc2298 (last build on alpha 7) |
 | YAMS (Commands v2) | 2026.12.03 |
 
-All vendor libraries move to a newer WPILib alpha together, once every one of them has a build
-for it.
+Exception, Dec 12 (Daniel, #57): WPILib and Commands v2 moved to alpha 8 ahead of the vendor
+libraries, which have no alpha-8 builds yet and are "largely compatible" per the release notes. The
+vendor pins above are unchanged. Otherwise, vendor libraries move to a newer WPILib alpha together.
 
 Hardware and version facts about SystemCore itself (3.3 V analog, shared USB bus, IMU drift,
 CANivore timesync, which image each alpha needs) are in [`docs/systemcore-notes.md`](docs/systemcore-notes.md).

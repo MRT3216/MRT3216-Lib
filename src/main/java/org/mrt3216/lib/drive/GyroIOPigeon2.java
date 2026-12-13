@@ -19,9 +19,17 @@ import org.wpilib.units.measure.LinearAcceleration;
 
 /** Gyro IO for a CTRE Pigeon 2, sampled at odometry rate by {@link PhoenixOdometryThread}. */
 public class GyroIOPigeon2 implements GyroIO {
+    private static final double STANDARD_GRAVITY = 9.80665;
+
     private final Pigeon2 pigeon;
     private final StatusSignal<Angle> yaw;
     private final StatusSignal<AngularVelocity> yawVelocity;
+    private final StatusSignal<Angle> pitch;
+    private final StatusSignal<Angle> roll;
+    private final StatusSignal<LinearAcceleration> accelX;
+    private final StatusSignal<LinearAcceleration> accelY;
+    private final StatusSignal<Double> gravityX;
+    private final StatusSignal<Double> gravityY;
     private final StatusSignal<LinearAcceleration> collisionAccelX;
     private final StatusSignal<LinearAcceleration> collisionAccelY;
     private final StatusSignal<LinearAcceleration> collisionAccelZ;
@@ -35,6 +43,12 @@ public class GyroIOPigeon2 implements GyroIO {
         pigeon = new Pigeon2(config.pigeonId(), config.canBus());
         yaw = pigeon.getYaw();
         yawVelocity = pigeon.getAngularVelocityZWorld();
+        pitch = pigeon.getPitch();
+        roll = pigeon.getRoll();
+        accelX = pigeon.getAccelerationX();
+        accelY = pigeon.getAccelerationY();
+        gravityX = pigeon.getGravityVectorX();
+        gravityY = pigeon.getGravityVectorY();
         collisionAccelX = pigeon.getAccelerationX();
         collisionAccelY = pigeon.getAccelerationY();
         collisionAccelZ = pigeon.getAccelerationZ();
@@ -57,7 +71,10 @@ public class GyroIOPigeon2 implements GyroIO {
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         yaw.setUpdateFrequency(config.odometryFrequencyHz());
         yawVelocity.setUpdateFrequency(50.0);
-        // 50 Hz matches the robot loop, so each loop sees a fresh reading for the jerk.
+        // 50 Hz: the collision detector needs a fresh acceleration every loop for its jerk, and
+        // the same Pigeon signals feed the mount check (the last frequency set wins).
+        BaseStatusSignal.setUpdateFrequencyForAll(
+                50.0, pitch, roll, accelX, accelY, gravityX, gravityY);
         BaseStatusSignal.setUpdateFrequencyForAll(
                 50.0,
                 collisionAccelX,
@@ -76,6 +93,18 @@ public class GyroIOPigeon2 implements GyroIO {
         inputs.connected = BaseStatusSignal.refreshAll(yaw, yawVelocity).isOK();
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
+        // Mount-check signals: their status does not decide whether the gyro is connected.
+        inputs.diagnosticsConnected =
+                BaseStatusSignal.refreshAll(pitch, roll, accelX, accelY, gravityX, gravityY)
+                        .isOK();
+        inputs.pitchPosition = Rotation2d.fromDegrees(pitch.getValueAsDouble());
+        inputs.rollPosition = Rotation2d.fromDegrees(roll.getValueAsDouble());
+        // The Pigeon reports acceleration in g and includes gravity; its gravity vector (in g) is
+        // subtracted so a tilted, stationary robot reads no horizontal acceleration.
+        inputs.accelXMetersPerSecSq =
+                (accelX.getValueAsDouble() - gravityX.getValueAsDouble()) * STANDARD_GRAVITY;
+        inputs.accelYMetersPerSecSq =
+                (accelY.getValueAsDouble() - gravityY.getValueAsDouble()) * STANDARD_GRAVITY;
         // Collision signals: their status does not decide whether the gyro is connected.
         inputs.collisionSignalsValid =
                 BaseStatusSignal.refreshAll(
