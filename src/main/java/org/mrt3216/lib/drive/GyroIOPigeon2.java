@@ -30,6 +30,12 @@ public class GyroIOPigeon2 implements GyroIO {
     private final StatusSignal<LinearAcceleration> accelY;
     private final StatusSignal<Double> gravityX;
     private final StatusSignal<Double> gravityY;
+    private final StatusSignal<LinearAcceleration> collisionAccelX;
+    private final StatusSignal<LinearAcceleration> collisionAccelY;
+    private final StatusSignal<LinearAcceleration> collisionAccelZ;
+    private final StatusSignal<Double> collisionGravityX;
+    private final StatusSignal<Double> collisionGravityY;
+    private final StatusSignal<Double> collisionGravityZ;
     private final Queue<Double> yawPositionQueue;
     private final Queue<Double> yawTimestampQueue;
 
@@ -43,6 +49,12 @@ public class GyroIOPigeon2 implements GyroIO {
         accelY = pigeon.getAccelerationY();
         gravityX = pigeon.getGravityVectorX();
         gravityY = pigeon.getGravityVectorY();
+        collisionAccelX = pigeon.getAccelerationX();
+        collisionAccelY = pigeon.getAccelerationY();
+        collisionAccelZ = pigeon.getAccelerationZ();
+        collisionGravityX = pigeon.getGravityVectorX();
+        collisionGravityY = pigeon.getGravityVectorY();
+        collisionGravityZ = pigeon.getGravityVectorZ();
 
         Pigeon2Configuration pigeonConfig =
                 config.pigeonConfigs() != null ? config.pigeonConfigs() : new Pigeon2Configuration();
@@ -59,8 +71,18 @@ public class GyroIOPigeon2 implements GyroIO {
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         yaw.setUpdateFrequency(config.odometryFrequencyHz());
         yawVelocity.setUpdateFrequency(50.0);
+        // 50 Hz: the collision detector needs a fresh acceleration every loop for its jerk, and
+        // the same Pigeon signals feed the mount check (the last frequency set wins).
         BaseStatusSignal.setUpdateFrequencyForAll(
-                20.0, pitch, roll, accelX, accelY, gravityX, gravityY);
+                50.0, pitch, roll, accelX, accelY, gravityX, gravityY);
+        BaseStatusSignal.setUpdateFrequencyForAll(
+                50.0,
+                collisionAccelX,
+                collisionAccelY,
+                collisionAccelZ,
+                collisionGravityX,
+                collisionGravityY,
+                collisionGravityZ);
         pigeon.optimizeBusUtilization();
         yawTimestampQueue = odometryThread.makeTimestampQueue();
         yawPositionQueue = odometryThread.registerSignal(yaw.clone());
@@ -83,6 +105,22 @@ public class GyroIOPigeon2 implements GyroIO {
                 (accelX.getValueAsDouble() - gravityX.getValueAsDouble()) * STANDARD_GRAVITY;
         inputs.accelYMetersPerSecSq =
                 (accelY.getValueAsDouble() - gravityY.getValueAsDouble()) * STANDARD_GRAVITY;
+        // Collision signals: their status does not decide whether the gyro is connected.
+        inputs.collisionSignalsValid =
+                BaseStatusSignal.refreshAll(
+                                collisionAccelX,
+                                collisionAccelY,
+                                collisionAccelZ,
+                                collisionGravityX,
+                                collisionGravityY,
+                                collisionGravityZ)
+                        .isOK();
+        inputs.accelXG = collisionAccelX.getValueAsDouble();
+        inputs.accelYG = collisionAccelY.getValueAsDouble();
+        inputs.accelZG = collisionAccelZ.getValueAsDouble();
+        inputs.gravityXG = collisionGravityX.getValueAsDouble();
+        inputs.gravityYG = collisionGravityY.getValueAsDouble();
+        inputs.gravityZG = collisionGravityZ.getValueAsDouble();
 
         inputs.odometryYawTimestamps =
                 yawTimestampQueue.stream().mapToDouble((Double value) -> value).toArray();

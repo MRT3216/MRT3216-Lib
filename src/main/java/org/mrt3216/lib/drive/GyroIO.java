@@ -25,6 +25,16 @@ public interface GyroIO {
         public double accelYMetersPerSecSq = 0.0;
         public double[] odometryYawTimestamps = new double[] {};
         public Rotation2d[] odometryYawPositions = new Rotation2d[] {};
+        /** True when the collision readings below are fresh and valid. */
+        public boolean collisionSignalsValid = false;
+        /** Acceleration in g, robot frame (X forward, Y left, Z up), gravity included. */
+        public double accelXG = 0.0;
+        public double accelYG = 0.0;
+        public double accelZG = 0.0;
+        /** Gravity direction in g, robot frame, from the gyro's attitude. */
+        public double gravityXG = 0.0;
+        public double gravityYG = 0.0;
+        public double gravityZG = 1.0;
     }
 
     /** Updates the set of loggable inputs. */

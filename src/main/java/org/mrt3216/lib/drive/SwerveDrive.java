@@ -9,6 +9,7 @@ import static org.wpilib.units.Units.Volts;
 
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.CollisionDetector;
 import org.mrt3216.lib.util.EnergyTracker;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.LoggedTracer;
@@ -51,6 +52,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final CanBusIOInputsAutoLogged canBusInputs = new CanBusIOInputsAutoLogged();
     /** One yaw-rate sample per loop, for vision's fast-turn window. */
     private final RateHistory yawRateHistory = new RateHistory(1.0);
+    /** Log-only: counts hits from the gyro's acceleration. Nothing reads it for control. */
+    private final CollisionDetector collisionDetector = new CollisionDetector();
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
     /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
@@ -161,6 +164,32 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                     modules[i].getDriveSupplyCurrentAmps(),
                     modules[i].getTurnSupplyCurrentAmps());
         }
+    }
+
+    /** Log-only collision detection (#63): no control reads it yet. */
+    private void logCollisions() {
+        double now = Timer.getTimestamp();
+        boolean hit = false;
+        if (gyroInputs.connected && gyroInputs.collisionSignalsValid) {
+            hit =
+                    collisionDetector.update(
+                            now,
+                            gyroInputs.accelXG,
+                            gyroInputs.accelYG,
+                            gyroInputs.accelZG,
+                            gyroInputs.gravityXG,
+                            gyroInputs.gravityYG,
+                            gyroInputs.gravityZG);
+        } else {
+            // Break the jerk chain: the first good reading after an outage must not be
+            // differenced against one from before it.
+            collisionDetector.reportInvalid();
+        }
+        Logger.recordOutput("Drive/Collision/Hit", hit);
+        Logger.recordOutput("Drive/Collision/Count", collisionDetector.hitCount());
+        Logger.recordOutput("Drive/Collision/BumpedRecently", collisionDetector.bumpedRecently(now));
+        Logger.recordOutput("Drive/Collision/JerkGPerSec", collisionDetector.lastJerkGPerSec());
+        Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
     }
 
     /** Feeds the mount check from this loop's logged gyro inputs and the wheels' measured motion. */
@@ -276,6 +305,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
         // From logged inputs and the robot clock, so replay builds the same history.
         yawRateHistory.add(Timer.getTimestamp(), yawRateRadPerSec());
+        logCollisions();
         LoggedTracer.record("Drive");
     }
 
