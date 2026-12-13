@@ -19,6 +19,7 @@ import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.LoggedTunableNumber;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.MatchSummaryWriter;
+import org.mrt3216.lib.util.SystemLoadMonitor;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.driverstation.MatchState;
@@ -31,7 +32,7 @@ import org.wpilib.util.Alert;
 
 /**
  * Shared robot start-up for MRT3216 robots: AdvantageKit logging, build metadata (robot and Lib),
- * the wrong-robot check, command logging, loop timing and the low-battery alert. A robot's
+ * the wrong-robot check, command logging, loop timing, the low-battery alert and the system-load alerts. A robot's
  * {@code Robot} extends this, passes a {@link RobotSetup}, and builds its container in
  * {@link #createBody()}, which runs after the logger has started.
  */
@@ -42,6 +43,7 @@ public abstract class MrtRobot extends LoggedRobot {
     private final RobotSetup setup;
     private final RobotBody body;
     private final LowBatteryMonitor lowBattery;
+    private final SystemLoadMonitor systemLoad = new SystemLoadMonitor();
     private final Timer disabledTimer = new Timer();
     private final Alert lowBatteryAlert =
             new Alert(
@@ -170,6 +172,7 @@ public abstract class MrtRobot extends LoggedRobot {
         LoggedTracer.record("RobotContainer");
         updateLowBattery();
         updateSummary();
+        systemLoad.update();
     }
 
     /** Reads the robot-level values as logged inputs and starts a new match before anything reports. */
