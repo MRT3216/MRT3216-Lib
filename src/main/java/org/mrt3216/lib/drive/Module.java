@@ -10,6 +10,7 @@ import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.mechanisms.MotorResetMonitor;
+import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
@@ -86,6 +87,13 @@ public class Module {
     public void periodic() {
         io.updateInputs(inputs);
         Logger.processInputs("Drive/Module" + index, inputs);
+        String name = "Drive/Module" + index;
+        MatchSummary summary = MatchSummary.shared();
+        summary.recordConnection(name + "/Drive", inputs.driveConnected);
+        summary.recordConnection(name + "/Turn", inputs.turnConnected);
+        summary.recordConnection(name + "/TurnEncoder", inputs.turnEncoderConnected);
+        summary.recordMotorTemperature(name + "/Drive", inputs.driveTemperatureCelsius);
+        summary.recordMotorTemperature(name + "/Turn", inputs.turnTemperatureCelsius);
 
         // Positions for each odometry sample (all signals are sampled together)
         int sampleCount =

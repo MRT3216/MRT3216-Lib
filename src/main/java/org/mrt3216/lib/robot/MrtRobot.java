@@ -5,6 +5,7 @@
 
 package org.mrt3216.lib.robot;
 
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -16,9 +17,12 @@ import org.littletonrobotics.junction.wpilog.WPILOGReader;
 import org.littletonrobotics.junction.wpilog.WPILOGWriter;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.LoggedTunableNumber;
+import org.mrt3216.lib.util.MatchSummary;
+import org.mrt3216.lib.util.MatchSummaryWriter;
 import org.mrt3216.lib.util.SystemLoadMonitor;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.simulation.DriverStationSim;
@@ -33,6 +37,9 @@ import org.wpilib.util.Alert;
  * {@link #createBody()}, which runs after the logger has started.
  */
 public abstract class MrtRobot extends LoggedRobot {
+    /** Where the log goes on the robot (AdvantageKit's default), so the summary lands next to it. */
+    private static final String SUMMARY_DIRECTORY = "/U/logs";
+
     private final RobotSetup setup;
     private final RobotBody body;
     private final LowBatteryMonitor lowBattery;
@@ -43,6 +50,9 @@ public abstract class MrtRobot extends LoggedRobot {
                     "Robot/LowBattery",
                     "Battery voltage is very low: turn off the robot or replace the battery.",
                     Alert.Level.MEDIUM);
+    private final SummaryInputs summaryInputs = new SummaryInputs();
+    private final MatchSummary summary = MatchSummary.shared();
+    private double lastLoopSecs = Double.NaN;
     private Command autonomousCommand;
 
     /** @param setup this robot's start-up settings */
@@ -86,6 +96,9 @@ public abstract class MrtRobot extends LoggedRobot {
         }
         logActiveCommands();
         disabledTimer.start();
+        if (setup.mode() == RobotMode.REAL) {
+            summary.setOutput(MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY)), "match.summary.json");
+        }
 
         body = createBody();
     }
@@ -150,13 +163,66 @@ public abstract class MrtRobot extends LoggedRobot {
     public void robotPeriodic() {
         // Times each stage of the loop under LoggedTracer/ (the drive and vision record their own).
         LoggedTracer.reset();
+        // Before any subsystem reports, so a new match's first sample is not cleared by the reset.
+        readSummaryInputs();
         // Runs the scheduler: polls buttons, runs commands and calls every subsystem's periodic().
         CommandScheduler.getInstance().run();
         LoggedTracer.record("Commands");
         body.periodic();
         LoggedTracer.record("RobotContainer");
         updateLowBattery();
+        updateSummary();
         systemLoad.update();
+    }
+
+    /** Reads the robot-level values as logged inputs and starts a new match before anything reports. */
+    private void readSummaryInputs() {
+        summaryInputs.batteryVolts = RobotController.getBatteryVoltage();
+        summaryInputs.brownedOut = RobotController.isBrownedOut();
+        summaryInputs.fmsAttached = RobotState.isFMSAttached();
+        summaryInputs.dsAttached = RobotState.isDSAttached();
+        summaryInputs.eStopped = RobotState.isEStopped();
+        summaryInputs.enabled = RobotState.isEnabled();
+        summaryInputs.autonomous = RobotState.isAutonomous();
+        summaryInputs.lowBatteryAlert = lowBattery.isOn();
+        summaryInputs.matchKey = matchKey();
+        Logger.processInputs("Summary/Inputs", summaryInputs);
+        // A new FMS match starts with clean counts; the same match (a DS reconnect, auto re-enabled)
+        // keeps them. Outside FMS the counts run on, so practice at the pit keeps its totals.
+        if (summaryInputs.fmsAttached) {
+            summary.startMatch(summaryInputs.matchKey);
+        }
+    }
+
+    /** Feeds the robot-level values to the match summary, after the subsystems have reported. */
+    private void updateSummary() {
+        // The logged timestamp, not the wall clock, so a replay sees the same loop times.
+        double nowSecs = Logger.getTimestamp() / 1e6;
+        if (!Double.isNaN(lastLoopSecs)) {
+            summary.recordLoopPeriod(nowSecs - lastLoopSecs);
+        }
+        lastLoopSecs = nowSecs;
+        summary.recordBattery(summaryInputs.batteryVolts);
+        summary.recordBrownedOut(summaryInputs.brownedOut);
+        summary.recordAlert("Robot/LowBattery", summaryInputs.lowBatteryAlert);
+        summary.updateDriverStation(
+                summaryInputs.fmsAttached,
+                summaryInputs.dsAttached,
+                summaryInputs.eStopped,
+                summaryInputs.enabled,
+                summaryInputs.autonomous);
+        summary.periodic(nowSecs);
+    }
+
+    /** Identifies the FMS match: event, match type, number and replay number. */
+    private static String matchKey() {
+        String event = MatchState.getEventName();
+        return (event.isEmpty() ? "match" : event)
+                + "_"
+                + MatchState.getMatchType().name()
+                + MatchState.getMatchNumber()
+                + "_"
+                + MatchState.getReplayNumber();
     }
 
     private void updateLowBattery() {

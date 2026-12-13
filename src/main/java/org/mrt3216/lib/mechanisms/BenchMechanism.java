@@ -5,6 +5,7 @@ package org.mrt3216.lib.mechanisms;
 
 import java.util.function.Function;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.Subsystem;
@@ -49,6 +50,7 @@ public class BenchMechanism extends SubsystemBase {
     public void periodic() {
         io.updateInputs(inputs);
         Logger.processInputs(logName, inputs);
+        MatchSummary.shared().recordMotorTemperature(logName, inputs.temperatureCelsius);
 
         atSetpoint = isAtSetpoint(goalRotations, inputs, toleranceRotations);
 
