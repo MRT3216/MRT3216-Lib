@@ -30,6 +30,10 @@ public class ModuleIOSim implements ModuleIO {
     private static final double TURN_KP = 8.0;
     private static final double TURN_KD = 0.0;
 
+    /** Sim motors do not heat up; they report room temperature. */
+    private static final double SIM_TEMPERATURE_CELSIUS = 25.0;
+    private static final double SIM_NOMINAL_BATTERY_VOLTS = 12.0;
+
     private final DCMotorSim driveSim;
     private final DCMotorSim turnSim;
 
@@ -93,6 +97,9 @@ public class ModuleIOSim implements ModuleIO {
         inputs.driveVelocityRadPerSec = driveSim.getAngularVelocity();
         inputs.driveAppliedVolts = driveAppliedVolts;
         inputs.driveCurrentAmps = Math.abs(driveSim.getCurrentDraw());
+        inputs.driveSupplyCurrentAmps = supplyCurrent(inputs.driveCurrentAmps, driveAppliedVolts);
+        inputs.driveTemperatureCelsius = SIM_TEMPERATURE_CELSIUS;
+        inputs.driveFaultField = 0;
 
         // Turn inputs
         inputs.turnConnected = true;
@@ -102,11 +109,22 @@ public class ModuleIOSim implements ModuleIO {
         inputs.turnVelocityRadPerSec = turnSim.getAngularVelocity();
         inputs.turnAppliedVolts = turnAppliedVolts;
         inputs.turnCurrentAmps = Math.abs(turnSim.getCurrentDraw());
+        inputs.turnSupplyCurrentAmps = supplyCurrent(inputs.turnCurrentAmps, turnAppliedVolts);
+        inputs.turnTemperatureCelsius = SIM_TEMPERATURE_CELSIUS;
+        inputs.turnFaultField = 0;
 
         // One odometry sample per loop; high-rate odometry does not matter in sim.
         inputs.odometryTimestamps = new double[] {Timer.getTimestamp()};
         inputs.odometryDrivePositionsRad = new double[] {inputs.drivePositionRad};
         inputs.odometryTurnPositions = new Rotation2d[] {inputs.turnPosition};
+    }
+
+    /**
+     * Supply current from stator current: stator current times the duty cycle (applied volts over
+     * battery volts), the same relation a real motor controller uses.
+     */
+    private static double supplyCurrent(double statorAmps, double appliedVolts) {
+        return Math.abs(statorAmps * appliedVolts / SIM_NOMINAL_BATTERY_VOLTS);
     }
 
     @Override

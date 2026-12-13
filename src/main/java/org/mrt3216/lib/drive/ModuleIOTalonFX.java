@@ -25,12 +25,15 @@ import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.ctre.phoenix6.signals.SensorDirectionValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Queue;
+import org.mrt3216.lib.mechanisms.MotorResetMonitor;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.util.Units;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
+import org.wpilib.units.measure.Temperature;
 import org.wpilib.units.measure.Voltage;
 
 /**
@@ -79,6 +82,9 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final StatusSignal<AngularVelocity> driveVelocity;
     private final StatusSignal<Voltage> driveAppliedVolts;
     private final StatusSignal<Current> driveCurrent;
+    private final StatusSignal<Current> driveSupplyCurrent;
+    private final StatusSignal<Temperature> driveTemperature;
+    private final StatusSignal<Integer> driveFaultField;
 
     // Inputs from turn motor
     private final StatusSignal<Angle> turnAbsolutePosition;
@@ -87,6 +93,12 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final StatusSignal<AngularVelocity> turnVelocity;
     private final StatusSignal<Voltage> turnAppliedVolts;
     private final StatusSignal<Current> turnCurrent;
+    private final StatusSignal<Current> turnSupplyCurrent;
+    private final StatusSignal<Temperature> turnTemperature;
+    private final StatusSignal<Integer> turnFaultField;
+
+    /** Update rate of the supply current, temperature and fault signals. */
+    private static final double HEALTH_SIGNAL_HZ = 10.0;
 
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
@@ -95,6 +107,11 @@ public class ModuleIOTalonFX implements ModuleIO {
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
     private final Debouncer turnEncoderConnectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
+
+    private final double odometryFrequencyHz;
+    // Reset detection: re-sends the status rates once after a reboot, while disabled
+    private final MotorResetMonitor resetWatch = new MotorResetMonitor();
+    private boolean resetBaselineTaken = false;
 
     // Steer-to-drive coupling, in wheel rotations per module rotation
     private final double couplingRatio;
@@ -110,6 +127,7 @@ public class ModuleIOTalonFX implements ModuleIO {
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
                     constants) {
         this.constants = constants;
+        this.odometryFrequencyHz = config.odometryFrequencyHz();
         this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
         driveTalon = new TalonFX(constants.DriveMotorId, config.canBus());
         turnTalon = new TalonFX(constants.SteerMotorId, config.canBus());
@@ -128,8 +146,14 @@ public class ModuleIOTalonFX implements ModuleIO {
                 constants.DriveMotorInverted
                         ? InvertedValue.Clockwise_Positive
                         : InvertedValue.CounterClockwise_Positive;
-        tryUntilOk(5, () -> driveTalon.getConfigurator().apply(driveConfig, 0.25));
-        tryUntilOk(5, () -> driveTalon.setPosition(0.0, 0.25));
+        tryUntilOk(
+                "Drive motor CAN " + constants.DriveMotorId + ": config",
+                5,
+                () -> driveTalon.getConfigurator().apply(driveConfig, 0.25));
+        tryUntilOk(
+                "Drive motor CAN " + constants.DriveMotorId + ": position reset",
+                5,
+                () -> driveTalon.setPosition(0.0, 0.25));
 
         // Configure turn motor
         var turnConfig = constants.SteerMotorInitialConfigs;
@@ -157,7 +181,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                 constants.SteerMotorInverted
                         ? InvertedValue.Clockwise_Positive
                         : InvertedValue.CounterClockwise_Positive;
-        tryUntilOk(5, () -> turnTalon.getConfigurator().apply(turnConfig, 0.25));
+        tryUntilOk(
+                "Turn motor CAN " + constants.SteerMotorId + ": config",
+                5,
+                () -> turnTalon.getConfigurator().apply(turnConfig, 0.25));
 
         // Configure CANcoder
         CANcoderConfiguration cancoderConfig = constants.EncoderInitialConfigs;
@@ -166,7 +193,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                 constants.EncoderInverted
                         ? SensorDirectionValue.Clockwise_Positive
                         : SensorDirectionValue.CounterClockwise_Positive;
-        tryUntilOk(5, () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
+        tryUntilOk(
+                "CANcoder CAN " + constants.EncoderId + ": config",
+                5,
+                () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
 
         // Register with the odometry thread
         PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();
@@ -179,6 +209,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         driveVelocity = driveTalon.getVelocity();
         driveAppliedVolts = driveTalon.getMotorVoltage();
         driveCurrent = driveTalon.getStatorCurrent();
+        driveSupplyCurrent = driveTalon.getSupplyCurrent();
+        driveTemperature = driveTalon.getDeviceTemp();
+        driveFaultField = driveTalon.getFaultField();
 
         // Turn status signals
         turnAbsolutePosition = cancoder.getAbsolutePosition();
@@ -187,10 +220,21 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
+        turnSupplyCurrent = turnTalon.getSupplyCurrent();
+        turnTemperature = turnTalon.getDeviceTemp();
+        turnFaultField = turnTalon.getFaultField();
 
+        applyStatusRates();
+    }
+
+    /**
+     * Sends the status-signal rates. A rebooted TalonFX goes back to default rates, so this runs
+     * again after a reset. It blocks on CAN replies: call it only while disabled (or in the constructor).
+     */
+    private void applyStatusRates() {
         // Status frame rates: odometry signals fast, everything else at 50 Hz
         BaseStatusSignal.setUpdateFrequencyForAll(
-                config.odometryFrequencyHz(), drivePosition, turnPosition);
+                odometryFrequencyHz, drivePosition, turnPosition);
         BaseStatusSignal.setUpdateFrequencyForAll(
                 50.0,
                 driveVelocity,
@@ -200,6 +244,15 @@ public class ModuleIOTalonFX implements ModuleIO {
                 turnVelocity,
                 turnAppliedVolts,
                 turnCurrent);
+        // Health signals (supply current, temperature, faults) change slowly: 10 Hz is plenty
+        BaseStatusSignal.setUpdateFrequencyForAll(
+                HEALTH_SIGNAL_HZ,
+                driveSupplyCurrent,
+                driveTemperature,
+                driveFaultField,
+                turnSupplyCurrent,
+                turnTemperature,
+                turnFaultField);
         driveTalon.optimizeBusUtilization();
         turnTalon.optimizeBusUtilization();
     }
@@ -211,6 +264,31 @@ public class ModuleIOTalonFX implements ModuleIO {
         var turnStatus =
                 BaseStatusSignal.refreshAll(turnPosition, turnVelocity, turnAppliedVolts, turnCurrent);
         var turnEncoderStatus = BaseStatusSignal.refreshAll(turnAbsolutePosition);
+        // Health signals refresh on their own so a slow frame never marks the motor disconnected
+        BaseStatusSignal.refreshAll(
+                driveSupplyCurrent,
+                driveTemperature,
+                driveFaultField,
+                turnSupplyCurrent,
+                turnTemperature,
+                turnFaultField);
+
+        // A reboot resets position and the status rates. Report it in the logged inputs, and put the
+        // rates back once the robot is disabled.
+        boolean driveReset = driveTalon.hasResetOccurred();
+        boolean turnReset = turnTalon.hasResetOccurred();
+        if (!resetBaselineTaken) {
+            // The first call only sets the baseline; do not count boot itself as a reboot
+            resetBaselineTaken = true;
+            driveReset = false;
+            turnReset = false;
+        }
+        inputs.driveResetOccurred = driveReset;
+        inputs.turnResetOccurred = turnReset;
+        resetWatch.update(driveReset || turnReset);
+        if (resetWatch.takeReapplyRequest(RobotState.isDisabled())) {
+            applyStatusRates();
+        }
 
         // Start coupling tracking at the first good steer reading, so the drive position does not
         // jump at boot by however far the module happened to be turned.
@@ -232,6 +310,9 @@ public class ModuleIOTalonFX implements ModuleIO {
                                 couplingRatio));
         inputs.driveAppliedVolts = driveAppliedVolts.getValueAsDouble();
         inputs.driveCurrentAmps = driveCurrent.getValueAsDouble();
+        inputs.driveSupplyCurrentAmps = driveSupplyCurrent.getValueAsDouble();
+        inputs.driveTemperatureCelsius = driveTemperature.getValueAsDouble();
+        inputs.driveFaultField = driveFaultField.getValue();
 
         // Turn inputs
         inputs.turnConnected = turnConnectedDebounce.calculate(turnStatus.isOK());
@@ -241,6 +322,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());
         inputs.turnAppliedVolts = turnAppliedVolts.getValueAsDouble();
         inputs.turnCurrentAmps = turnCurrent.getValueAsDouble();
+        inputs.turnSupplyCurrentAmps = turnSupplyCurrent.getValueAsDouble();
+        inputs.turnTemperatureCelsius = turnTemperature.getValueAsDouble();
+        inputs.turnFaultField = turnFaultField.getValue();
 
         // Odometry samples since last cycle. The thread fills all queues in one locked step, so
         // drive and turn sample i were read together.

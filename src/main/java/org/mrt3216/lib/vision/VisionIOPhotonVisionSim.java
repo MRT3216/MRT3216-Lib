@@ -17,12 +17,17 @@ import org.wpilib.system.Timer;
 /**
  * Simulated PhotonVision camera. Renders the AprilTags the robot would see from its simulated pose
  * and feeds them through the real {@link VisionIOPhotonVision} code path.
+ *
+ * <p>The simulated world is one static instance shared by every camera and every {@code Vision}
+ * in the JVM: the first instance created fixes the field layout, and later instances add their
+ * cameras to that same world. Create only one {@code Vision} per JVM, in sim and in tests.
  */
 public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
     private static VisionSystemSim visionSim;
     private static double lastSimUpdateTimestamp = -1.0;
 
     private final Supplier<Pose2d> poseSupplier;
+    private final VisionFaultInjector faults = new VisionFaultInjector();
 
     /**
      * @param camera camera name and mounting (the mount places the simulated camera)
@@ -56,5 +61,14 @@ public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
             lastSimUpdateTimestamp = now;
         }
         super.updateInputs(inputs);
+        faults.apply(inputs);
+    }
+
+    /**
+     * This camera's fault injection: dropped frames, extra latency, noise or a disconnect. Off
+     * until set, and only on the simulated camera.
+     */
+    public VisionFaultInjector faults() {
+        return faults;
     }
 }

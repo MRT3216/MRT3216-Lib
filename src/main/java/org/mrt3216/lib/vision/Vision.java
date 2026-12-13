@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.LoggedTunableNumber;
+import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
@@ -93,6 +94,8 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxYawRate;
     private final LoggedTunableNumber maxAmbiguityWithoutHeading;
     private final LoggedTunableNumber minStdDev;
+    private final LoggedTunableNumber maxMultiTagDistance;
+    private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
 
@@ -138,6 +141,12 @@ public class Vision extends SubsystemBase {
                 new LoggedTunableNumber(
                         "Vision/MaxAmbiguityWithoutHeading", params.maxAmbiguityWithoutHeading());
         minStdDev = new LoggedTunableNumber("Vision/MinStdDevMeters", params.minStdDevMeters());
+        maxMultiTagDistance =
+                new LoggedTunableNumber(
+                        "Vision/MaxMultiTagDistanceMeters", params.maxMultiTagDistanceMeters());
+        maxMultiTagReprojectionError =
+                new LoggedTunableNumber(
+                        "Vision/MaxMultiTagReprojectionError", params.maxMultiTagReprojectionError());
 
         inputs = new VisionIOInputsAutoLogged[io.length];
         disconnectedAlerts = new Alert[io.length];
@@ -177,7 +186,9 @@ public class Vision extends SubsystemBase {
                 maxAge.get(),
                 maxYawRate.get(),
                 maxAmbiguityWithoutHeading.get(),
-                minStdDev.get());
+                minStdDev.get(),
+                maxMultiTagDistance.get(),
+                maxMultiTagReprojectionError.get());
     }
 
     /** Horizontal angle to the best target seen by a camera, for simple aiming. */
@@ -239,13 +250,16 @@ public class Vision extends SubsystemBase {
             CameraConfig camera = cameras.get(i);
             VisionIOInputsAutoLogged cameraInputs = inputs[i];
             disconnectedAlerts[i].set(!cameraInputs.connected);
+            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Disconnected", !cameraInputs.connected);
             // Forget the last frame while disconnected, so a reconnect doesn't read as a stall.
             lastFrameTimestamps[i] =
                     cameraInputs.connected
                             ? newestFrameTimestamp(cameraInputs, lastFrameTimestamps[i], now)
                             : Double.NaN;
             double frameAge = now - lastFrameTimestamps[i];
-            stalledAlerts[i].set(isStalled(cameraInputs.connected, frameAge));
+            boolean stalled = isStalled(cameraInputs.connected, frameAge);
+            stalledAlerts[i].set(stalled);
+            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Stalled", stalled);
 
             var result = processor.process(i, camera, cameraInputs, consumer, now, params, precisionMode);
             if (!camera.logOnly()) {
@@ -259,6 +273,8 @@ public class Vision extends SubsystemBase {
                     result.accepted().stream().mapToDouble(Measurement::stdDevXY).toArray();
             List<Rejection> rejections =
                     result.rejected().stream().filter(r -> r.pose() != null).toList();
+            MatchSummary.shared()
+                    .recordVision(camera.name(), result.accepted().size(), result.rejected().size());
             for (Rejection rejection : result.rejected()) {
                 rejectCounts.merge(rejection.reason(), 1, Integer::sum);
             }
@@ -276,6 +292,19 @@ public class Vision extends SubsystemBase {
             Logger.recordOutput(
                     prefix + "/RejectReasons",
                     rejections.stream().map(r -> r.reason().name()).toArray(String[]::new));
+            // Reprojection error of every multi-tag frame, so the limit can be chosen from data.
+            Logger.recordOutput(
+                    prefix + "/MultiTagReprojectionErrorAccepted",
+                    result.accepted().stream()
+                            .filter(m -> !Double.isNaN(m.reprojectionError()))
+                            .mapToDouble(Measurement::reprojectionError)
+                            .toArray());
+            Logger.recordOutput(
+                    prefix + "/MultiTagReprojectionErrorRejected",
+                    result.rejected().stream()
+                            .filter(r -> !Double.isNaN(r.reprojectionError()))
+                            .mapToDouble(Rejection::reprojectionError)
+                            .toArray());
             Logger.recordOutput(
                     prefix + "/RobotToCamera",
                     new Pose3d(camera.robotToCamera().getTranslation(), camera.robotToCamera().getRotation()));

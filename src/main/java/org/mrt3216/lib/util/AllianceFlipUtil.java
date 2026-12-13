@@ -21,9 +21,9 @@ import org.wpilib.math.geometry.Translation3d;
 public final class AllianceFlipUtil {
     /** How the red half of the field relates to the blue half. */
     public enum Symmetry {
-        /** Red is blue rotated 180 degrees about the field center (2022-2024, 2026). */
+        /** Red is blue rotated 180 degrees about the field center (2022, 2025, 2026). */
         ROTATIONAL,
-        /** Red is blue mirrored across the center line (2023, 2025-style). */
+        /** Red is blue mirrored across the center line (2023-2024). */
         MIRRORED
     }
 
@@ -33,7 +33,13 @@ public final class AllianceFlipUtil {
 
     private AllianceFlipUtil() {}
 
-    /** Sets the field size and symmetry for this season. */
+    /**
+     * Sets the field size and symmetry for this season.
+     *
+     * <p>This only affects coordinates wrapped in {@code apply(...)}. PathPlanner flips paths with
+     * its own setting: {@code AutoSetup} passes only {@link #shouldFlip} to it, so configuring
+     * {@code MIRRORED} here does not change how paths flip.
+     */
     public static void configure(double lengthMeters, double widthMeters, Symmetry fieldSymmetry) {
         fieldLengthMeters = lengthMeters;
         fieldWidthMeters = widthMeters;

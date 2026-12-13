@@ -26,22 +26,28 @@ jobs:
   workflow-rules:
     name: Shared rules check
     runs-on: ubuntu-latest
-    env:
-      # agent-workflow is private: git fetches it with the read-only org secret, only for its own URLs, through
-      # settings for this job's processes only (nothing written to the runner's git config). Unset secret: no change.
-      GIT_CONFIG_COUNT: ${{ secrets.AGENT_WORKFLOW_READ_TOKEN && 3 || 0 }}
-      GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
-      GIT_CONFIG_VALUE_0: https://github.com/CSGuy57/agent-workflow
-      GIT_CONFIG_KEY_1: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
-      GIT_CONFIG_VALUE_1: ssh://git@github.com/CSGuy57/agent-workflow
-      GIT_CONFIG_KEY_2: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
-      GIT_CONFIG_VALUE_2: git@github.com:CSGuy57/agent-workflow
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
       - name: Install the shared agent-workflow tools
-        run: npm ci
+        run: npm ci --ignore-scripts
+        env:
+          # agent-workflow is private: git fetches it with the read-only org secret, for its own URLs only, through
+          # settings for this step's processes only (nothing written to the runner's git config). Only this step gets it,
+          # and it runs no install scripts, so no project or dependency code ever has the token in its environment
+          # (agent-workflow #111). Unset secret: no change.
+          GIT_CONFIG_COUNT: ${{ secrets.AGENT_WORKFLOW_READ_TOKEN && 4 || 0 }}
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/CSGuy57/agent-workflow
+          GIT_CONFIG_KEY_1: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
+          GIT_CONFIG_VALUE_1: ssh://git@github.com/CSGuy57/agent-workflow
+          GIT_CONFIG_KEY_2: url.https://x-access-token:${{ secrets.AGENT_WORKFLOW_READ_TOKEN }}@github.com/CSGuy57/agent-workflow.insteadOf
+          GIT_CONFIG_VALUE_2: git@github.com:CSGuy57/agent-workflow
+          # actions/checkout keeps this repo's token as an auth header for all of github.com, and git would send
+          # it instead of the read token above: clear it for CSGuy57's URLs only.
+          GIT_CONFIG_KEY_3: http.https://github.com/CSGuy57/.extraheader
+          GIT_CONFIG_VALUE_3: ''
       - name: Shared rules block has not drifted
         run: npx --no-install agent-workflow rules check

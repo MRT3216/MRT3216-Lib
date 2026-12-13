@@ -8,9 +8,12 @@ package org.mrt3216.lib.drive;
 import static org.wpilib.units.Units.Volts;
 
 import java.util.Optional;
-import org.littletonrobotics.junction.AutoLogOutput;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.util.CollisionDetector;
+import org.mrt3216.lib.util.EnergyTracker;
+import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.LoggedTracer;
+import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
 import org.wpilib.command2.Command;
@@ -45,19 +48,40 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
+    private final CanBusIO canBusIO;
+    private final CanBusIOInputsAutoLogged canBusInputs = new CanBusIOInputsAutoLogged();
     /** One yaw-rate sample per loop, for vision's fast-turn window. */
     private final RateHistory yawRateHistory = new RateHistory(1.0);
+    /** Log-only: counts hits from the gyro's acceleration. Nothing reads it for control. */
+    private final CollisionDetector collisionDetector = new CollisionDetector();
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
-    private final Alert gyroDisconnectedAlert =
+    /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
+    private static final Alert gyroDisconnectedAlert =
             new Alert(
                     "Drive/GyroDisconnected",
                     "Disconnected gyro, using kinematics as fallback.",
                     Alert.Level.HIGH);
 
+    private static final Alert imuYawReversedAlert =
+            new Alert(
+                    "Drive/GyroYawReversed",
+                    "Gyro yaw turns the opposite way to the wheels. Check the gyro mount and"
+                            + " its configuration.",
+                    Alert.Level.HIGH);
+    private static final Alert imuMountAlert =
+            new Alert(
+                    "Drive/GyroMountSuspect",
+                    "Gyro mount looks wrong (tilted, flipped or turned). Check Drive/ImuMount/.",
+                    Alert.Level.MEDIUM);
+    private final ImuMountCheck imuMountCheck = new ImuMountCheck();
+    private double lastImuCheckTime = Double.NaN;
+
     private final Translation2d[] moduleTranslations;
     private final SwerveDriveKinematics kinematics;
     private Rotation2d rawGyroRotation = Rotation2d.ZERO;
+    // Set by periodic when any odometry sample this loop took its yaw from the wheels.
+    private boolean yawFromWheelsThisLoop = false;
     private final SwerveModulePosition[] lastModulePositions =
             new SwerveModulePosition[] {
                 new SwerveModulePosition(),
@@ -74,6 +98,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** Sim only (null on a real robot): where the simulated robot really is. */
     private final SimTruePose simTruePose;
 
+    /** Builds a drive that does not log CAN bus status. */
     public SwerveDrive(
             SwerveConfig config,
             GyroIO gyroIO,
@@ -81,7 +106,23 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             ModuleIO frModuleIO,
             ModuleIO blModuleIO,
             ModuleIO brModuleIO) {
+        this(config, gyroIO, new CanBusIO() {}, flModuleIO, frModuleIO, blModuleIO, brModuleIO);
+    }
+
+    /**
+     * @param canBusIO CAN bus status source for the drive bus: {@link CanBusIOPhoenix} on a robot,
+     *     the default no-op in sim, and the logged inputs in replay
+     */
+    public SwerveDrive(
+            SwerveConfig config,
+            GyroIO gyroIO,
+            CanBusIO canBusIO,
+            ModuleIO flModuleIO,
+            ModuleIO frModuleIO,
+            ModuleIO blModuleIO,
+            ModuleIO brModuleIO) {
         this.config = config;
+        this.canBusIO = canBusIO;
         this.gyroIO = gyroIO;
         modules[0] = new Module(flModuleIO, 0, config.frontLeft());
         modules[1] = new Module(frModuleIO, 1, config.frontRight());
@@ -112,8 +153,83 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                                 (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
     }
 
+    /**
+     * Reports each module's supply current to the energy tracker under {@code Drive/Module<i>}. Call
+     * once per loop, before {@link EnergyTracker#periodic}.
+     */
+    public void reportEnergy(EnergyTracker tracker) {
+        for (int i = 0; i < modules.length; i++) {
+            tracker.reportSupplyCurrent(
+                    "Drive/Module" + i,
+                    modules[i].getDriveSupplyCurrentAmps(),
+                    modules[i].getTurnSupplyCurrentAmps());
+        }
+    }
+
+    /** Log-only collision detection (#63): no control reads it yet. */
+    private void logCollisions() {
+        double now = Timer.getTimestamp();
+        boolean hit = false;
+        if (gyroInputs.connected && gyroInputs.collisionSignalsValid) {
+            hit =
+                    collisionDetector.update(
+                            now,
+                            gyroInputs.accelXG,
+                            gyroInputs.accelYG,
+                            gyroInputs.accelZG,
+                            gyroInputs.gravityXG,
+                            gyroInputs.gravityYG,
+                            gyroInputs.gravityZG);
+        } else {
+            // Break the jerk chain: the first good reading after an outage must not be
+            // differenced against one from before it.
+            collisionDetector.reportInvalid();
+        }
+        Logger.recordOutput("Drive/Collision/Hit", hit);
+        Logger.recordOutput("Drive/Collision/Count", collisionDetector.hitCount());
+        Logger.recordOutput("Drive/Collision/BumpedRecently", collisionDetector.bumpedRecently(now));
+        Logger.recordOutput("Drive/Collision/JerkGPerSec", collisionDetector.lastJerkGPerSec());
+        Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
+    }
+
+    /** Feeds the mount check from this loop's logged gyro inputs and the wheels' measured motion. */
+    private void updateImuMountCheck() {
+        double now = Timer.getTimestamp();
+        double dt = now - lastImuCheckTime;
+        lastImuCheckTime = now;
+        if (!gyroInputs.connected || !gyroInputs.diagnosticsConnected || Double.isNaN(dt)) {
+            // Old or default pitch, roll and acceleration must not count as evidence.
+            imuMountCheck.skipLoop();
+            return;
+        }
+        ChassisVelocities wheels = getChassisVelocities();
+        imuMountCheck.update(
+                dt,
+                wheels.vx,
+                wheels.vy,
+                wheels.omega,
+                gyroInputs.yawVelocityRadPerSec,
+                gyroInputs.pitchPosition.getRadians(),
+                gyroInputs.rollPosition.getRadians(),
+                gyroInputs.accelXMetersPerSecSq,
+                gyroInputs.accelYMetersPerSecSq);
+        boolean yawReversed = imuMountCheck.yawSense() == ImuMountCheck.Verdict.WRONG;
+        boolean mountSuspect =
+                imuMountCheck.levelAtRest() == ImuMountCheck.Verdict.WRONG
+                        || imuMountCheck.accelDirection() == ImuMountCheck.Verdict.WRONG;
+        imuYawReversedAlert.set(yawReversed && RobotBase.isReal());
+        imuMountAlert.set(mountSuspect && RobotBase.isReal());
+        Logger.recordOutput("Drive/ImuMount/YawSense", imuMountCheck.yawSense());
+        Logger.recordOutput("Drive/ImuMount/LevelAtRest", imuMountCheck.levelAtRest());
+        Logger.recordOutput("Drive/ImuMount/AccelDirection", imuMountCheck.accelDirection());
+    }
+
     @Override
     public void periodic() {
+        // Outside the odometry lock: a slow CAN status read must not delay odometry sampling.
+        canBusIO.updateInputs(canBusInputs);
+        Logger.processInputs("Drive/CanBus", canBusInputs);
+
         PhoenixOdometryThread.ODOMETRY_LOCK.lock(); // Stop the thread writing while we read
         try {
             gyroIO.updateInputs(gyroInputs);
@@ -135,6 +251,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
 
         // Replay every odometry sample through the estimator
+        yawFromWheelsThisLoop = false;
         double[] sampleTimestamps = modules[0].getOdometryTimestamps();
         int sampleCount = sampleTimestamps.length;
         for (Module module : modules) {
@@ -156,6 +273,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             if (gyroInputs.connected && i < gyroInputs.odometryYawPositions.length) {
                 rawGyroRotation = gyroInputs.odometryYawPositions[i];
             } else {
+                yawFromWheelsThisLoop = true;
                 // No gyro: integrate the rotation from the module deltas instead
                 Twist2d twist = kinematics.toTwist2d(moduleDeltas);
                 rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
@@ -172,9 +290,22 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
+        MatchSummary.shared().recordConnection("Drive/Gyro", gyroInputs.connected);
+        MatchSummary.shared()
+                .recordAlert("Drive/GyroDisconnected", !gyroInputs.connected && RobotBase.isReal());
+
+        updateImuMountCheck();
+
+        // Written here, not by @AutoLogOutput: AdvantageKit scans that annotation only in the
+        // robot's own package (AutoLogOutputManager), and this class is org.mrt3216.lib.
+        Logger.recordOutput("SwerveStates/Measured", getModuleVelocities());
+        Logger.recordOutput("SwerveChassisVelocities/Measured", getChassisVelocities());
+        Logger.recordOutput("SwerveChassisVelocities/CommandedField", getCommandedFieldVelocities());
+        Logger.recordOutput("Odometry/Robot", getPose());
 
         // From logged inputs and the robot clock, so replay builds the same history.
         yawRateHistory.add(Timer.getTimestamp(), yawRateRadPerSec());
+        logCollisions();
         LoggedTracer.record("Drive");
     }
 
@@ -239,7 +370,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     }
 
     /** Measured module velocities (angle and wheel speed). */
-    @AutoLogOutput(key = "SwerveStates/Measured")
     public SwerveModuleVelocity[] getModuleVelocities() {
         SwerveModuleVelocity[] velocities = new SwerveModuleVelocity[4];
         for (int i = 0; i < 4; i++) {
@@ -258,7 +388,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     }
 
     /** Measured robot-relative chassis velocities. */
-    @AutoLogOutput(key = "SwerveChassisVelocities/Measured")
     public ChassisVelocities getChassisVelocities() {
         return kinematics.toChassisVelocities(getModuleVelocities());
     }
@@ -269,7 +398,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
      * command by a loop or more (6328 and 254 both aim from the setpoint). Falls back to the
      * measured velocity when the drive is not under velocity control.
      */
-    @AutoLogOutput(key = "SwerveChassisVelocities/CommandedField")
     public ChassisVelocities getCommandedFieldVelocities() {
         return commandedFieldVelocities(commandedRobotVelocities, getRotation(), getFieldVelocities());
     }
@@ -313,13 +441,21 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return output;
     }
 
+    /**
+     * Whether every {@link #getGyroRotation} update this loop came from a gyro sample. False when
+     * the gyro is disconnected or any odometry sample lacked a gyro yaw, because those updates are
+     * integrated from the wheels instead.
+     */
+    public boolean isGyroYawFromGyro() {
+        return gyroInputs.connected && !yawFromWheelsThisLoop;
+    }
+
     /** Raw gyro yaw from logged inputs (not fused with vision). */
     public Rotation2d getGyroRotation() {
         return rawGyroRotation;
     }
 
     /** Estimated robot pose on the field. */
-    @AutoLogOutput(key = "Odometry/Robot")
     public Pose2d getPose() {
         return poseEstimator.getEstimatedPosition();
     }

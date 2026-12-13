@@ -62,7 +62,11 @@ public final class VisionProcessor {
         OUTSIDE_FIELD,
         Z_ERROR,
         ROLL_PITCH,
-        MEGATAG1_LOG_ONLY
+        MEGATAG1_LOG_ONLY,
+        /** Multi-tag: mean tag distance above {@code maxMultiTagDistanceMeters}. */
+        MULTITAG_TOO_FAR,
+        /** Multi-tag: reprojection error above {@code maxMultiTagReprojectionError}. */
+        MULTITAG_REPROJECTION
     }
 
     /** Which rule produced a measurement. */
@@ -98,7 +102,20 @@ public final class VisionProcessor {
             double stdDevXY,
             SourceType type,
             int tagCount,
-            double averageTagDistance) {
+            double averageTagDistance,
+            double reprojectionError) {
+        /** A measurement with no reprojection error (anything but a multi-tag solve). */
+        public Measurement(
+                int cameraIndex,
+                double timestamp,
+                Pose3d pose,
+                double stdDevXY,
+                SourceType type,
+                int tagCount,
+                double averageTagDistance) {
+            this(cameraIndex, timestamp, pose, stdDevXY, type, tagCount, averageTagDistance, Double.NaN);
+        }
+
         /** Std devs {x, y, theta}; theta is infinite so vision never moves the heading. */
         public Matrix<N3, N1> stdDevs() {
             return VecBuilder.fill(stdDevXY, stdDevXY, Double.POSITIVE_INFINITY);
@@ -106,7 +123,17 @@ public final class VisionProcessor {
     }
 
     /** A rejected pose and why. {@code pose} is null when no pose could be built. */
-    public record Rejection(int cameraIndex, double timestamp, Pose3d pose, RejectReason reason) {}
+    public record Rejection(
+            int cameraIndex,
+            double timestamp,
+            Pose3d pose,
+            RejectReason reason,
+            double reprojectionError) {
+        /** A rejection with no reprojection error (anything but a multi-tag solve). */
+        public Rejection(int cameraIndex, double timestamp, Pose3d pose, RejectReason reason) {
+            this(cameraIndex, timestamp, pose, reason, Double.NaN);
+        }
+    }
 
     /** Everything one camera produced in one loop. */
     public record Result(List<Measurement> accepted, List<Rejection> rejected) {}
@@ -223,15 +250,27 @@ public final class VisionProcessor {
         if (reason == null) {
             reason = checkPose(pose, params);
         }
-        if (reason != null) {
-            rejected.add(new Rejection(cameraIndex, frame.timestamp(), pose, reason));
-            return;
-        }
         double averageDistance =
                 used.stream()
                         .mapToDouble(tag -> tag.bestCameraToTarget().getTranslation().getNorm())
                         .average()
                         .orElse(0.0);
+        double reprojectionError = frame.multitagReprojectionError();
+        // The two multi-tag limits are off by default (0 or less): choose them from real logs.
+        if (reason == null
+                && params.maxMultiTagDistanceMeters() > 0.0
+                && averageDistance > params.maxMultiTagDistanceMeters()) {
+            reason = RejectReason.MULTITAG_TOO_FAR;
+        }
+        if (reason == null
+                && params.maxMultiTagReprojectionError() > 0.0
+                && reprojectionError > params.maxMultiTagReprojectionError()) {
+            reason = RejectReason.MULTITAG_REPROJECTION;
+        }
+        if (reason != null) {
+            rejected.add(new Rejection(cameraIndex, frame.timestamp(), pose, reason, reprojectionError));
+            return;
+        }
         double stdDev =
                 stdDevXY(params.kMultiTag(), averageDistance, used.size(), camera, params);
         accepted.add(
@@ -242,7 +281,8 @@ public final class VisionProcessor {
                         stdDev,
                         SourceType.MULTI_TAG,
                         used.size(),
-                        averageDistance));
+                        averageDistance,
+                        reprojectionError));
     }
 
     private void processSingleTag(

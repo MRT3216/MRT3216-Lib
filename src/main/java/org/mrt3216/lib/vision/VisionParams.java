@@ -26,6 +26,10 @@ package org.mrt3216.lib.vision;
  *     boot): reject if ambiguity is above this
  * @param minStdDevMeters floor on every position std dev, so a close tag (or a solve with no
  *     distance) never claims near-perfect accuracy and the pose does not chase camera noise
+ * @param maxMultiTagDistanceMeters multi-tag: reject if the mean distance to the tags used is
+ *     above this; 0 or less means no limit (the default, until real camera logs say what to pick)
+ * @param maxMultiTagReprojectionError multi-tag: reject if the coprocessor's reprojection error
+ *     (pixels) is above this; 0 or less means no limit (the default)
  */
 public record VisionParams(
         double kMultiTag,
@@ -39,7 +43,40 @@ public record VisionParams(
         double maxAgeSecs,
         double maxYawRateRadPerSec,
         double maxAmbiguityWithoutHeading,
-        double minStdDevMeters) {
+        double minStdDevMeters,
+        double maxMultiTagDistanceMeters,
+        double maxMultiTagReprojectionError) {
+
+    /** The values before the multi-tag limits existed; both limits are off. */
+    public VisionParams(
+            double kMultiTag,
+            double kSingleTag,
+            double kPrecise,
+            double kMegatag2,
+            double maxHeadingErrorRad,
+            double fieldMarginMeters,
+            double maxZMeters,
+            double maxRollPitchRad,
+            double maxAgeSecs,
+            double maxYawRateRadPerSec,
+            double maxAmbiguityWithoutHeading,
+            double minStdDevMeters) {
+        this(
+                kMultiTag,
+                kSingleTag,
+                kPrecise,
+                kMegatag2,
+                maxHeadingErrorRad,
+                fieldMarginMeters,
+                maxZMeters,
+                maxRollPitchRad,
+                maxAgeSecs,
+                maxYawRateRadPerSec,
+                maxAmbiguityWithoutHeading,
+                minStdDevMeters,
+                0.0,
+                0.0);
+    }
 
     /**
      * Starting values: k from the 2026 Rebuilt baseline (0.02 at 1 m, one tag), limits from the
@@ -59,6 +96,8 @@ public record VisionParams(
                 0.3,
                 3.0,
                 0.2,
-                0.03);
+                0.03,
+                0.0,
+                0.0);
     }
 }

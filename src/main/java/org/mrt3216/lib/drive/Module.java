@@ -9,6 +9,8 @@ import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.mechanisms.MotorResetMonitor;
+import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
@@ -25,9 +27,48 @@ public class Module {
     private final int index;
     private final double wheelRadiusMeters;
 
-    private final Alert driveDisconnectedAlert;
-    private final Alert turnDisconnectedAlert;
-    private final Alert turnEncoderDisconnectedAlert;
+    /**
+     * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
+     * can build more than one drive. [drive, turn, encoder, drive reset, turn reset][module index]
+     */
+    private static final Alert[][] alerts = makeAlerts();
+
+    private static Alert[][] makeAlerts() {
+        Alert[][] a = new Alert[4][5];
+        for (int i = 0; i < 4; i++) {
+            a[i][0] =
+                    new Alert(
+                            "Drive/Module" + i + "/DriveDisconnected",
+                            "Disconnected drive motor on module " + i + ".",
+                            Alert.Level.HIGH);
+            a[i][1] =
+                    new Alert(
+                            "Drive/Module" + i + "/TurnDisconnected",
+                            "Disconnected turn motor on module " + i + ".",
+                            Alert.Level.HIGH);
+            a[i][2] =
+                    new Alert(
+                            "Drive/Module" + i + "/EncoderDisconnected",
+                            "Disconnected turn encoder on module " + i + ".",
+                            Alert.Level.HIGH);
+            a[i][3] =
+                    new Alert(
+                            "Drive/Module" + i + "/DriveReset",
+                            "Drive motor on module " + i + " rebooted; its position restarted.",
+                            Alert.Level.HIGH);
+            a[i][4] =
+                    new Alert(
+                            "Drive/Module" + i + "/TurnReset",
+                            "Turn motor on module " + i + " rebooted.",
+                            Alert.Level.HIGH);
+        }
+        return a;
+    }
+
+    // Both motors count as homed from boot: a later reboot restarts their position. Log and alert only.
+    private final MotorResetMonitor driveReset = new MotorResetMonitor();
+    private final MotorResetMonitor turnReset = new MotorResetMonitor();
+
     private SwerveModulePosition[] odometryPositions = new SwerveModulePosition[] {};
 
     public Module(
@@ -38,27 +79,21 @@ public class Module {
         this.io = io;
         this.index = index;
         this.wheelRadiusMeters = constants.WheelRadius;
-        driveDisconnectedAlert =
-                new Alert(
-                        "Drive/Module" + index + "/DriveDisconnected",
-                        "Disconnected drive motor on module " + index + ".",
-                        Alert.Level.HIGH);
-        turnDisconnectedAlert =
-                new Alert(
-                        "Drive/Module" + index + "/TurnDisconnected",
-                        "Disconnected turn motor on module " + index + ".",
-                        Alert.Level.HIGH);
-        turnEncoderDisconnectedAlert =
-                new Alert(
-                        "Drive/Module" + index + "/EncoderDisconnected",
-                        "Disconnected turn encoder on module " + index + ".",
-                        Alert.Level.HIGH);
+        driveReset.markHomed();
+        turnReset.markHomed();
     }
 
     /** Reads and logs inputs. Call with the odometry lock held. */
     public void periodic() {
         io.updateInputs(inputs);
         Logger.processInputs("Drive/Module" + index, inputs);
+        String name = "Drive/Module" + index;
+        MatchSummary summary = MatchSummary.shared();
+        summary.recordConnection(name + "/Drive", inputs.driveConnected);
+        summary.recordConnection(name + "/Turn", inputs.turnConnected);
+        summary.recordConnection(name + "/TurnEncoder", inputs.turnEncoderConnected);
+        summary.recordMotorTemperature(name + "/Drive", inputs.driveTemperatureCelsius);
+        summary.recordMotorTemperature(name + "/Turn", inputs.turnTemperatureCelsius);
 
         // Positions for each odometry sample (all signals are sampled together)
         int sampleCount =
@@ -74,9 +109,23 @@ public class Module {
             odometryPositions[i] = new SwerveModulePosition(positionMeters, angle);
         }
 
-        driveDisconnectedAlert.set(!inputs.driveConnected);
-        turnDisconnectedAlert.set(!inputs.turnConnected);
-        turnEncoderDisconnectedAlert.set(!inputs.turnEncoderConnected);
+        alerts[index][0].set(!inputs.driveConnected);
+        alerts[index][1].set(!inputs.turnConnected);
+        alerts[index][2].set(!inputs.turnEncoderConnected);
+        driveReset.update(inputs.driveResetOccurred);
+        turnReset.update(inputs.turnResetOccurred);
+        alerts[index][3].set(driveReset.positionLost());
+        alerts[index][4].set(turnReset.positionLost());
+    }
+
+    /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */
+    public double getDriveSupplyCurrentAmps() {
+        return inputs.driveSupplyCurrentAmps;
+    }
+
+    /** Supply (battery side) current of the turn motor, amps, from the logged inputs. */
+    public double getTurnSupplyCurrentAmps() {
+        return inputs.turnSupplyCurrentAmps;
     }
 
     /**
