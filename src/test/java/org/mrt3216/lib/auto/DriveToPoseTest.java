@@ -155,7 +155,81 @@ class DriveToPoseTest {
                     CONFIG.ffMinRadiusMeters(),
                     CONFIG.ffMaxRadiusMeters(),
                     CONFIG.thetaFfMinErrorRad(),
-                    CONFIG.thetaFfMaxErrorRad());
+                    CONFIG.thetaFfMaxErrorRad(),
+                    CONFIG.retargetThresholdMeters(),
+                    CONFIG.finishSpeedToleranceMps(),
+                    CONFIG.finishOmegaToleranceRadPerSec());
+
+    /** Defaults with re-seeding turned off, to show what a target jump did before it existed. */
+    private static final DriveToPose.Config NO_RETARGET =
+            new DriveToPose.Config(
+                    CONFIG.driveKp(),
+                    CONFIG.driveKd(),
+                    CONFIG.driveMaxVelocity(),
+                    CONFIG.driveMaxAcceleration(),
+                    CONFIG.thetaKp(),
+                    CONFIG.thetaKd(),
+                    CONFIG.thetaMaxVelocity(),
+                    CONFIG.thetaMaxAcceleration(),
+                    CONFIG.positionToleranceMeters(),
+                    CONFIG.angleToleranceRad(),
+                    CONFIG.ffMinRadiusMeters(),
+                    CONFIG.ffMaxRadiusMeters(),
+                    CONFIG.thetaFfMinErrorRad(),
+                    CONFIG.thetaFfMaxErrorRad(),
+                    Double.POSITIVE_INFINITY,
+                    CONFIG.finishSpeedToleranceMps(),
+                    CONFIG.finishOmegaToleranceRadPerSec());
+
+    /**
+     * One loop of a robot that drives exactly as told: execute, then move the robot by the command
+     * for one period and report that command as its measured velocity. Heading stays at 0 in the
+     * tests that use it, so robot-relative and field-relative are the same.
+     */
+    private static ChassisVelocities step(FakeDrive drive, DriveToPose command) {
+        command.execute();
+        ChassisVelocities out = drive.lastCommand;
+        drive.pose =
+                new Pose2d(
+                        drive.pose.getX() + out.vx * DT,
+                        drive.pose.getY() + out.vy * DT,
+                        drive.pose.getRotation());
+        drive.fieldVelocities = out;
+        return out;
+    }
+
+    /**
+     * The largest change in commanded speed between two loops, over {@code loops} loops starting
+     * with the one in which the target jumps by ({@code dx}, {@code dy}) after {@code before} loops
+     * of driving toward (4, 0).
+     */
+    private static double largestSpeedStepAfterJump(
+            DriveToPose.Config config, int before, double dx, double dy, int loops, Pose2d[] target) {
+        FakeDrive drive = FakeDrive.fresh();
+        target[0] = pose(4.0, 0.0, 0.0);
+        DriveToPose command = new DriveToPose(drive, () -> target[0], config, true);
+        command.initialize();
+        ChassisVelocities last = null;
+        for (int i = 0; i < before; i++) {
+            last = step(drive, command);
+        }
+        target[0] = pose(4.0 + dx, dy, 0.0);
+        double largest = 0.0;
+        for (int i = 0; i < loops; i++) {
+            ChassisVelocities out = step(drive, command);
+            largest =
+                    Math.max(largest, Math.abs(Math.hypot(out.vx, out.vy) - Math.hypot(last.vx, last.vy)));
+            last = out;
+        }
+        return largest;
+    }
+
+    /**
+     * The profile's own speed change per loop is {@code a * dt} (0.06 m/s); the P term on the
+     * one-loop lead of the setpoint adds a few percent at the profile's corners (about 0.0676 m/s
+     * where deceleration starts, with or without a target jump), so the bound allows 15%.
+     */
+    private static final double SPEED_STEP_BOUND = 1.15 * CONFIG.driveMaxAcceleration() * DT;
 
     /** Runs initialize and then {@code loops} execute calls; returns the last robot-relative command. */
     private static ChassisVelocities run(FakeDrive drive, DriveToPose command, int loops) {
@@ -273,7 +347,8 @@ class DriveToPoseTest {
         assertTrue(drive.lastCommand.vx > 0.0);
         assertEquals(0.0, drive.lastCommand.vy, EPS);
 
-        // Same distance, new bearing: the next command points along +Y and the profile carries on.
+        // Same distance, new bearing: the next command points along +Y. The target moved 2.8 m, so
+        // the profile is re-seeded, with none of its +X velocity carried onto the +Y line.
         target[0] = pose(0.0, 2.0, 0.0);
         command.execute();
         assertEquals(0.0, drive.lastCommand.vx, EPS);
@@ -410,6 +485,9 @@ class DriveToPoseTest {
         assertEquals(0.05, CONFIG.ffMaxRadiusMeters(), 0.0);
         assertEquals(0.0, CONFIG.thetaFfMinErrorRad(), 0.0);
         assertEquals(Math.toRadians(5.0), CONFIG.thetaFfMaxErrorRad(), 1e-12);
+        assertEquals(0.01, CONFIG.retargetThresholdMeters(), 0.0);
+        assertEquals(0.1, CONFIG.finishSpeedToleranceMps(), 0.0);
+        assertEquals(Math.toRadians(15.0), CONFIG.finishOmegaToleranceRadPerSec(), 1e-12);
     }
 
     @Test
@@ -480,6 +558,164 @@ class DriveToPoseTest {
         // Seeded at 1 rad/s, one step at 12 rad/s^2 gives 1.24 rad/s: with kP 0 that is omega.
         ChassisVelocities out = run(drive, command, 1);
         assertEquals(1.0 + CONFIG.thetaMaxAcceleration() * DT, out.omega, 1e-9);
+    }
+
+    // --- Target jumps (issue 38) -------------------------------------------------------------
+
+    @Test
+    void aTargetThatJumpsAlongTheLineLeavesTheCommandAsIfItHadAlwaysBeenThere() {
+        // Robot held still, profile 10 loops in (0.6 m/s, still accelerating). Moving the target
+        // 1 m farther shifts the profile's setpoint and the robot's distance by the same 1 m, so
+        // the next command is exactly the one an unmoved target gives.
+        FakeDrive drive = FakeDrive.fresh();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose jumped = command(drive, target, true);
+        run(drive, jumped, 10);
+        target[0] = pose(3.0, 0.0, 0.0);
+        jumped.execute();
+        double afterJump = drive.lastCommand.vx;
+
+        drive = FakeDrive.fresh();
+        double unmoved = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true), 11).vx;
+        assertEquals(unmoved, afterJump, 1e-9);
+    }
+
+    @Test
+    void withoutReseedingAOneMeterJumpWouldStepTheSpeedByKpMeters() {
+        // The behavior issue 38 fixed, kept visible: with re-seeding off, the P term sees the whole
+        // jump (3 * 1 m) and only the new velocity clamp holds the command to 3 m/s.
+        FakeDrive drive = FakeDrive.fresh();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose command = new DriveToPose(drive, () -> target[0], NO_RETARGET, true);
+        double before = run(drive, command, 10).vx;
+        target[0] = pose(3.0, 0.0, 0.0);
+        command.execute();
+        assertEquals(CONFIG.driveMaxVelocity(), drive.lastCommand.vx, 1e-9);
+        assertTrue(drive.lastCommand.vx - before > 2.0);
+    }
+
+    @Test
+    void aTargetThatJumpsOneMeterFartherMidDriveNeverStepsTheSpeed() {
+        // 0.8 s in, at about 2.4 m/s, the target moves from 4 m to 5 m; watch the next 0.5 s.
+        double step = largestSpeedStepAfterJump(CONFIG, 40, 1.0, 0.0, 25, new Pose2d[1]);
+        assertTrue(step <= SPEED_STEP_BOUND, "largest speed step " + step);
+    }
+
+    @Test
+    void aTargetThatJumpsOneMeterCloserMidDriveNeverStepsTheSpeed() {
+        // The new target is close enough that the profile has to start braking at once.
+        double step = largestSpeedStepAfterJump(CONFIG, 40, -1.0, 0.0, 25, new Pose2d[1]);
+        assertTrue(step <= SPEED_STEP_BOUND, "largest speed step " + step);
+    }
+
+    @Test
+    void aTargetThatJumpsOneMeterSidewaysTurnsTheCommandWithoutSteppingTheSpeed() {
+        // A sideways jump turns the command toward the new target at once (the command only ever
+        // points at the target); the speed carries over along the new line.
+        Pose2d[] target = new Pose2d[1];
+        double step = largestSpeedStepAfterJump(CONFIG, 40, 0.0, 1.0, 25, target);
+        assertTrue(step <= SPEED_STEP_BOUND, "largest speed step " + step);
+    }
+
+    @Test
+    void aJumpUnderTheThresholdIsLeftToThePTerm() {
+        // Moving the target 5 mm (under the 1 cm threshold) is not a re-seed: the P term sees all
+        // of it, adding kP * 5 mm to the command a no-jump run gives.
+        FakeDrive drive = FakeDrive.fresh();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose nudged = command(drive, target, true);
+        run(drive, nudged, 10);
+        target[0] = pose(2.005, 0.0, 0.0);
+        nudged.execute();
+        double afterNudge = drive.lastCommand.vx;
+
+        drive = FakeDrive.fresh();
+        double unmoved = run(drive, command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true), 11).vx;
+        assertEquals(unmoved + CONFIG.driveKp() * 0.005, afterNudge, 1e-9);
+    }
+
+    // --- Output clamp ------------------------------------------------------------------------
+
+    @Test
+    void theLinearCommandIsClampedToMaxVelocityAlongTheTargetDirection() {
+        // The robot is knocked 5 m back along the line to a (6, 8) target (10 m away): the profile
+        // still sits near 10 m, so the P term alone asks for 15 m/s. The command is 3 m/s, still
+        // pointing at the target.
+        FakeDrive drive = FakeDrive.fresh();
+        DriveToPose command = command(drive, new Pose2d[] {pose(6.0, 8.0, 0.0)}, true);
+        command.initialize();
+        drive.pose = pose(-3.0, -4.0, 0.0);
+        command.execute();
+        ChassisVelocities out = drive.lastCommand;
+        assertEquals(CONFIG.driveMaxVelocity(), Math.hypot(out.vx, out.vy), 1e-9);
+        assertEquals(CONFIG.driveMaxVelocity() * 0.6, out.vx, 1e-9);
+        assertEquals(CONFIG.driveMaxVelocity() * 0.8, out.vy, 1e-9);
+    }
+
+    @Test
+    void omegaIsClampedToThetaMaxVelocityBothWays() {
+        // The heading profile starts at 0; knocking the robot 2 rad off asks for 5 * 2 = 10 rad/s.
+        FakeDrive drive = FakeDrive.fresh();
+        DriveToPose command = command(drive, new Pose2d[] {pose(0.0, 0.0, 0.0)}, true);
+        command.initialize();
+        drive.pose = new Pose2d(0.0, 0.0, new Rotation2d(-2.0));
+        command.execute();
+        assertEquals(CONFIG.thetaMaxVelocity(), drive.lastCommand.omega, 1e-9);
+
+        drive = FakeDrive.fresh();
+        command = command(drive, new Pose2d[] {pose(0.0, 0.0, 0.0)}, true);
+        command.initialize();
+        drive.pose = new Pose2d(0.0, 0.0, new Rotation2d(2.0));
+        command.execute();
+        assertEquals(-CONFIG.thetaMaxVelocity(), drive.lastCommand.omega, 1e-9);
+    }
+
+    // --- Finish speed check ------------------------------------------------------------------
+
+    @Test
+    void aRobotPassingThroughTheGoalAtOneMeterPerSecondDoesNotFinish() {
+        FakeDrive drive = FakeDrive.fresh();
+        DriveToPose command = command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true);
+        drive.pose = pose(2.0, 0.0, 0.0);
+        drive.fieldVelocities = new ChassisVelocities(1.0, 0.0, 0.0);
+        assertFalse(command.atGoal());
+        assertFalse(command.isFinished());
+
+        // Diagonal: the check is on speed, not one axis (0.08 m/s each way is 0.113 m/s).
+        drive.fieldVelocities = new ChassisVelocities(0.08, 0.08, 0.0);
+        assertFalse(command.isFinished());
+
+        drive.fieldVelocities = new ChassisVelocities(0.05, 0.0, 0.0);
+        assertTrue(command.isFinished(), "slowed under 0.1 m/s on the goal finishes");
+    }
+
+    @Test
+    void aRobotSpinningThroughTheGoalHeadingDoesNotFinish() {
+        FakeDrive drive = FakeDrive.fresh();
+        DriveToPose command = command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true);
+        drive.pose = pose(2.0, 0.0, 0.0);
+        drive.fieldVelocities = new ChassisVelocities(0.0, 0.0, 1.0);
+        assertFalse(command.isFinished());
+        drive.fieldVelocities = new ChassisVelocities(0.0, 0.0, -1.0);
+        assertFalse(command.isFinished());
+        drive.fieldVelocities = new ChassisVelocities(0.0, 0.0, 0.1);
+        assertTrue(command.isFinished());
+    }
+
+    @Test
+    void aSimulatedDriveSettlesOnTheGoalAndFinishes() {
+        // End to end with the robot following its command: it arrives, slows and finishes.
+        FakeDrive drive = FakeDrive.fresh();
+        Pose2d[] target = {pose(2.0, 0.0, 0.0)};
+        DriveToPose command = command(drive, target, true);
+        command.initialize();
+        int loops = 0;
+        while (!command.isFinished() && loops < 500) {
+            step(drive, command);
+            loops++;
+        }
+        assertTrue(command.isFinished(), "finished within 10 s");
+        assertTrue(drive.pose.getTranslation().getDistance(target[0].getTranslation()) < 0.02);
     }
 
     // --- end ---------------------------------------------------------------------------------

@@ -26,7 +26,17 @@ import org.wpilib.math.trajectory.TrapezoidProfile;
  * thetaFfMinErrorRad}).
  *
  * <p>The target is read once per loop, in {@link #execute()}, and that same target is used for
- * the command, the logs and {@link #atGoal()}.
+ * the command, the logs and {@link #atGoal()}. When the target moves more than {@code
+ * retargetThresholdMeters} in one loop (a nearest-tag button switching tags, say), the distance
+ * profile is re-seeded at the new distance with its own velocity carried onto the new line, so the
+ * command does not step; along the line the speed keeps changing at no more than the profile's
+ * acceleration. A target that jumps sideways or behind the robot still turns or slows the command
+ * at once, because it only ever points at the target.
+ *
+ * <p>The linear command is clamped to {@code driveMaxVelocity} and omega to {@code
+ * thetaMaxVelocity}, whatever the P terms ask for. {@link #atGoal()} also needs the measured speed
+ * and turn rate under {@code finishSpeedToleranceMps} and {@code finishOmegaToleranceRadPerSec},
+ * so a robot passing through the goal at speed does not end the command.
  */
 public class DriveToPose extends Command {
     /**
@@ -46,6 +56,11 @@ public class DriveToPose extends Command {
      * @param ffMaxRadiusMeters distance feedforward is full farther than this
      * @param thetaFfMinErrorRad heading feedforward is zero below this heading error
      * @param thetaFfMaxErrorRad heading feedforward is full above this heading error
+     * @param retargetThresholdMeters re-seed the distance profile when the target moves farther
+     *     than this between two loops
+     * @param finishSpeedToleranceMps at goal only while the measured linear speed is under this
+     *     (m/s); {@code Double.POSITIVE_INFINITY} turns the check off
+     * @param finishOmegaToleranceRadPerSec and the measured turn rate is under this (rad/s)
      */
     public record Config(
             double driveKp,
@@ -61,10 +76,15 @@ public class DriveToPose extends Command {
             double ffMinRadiusMeters,
             double ffMaxRadiusMeters,
             double thetaFfMinErrorRad,
-            double thetaFfMaxErrorRad) {
+            double thetaFfMaxErrorRad,
+            double retargetThresholdMeters,
+            double finishSpeedToleranceMps,
+            double finishOmegaToleranceRadPerSec) {
         /**
          * Gentle starting values; raise the limits once the robot tracks well. Feedforward fades
-         * between 1 and 5 cm (6328's values) and between 0 and 5 degrees of heading error.
+         * between 1 and 5 cm (6328's values) and between 0 and 5 degrees of heading error. A target
+         * that moves more than 1 cm in a loop re-seeds the profile. The command finishes only below
+         * 0.1 m/s and 15 degrees per second.
          */
         public static Config defaults() {
             return new Config(
@@ -81,7 +101,10 @@ public class DriveToPose extends Command {
                     0.01,
                     0.05,
                     0.0,
-                    Math.toRadians(5.0));
+                    Math.toRadians(5.0),
+                    0.01,
+                    0.1,
+                    Math.toRadians(15.0));
         }
     }
 
@@ -94,6 +117,12 @@ public class DriveToPose extends Command {
 
     /** The target read this loop; null until the command first runs. */
     private Pose2d currentTarget = null;
+
+    /** Where the distance profile's setpoint was on the field last loop. */
+    private Translation2d lastSetpointTranslation = new Translation2d();
+
+    /** The distance profile's velocity last loop, field-relative (m/s), toward the target then. */
+    private Translation2d lastSetpointVelocity = new Translation2d();
 
     /**
      * @param drive the drive
@@ -140,15 +169,38 @@ public class DriveToPose extends Command {
                         : 0.0;
         driveController.reset(distance, Math.min(0.0, distanceRate));
         thetaController.reset(current.getRotation().getRadians(), fieldVelocity.omega);
+        lastSetpointTranslation = current.getTranslation();
+        lastSetpointVelocity = new Translation2d(fieldVelocity.vx, fieldVelocity.vy);
     }
 
     @Override
     public void execute() {
         Pose2d current = drive.getPose();
         Pose2d target = targetSupplier.get();
+        Pose2d previousTarget = currentTarget;
         currentTarget = target;
         Translation2d toTarget = target.getTranslation().minus(current.getTranslation());
         double distance = toTarget.getNorm();
+
+        // The profile tracks distance to the target, so a target that jumps would jump the measured
+        // distance but not the setpoint, and the P term would step the speed (kP 3 turns a 1 m jump
+        // into 3 m/s). Instead carry the profile's own state over: its setpoint's distance to the
+        // new target, and its velocity along the new line, so the robot's lag behind the profile and
+        // the feedforward both continue (6328's approach).
+        boolean retargeted =
+                previousTarget != null
+                        && target.getTranslation().getDistance(previousTarget.getTranslation())
+                                > config.retargetThresholdMeters();
+        if (retargeted) {
+            double seedRate =
+                    distance > 1e-6
+                            ? -(lastSetpointVelocity.getX() * toTarget.getX()
+                                            + lastSetpointVelocity.getY() * toTarget.getY())
+                                    / distance
+                            : 0.0;
+            driveController.reset(
+                    lastSetpointTranslation.getDistance(target.getTranslation()), Math.min(0.0, seedRate));
+        }
 
         // The distance profile runs toward a goal of 0, so its setpoint velocity is negative while
         // closing in. Both terms are negated: positive speed drives toward the target.
@@ -162,6 +214,12 @@ public class DriveToPose extends Command {
             vx = speed * toTarget.getX() / distance;
             vy = speed * toTarget.getY() / distance;
         }
+        // The profile caps the feedforward, but the P term can add on top of it.
+        double linearSpeed = Math.hypot(vx, vy);
+        if (linearSpeed > config.driveMaxVelocity()) {
+            vx *= config.driveMaxVelocity() / linearSpeed;
+            vy *= config.driveMaxVelocity() / linearSpeed;
+        }
 
         double headingError = Math.abs(current.getRotation().minus(target.getRotation()).getRadians());
         double thetaCorrection =
@@ -169,7 +227,11 @@ public class DriveToPose extends Command {
                         current.getRotation().getRadians(), target.getRotation().getRadians());
         double thetaFfScale =
                 fade(headingError, config.thetaFfMinErrorRad(), config.thetaFfMaxErrorRad());
-        double omega = thetaCorrection + thetaController.getSetpoint().velocity * thetaFfScale;
+        double omega =
+                Math.clamp(
+                        thetaCorrection + thetaController.getSetpoint().velocity * thetaFfScale,
+                        -config.thetaMaxVelocity(),
+                        config.thetaMaxVelocity());
 
         if (distance < config.positionToleranceMeters()) {
             vx = 0.0;
@@ -178,20 +240,26 @@ public class DriveToPose extends Command {
         drive.runVelocity(new ChassisVelocities(vx, vy, omega).toRobotRelative(current.getRotation()));
 
         double setpointDistance = driveController.getSetpoint().position;
+        if (distance > 1e-6) {
+            lastSetpointTranslation =
+                    target.getTranslation().minus(toTarget.times(setpointDistance / distance));
+            lastSetpointVelocity =
+                    toTarget.times(-driveController.getSetpoint().velocity / distance);
+        } else {
+            lastSetpointTranslation = target.getTranslation();
+            lastSetpointVelocity = new Translation2d();
+        }
         Logger.recordOutput("DriveToPose/Goal", target);
         Logger.recordOutput(
                 "DriveToPose/Setpoint",
                 new Pose2d(
-                        target.getTranslation()
-                                .minus(
-                                        distance > 1e-6
-                                                ? toTarget.times(setpointDistance / distance)
-                                                : new Translation2d()),
-                        new Rotation2d(thetaController.getSetpoint().position)));
+                        lastSetpointTranslation, new Rotation2d(thetaController.getSetpoint().position)));
         Logger.recordOutput("DriveToPose/DistanceMeters", distance);
         Logger.recordOutput("DriveToPose/DistanceSetpointMeters", setpointDistance);
         Logger.recordOutput("DriveToPose/DistanceFeedforwardMps", feedforward);
         Logger.recordOutput("DriveToPose/DistanceCorrectionMps", correction);
+        Logger.recordOutput("DriveToPose/CommandedSpeedMps", Math.hypot(vx, vy));
+        Logger.recordOutput("DriveToPose/Retargeted", retargeted);
         Logger.recordOutput("DriveToPose/HeadingErrorRad", headingError);
         Logger.recordOutput("DriveToPose/HeadingSetpointRad", thetaController.getSetpoint().position);
         Logger.recordOutput("DriveToPose/AtGoal", atGoal(current, target));
@@ -210,7 +278,8 @@ public class DriveToPose extends Command {
 
     /**
      * True when within both position and heading tolerance of the target read this loop (or, before
-     * the command first runs, of a fresh read).
+     * the command first runs, of a fresh read), and the measured speed and turn rate are under the
+     * finish tolerances.
      */
     public boolean atGoal() {
         Pose2d target = currentTarget != null ? currentTarget : targetSupplier.get();
@@ -220,7 +289,11 @@ public class DriveToPose extends Command {
     private boolean atGoal(Pose2d current, Pose2d target) {
         double distance = current.getTranslation().getDistance(target.getTranslation());
         double angleError = Math.abs(current.getRotation().minus(target.getRotation()).getRadians());
-        return distance < config.positionToleranceMeters() && angleError < config.angleToleranceRad();
+        ChassisVelocities velocity = drive.getFieldVelocities();
+        return distance < config.positionToleranceMeters()
+                && angleError < config.angleToleranceRad()
+                && Math.hypot(velocity.vx, velocity.vy) < config.finishSpeedToleranceMps()
+                && Math.abs(velocity.omega) < config.finishOmegaToleranceRadPerSec();
     }
 
     @Override
