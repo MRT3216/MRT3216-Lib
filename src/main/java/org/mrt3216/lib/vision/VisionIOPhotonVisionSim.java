@@ -27,6 +27,7 @@ public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
     private static double lastSimUpdateTimestamp = -1.0;
 
     private final Supplier<Pose2d> poseSupplier;
+    private final VisionFaultInjector faults = new VisionFaultInjector();
 
     /**
      * @param camera camera name and mounting (the mount places the simulated camera)
@@ -60,5 +61,14 @@ public class VisionIOPhotonVisionSim extends VisionIOPhotonVision {
             lastSimUpdateTimestamp = now;
         }
         super.updateInputs(inputs);
+        faults.apply(inputs);
+    }
+
+    /**
+     * This camera's fault injection: dropped frames, extra latency, noise or a disconnect. Off
+     * until set, and only on the simulated camera.
+     */
+    public VisionFaultInjector faults() {
+        return faults;
     }
 }
