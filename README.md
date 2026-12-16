@@ -51,6 +51,25 @@ under `lib/` is in the next build and deploy, and the debugger steps into lib co
 `mrtlib.gradle` also stops the build with a clear message if `lib/` was never checked out, or if
 the robot's `vendordeps/` versions differ from the lib's.
 
+### Portable subset for WPILib 2026
+
+Check out the Lib submodule at `lib/` and apply this script in the robot's `build.gradle`
+after the Java plugin:
+
+```groovy
+apply from: 'lib/mrtlib-portable.gradle'
+```
+
+This adds the Java 17 sources in `src/portable/java`. They include `LowBatteryMonitor`,
+`CollisionDetector`, `ImuMountCheck`, `RateHistory`, `SystemLoadRules`,
+`MatchSummaryWriter`, and `VisionParams`. The robot uses its own WPILib and vendordeps.
+Use this script on its own for WPILib 2026. The full 2027 integration already includes
+these sources. Lib's standalone build also compiles them with `--release 17` and an
+independent classpath.
+
+If your robot's Spotless targets scan the whole repository, add `lib/**` to the
+exclusions for those targets so imported files keep Lib's formatting policy.
+
 ### Robot start-up (`org.mrt3216.lib.robot`)
 
 A robot's `Robot` extends `MrtRobot`, passes a `RobotSetup` (name, mode, tuning mode, expected
