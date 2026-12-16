@@ -1,5 +1,6 @@
 {
   "owner": "Dan",
+  "reviewers": ["mrt3216-reviewer[bot]", "CSGuy57"],
   "referenceDocs": [
     "README.md"
   ],
