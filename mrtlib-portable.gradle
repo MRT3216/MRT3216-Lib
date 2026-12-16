@@ -1,0 +1,8 @@
+// Optional source-only integration for Java 17 and newer robot builds.
+// Apply from 'lib/mrtlib-portable.gradle' in a robot with this checkout at lib/.
+
+def portableSources = file("lib/src/portable/java")
+if (!portableSources.isDirectory()) {
+    throw new GradleException("MRT3216-Lib portable sources are missing. Check out lib/ at a revision that includes the portable subset.")
+}
+sourceSets.main.java.srcDir(portableSources)

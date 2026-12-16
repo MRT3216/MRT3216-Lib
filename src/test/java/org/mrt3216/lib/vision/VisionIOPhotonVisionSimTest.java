@@ -1,0 +1,66 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.util.Arrays;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
+import org.wpilib.fields.Field;
+import org.wpilib.fields.FieldTag;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.simulation.SimHooks;
+
+class VisionIOPhotonVisionSimTest {
+    @Test
+    void simulatedCameraPublishesAMultitagPose() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        var tagFacingCamera = new Rotation3d(0.0, 0.0, Math.PI);
+        var field =
+                new Field(
+                        "PhotonVision smoke test",
+                        "2027",
+                        "Test",
+                        null,
+                        16.0,
+                        8.0,
+                        "FRC",
+                        List.of(
+                                new FieldTag(1, new Pose3d(4.0, 3.5, 0.0, tagFacingCamera)),
+                                new FieldTag(2, new Pose3d(4.0, 4.5, 0.0, tagFacingCamera))));
+        var robotPose = new Pose2d(2.0, 4.0, Rotation2d.ZERO);
+        var config = new CameraConfig("mrt-photon-smoke-test", Transform3d.ZERO);
+        var inputs = new VisionIOInputs();
+
+        SimHooks.pauseTiming();
+        try {
+            // Exercise the actual camera constructor, renderer, solver and NetworkTables reader.
+            var camera = new VisionIOPhotonVisionSim(config, field, () -> robotPose);
+            try {
+                for (int loop = 0; loop < 100; loop++) {
+                    SimHooks.stepTiming(0.02);
+                    camera.updateInputs(inputs);
+                    if (Arrays.stream(inputs.frames).anyMatch(VisionIO.FrameObservation::hasMultitag)) {
+                        return;
+                    }
+                    // Let the NetworkTables worker deliver results while robot time is paused.
+                    Thread.sleep(5);
+                }
+            } finally {
+                camera.camera.close();
+            }
+        } finally {
+            SimHooks.resumeTiming();
+        }
+        fail("PhotonVision did not publish a multi-tag pose within 2 simulated seconds");
+    }
+}

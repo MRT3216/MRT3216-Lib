@@ -12,6 +12,18 @@ java {
 }
 
 
+sourceSets {
+    portable
+}
+sourceSets.main.java.srcDirs(sourceSets.portable.java.srcDirs)
+
+tasks.named('compilePortableJava', JavaCompile) {
+    options.release.set(17)
+}
+tasks.named('check') {
+    dependsOn(tasks.named('compilePortableJava'))
+}
+
 dependencies {
     annotationProcessor wpi.java.deps.wpilibAnnotations()
     implementation wpi.java.deps.wpilib()
