@@ -83,14 +83,23 @@ public class BenchMechanism extends SubsystemBase {
         return inputs.positionRotations;
     }
 
-    /** Drives to a position and ends when there; stops the motor if interrupted. */
+    /**
+     * Drives to a position and ends when there. On a normal finish the closed-loop goal stays set,
+     * so the mechanism holds its position (an arm or elevator copied from this would otherwise fall)
+     * until another command or {@link #stop} changes it. Stops the motor only if interrupted.
+     */
     public Command goToCommand(double rotations) {
         if (Double.isNaN(rotations)) {
             throw new IllegalArgumentException("goToCommand needs a real position, not NaN");
         }
         return Commands.run(() -> setGoal(rotations), this)
                 .until(() -> atSetpoint && goalRotations == rotations)
-                .finallyDo(interrupted -> stop());
+                .finallyDo(
+                        interrupted -> {
+                            if (interrupted) {
+                                stop();
+                            }
+                        });
     }
 
     /** Runs open loop at a voltage until interrupted, then stops. */

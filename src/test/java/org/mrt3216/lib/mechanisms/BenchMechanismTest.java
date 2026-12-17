@@ -68,8 +68,29 @@ class BenchMechanismTest {
         assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
         assertTrue(mechanism.atSetpoint());
 
+        // A normal finish keeps the goal, so the mechanism holds there (issue #124).
         command.end(false);
-        assertTrue(Double.isNaN(mechanism.getGoalRotations()));
+        assertEquals(2.0, mechanism.getGoalRotations());
+        for (int i = 0; i < 50; i++) {
+            mechanism.periodic();
+        }
+        assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
+        assertTrue(mechanism.atSetpoint(), "still holding the goal after the command ended");
+    }
+
+    @Test
+    void interruptedGoToCommandStopsTheMotor() {
+        BenchMechanism mechanism = simMechanism();
+        Command command = mechanism.goToCommand(2.0);
+        command.initialize();
+        for (int i = 0; i < 5; i++) {
+            loop(mechanism, command);
+        }
+        assertFalse(command.isFinished(), "still on the way to the goal");
+
+        command.end(true);
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "interrupted: no goal");
+        assertFalse(mechanism.atSetpoint());
     }
 
     @Test
