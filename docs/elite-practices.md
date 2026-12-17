@@ -37,6 +37,15 @@ exclusive-tag filter come from 2025, a pick-and-place game; item 5 becomes a "re
 Source code cloned on Dec 7, 2026, compared against MRT3216-Lib main (`6509019`) and
 MRT3216-2027-Testy main (`f177690`).
 
+**Names checked Dec 17, 2026** against MRT3216-Lib main (`88ea27c`): every Lib class, package and
+path this page names (`auto/DriveToPose`, `VisionProcessor`, `Vision`, `CameraConfig`,
+`SwerveDrive`, `LoggedTracer`, `LoggedTunableNumber`, `ShotSolver`) is still where it says. The
+"Our gap today" column and the code quotes describe Dec 7; several items have landed since
+(`DriveToPose` now reads the target once per loop and adds the faded setpoint-velocity
+feedforward; `VisionProcessor` has the 0.3 s single-tag yaw-rate window; `LoggedTracer`,
+`ShotSolver` and the serial-number guard `RobotIdentity` exist in the Lib). `docs/PLAN.md` is where
+each item's status lives.
+
 | Team | Repository | Stack | Best for |
 | --- | --- | --- | --- |
 | 6328 Mechanical Advantage | [RobotCode2026Public](https://github.com/Mechanical-Advantage/RobotCode2026Public), [RobotCode2025Public](https://github.com/Mechanical-Advantage/RobotCode2025Public) | AdvantageKit, Java, custom Northstar vision | Pose estimation, DriveToPose, shoot-on-the-move, logging, battery budget |
