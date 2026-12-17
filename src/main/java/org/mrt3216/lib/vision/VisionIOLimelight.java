@@ -58,15 +58,22 @@ public class VisionIOLimelight implements VisionIO {
 
     /**
      * Converts a WPILib robot-to-camera transform to the Limelight's {@code [forward, side, up,
-     * roll, pitch, yaw]} (meters and degrees). WPILib pitch is positive pointing down; the Limelight
-     * UI shows an upward tilt as positive pitch, so the sign flips. Check the mount the Limelight UI
-     * shows after the first boot matches CAD.
+     * roll, pitch, yaw]} (meters and degrees).
+     *
+     * <p>Signs: WPILib robot space is X forward, Y left, Z up; the Limelight's is X forward, Y
+     * <em>right</em>, Z up (<a
+     * href="https://docs.limelightvision.io/docs/docs-limelight/pipeline-apriltag/apriltag-coordinate-systems">Limelight
+     * docs</a>). So the side offset flips (left-positive to right-positive). Pitch flips because
+     * the Limelight's positive pitch is "tilted up" while WPILib's is pointing down. Roll and yaw
+     * are passed through as before: their Limelight directions are <b>unverified</b>, and the Y
+     * reflection alone does not decide them. Check them on the bench by sending a clearly yawed
+     * and rolled mount and watching the Limelight's 3D view (Lib issue #33).
      */
     static double[] limelightCameraPose(Transform3d robotToCamera) {
         Rotation3d rotation = robotToCamera.getRotation();
         return new double[] {
             robotToCamera.getX(),
-            robotToCamera.getY(),
+            -robotToCamera.getY(),
             robotToCamera.getZ(),
             Units.radiansToDegrees(rotation.getX()),
             -Units.radiansToDegrees(rotation.getY()),
