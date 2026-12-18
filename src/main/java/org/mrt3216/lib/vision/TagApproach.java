@@ -68,10 +68,10 @@ public final class TagApproach {
             for (double y : new double[] {-halfWidth, halfWidth}) {
                 Translation2d corner =
                         pose.transformBy(new Transform2d(x, y, Rotation2d.ZERO)).getTranslation();
-                if (corner.getX() < 0.0
-                        || corner.getX() > field.getFieldLength()
-                        || corner.getY() < 0.0
-                        || corner.getY() > field.getFieldWidth()) {
+                if (!(corner.getX() >= 0.0
+                        && corner.getX() <= field.getFieldLength()
+                        && corner.getY() >= 0.0
+                        && corner.getY() <= field.getFieldWidth())) {
                     return false;
                 }
             }

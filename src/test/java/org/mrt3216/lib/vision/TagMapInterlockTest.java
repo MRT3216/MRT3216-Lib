@@ -132,6 +132,33 @@ class TagMapInterlockTest {
     }
 
     @Test
+    void fieldConnectionBetweenPressesStillTrips() {
+        assertTrue(HAL.initialize());
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        AtomicBoolean fms = new AtomicBoolean(false);
+        AtomicBoolean xHeld = new AtomicBoolean(false);
+        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
+        Command driveToTag = Commands.idle().ignoringDisable(true);
+        interlock.guard(new Trigger(xHeld::get)).whileTrue(driveToTag);
+
+        scheduler.run();
+        fms.set(true); // the field connects while the button is up...
+        scheduler.run();
+        fms.set(false); // ...and drops again before anyone presses it
+        scheduler.run();
+        xHeld.set(true);
+        scheduler.run();
+        assertFalse(driveToTag.isScheduled(), "the connection was seen even with the button up");
+        assertTrue(interlock.blocked());
+    }
+
+    @Test
+    void fieldConnectionAlreadyUpAtConstructionTrips() {
+        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, () -> true);
+        assertTrue(interlock.blocked());
+    }
+
+    @Test
     void failedPracticeMapBlocksBothPathsOffTheFieldToo() {
         TagMap failed =
                 TagMap.load(

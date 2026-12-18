@@ -66,18 +66,42 @@ class TagMapTest {
     }
 
     @Test
-    void pathsOutsideTheFolderFallBack() {
+    void pathsOutsideTheFolderFallBack(@TempDir Path deploy) throws IOException {
+        // Real, valid maps sit at every target, so only the file-name rule can reject them.
+        Path folder = deploy.resolve(TagMap.FOLDER);
+        Files.createDirectories(folder.resolve("sub"));
+        Path example = DEPLOY.resolve(TagMap.FOLDER).resolve("practice-example.json");
+        Path outside = deploy.resolve("outside.json");
+        Files.copy(example, outside);
+        Files.copy(example, folder.resolve("sub").resolve("practice.json"));
+        Files.copy(example, folder.resolve("practice..json"));
+        Files.copy(example, folder.resolve("practice.txt"));
         for (String name :
                 List.of(
-                        "../2026-rebuilt-welded.json",
-                        "/etc/layout.json",
+                        "../outside.json",
+                        outside.toAbsolutePath().toString(),
                         "sub/practice.json",
                         "sub\\practice.json",
                         "practice..json",
                         "practice.txt")) {
-            TagMap map = TagMap.load(name, DEPLOY, OFFICIAL, "official");
+            TagMap map = TagMap.load(name, deploy, OFFICIAL, "official");
             assertSame(OFFICIAL, map.field(), name);
             assertTrue(map.loadError().isPresent(), name);
+        }
+    }
+
+    @Test
+    void badFieldSizeFallsBackToTheOfficialMap(@TempDir Path deploy) throws IOException {
+        Files.createDirectories(deploy.resolve(TagMap.FOLDER));
+        String example =
+                Files.readString(DEPLOY.resolve(TagMap.FOLDER).resolve("practice-example.json"));
+        for (String length : List.of("0.0", "-6.0", "1e999")) {
+            Files.writeString(
+                    deploy.resolve(TagMap.FOLDER).resolve("size.json"),
+                    example.replace("\"length\": 6.0", "\"length\": " + length));
+            TagMap map = TagMap.load("size.json", deploy, OFFICIAL, "official");
+            assertSame(OFFICIAL, map.field(), length);
+            assertTrue(map.loadError().isPresent(), length);
         }
     }
 

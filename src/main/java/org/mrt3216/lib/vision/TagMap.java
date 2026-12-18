@@ -63,7 +63,8 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
             if (!field.hasTags() || field.getTags().isEmpty()) {
                 return fallback(official, officialName, practiceFile + " has no tags");
             }
-            if (field.getFieldLength() <= 0.0 || field.getFieldWidth() <= 0.0) {
+            if (!isPositiveFinite(field.getFieldLength())
+                    || !isPositiveFinite(field.getFieldWidth())) {
                 return fallback(official, officialName, practiceFile + " has no field size");
             }
             return new TagMap(field, practiceFile, true, Optional.empty());
@@ -71,6 +72,10 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
             return fallback(
                     official, officialName, "could not load " + practiceFile + ": " + e.getMessage());
         }
+    }
+
+    private static boolean isPositiveFinite(double value) {
+        return value > 0.0 && Double.isFinite(value);
     }
 
     private static TagMap fallback(Field official, String officialName, String reason) {
