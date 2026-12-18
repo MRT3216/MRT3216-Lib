@@ -28,10 +28,21 @@ Wire it in `RobotContainer` with a switch on the robot mode: real hardware uses 
 `owner -> new MechanismIO() {}`. For a quick physics sim with no vendor library, `MechanismIOSim`
 (DC motor model plus PID) implements the same interface.
 
+## The goal lifecycle (hold, stop, disable)
+
 A go-to-position command (`BenchMechanism.goToCommand`) ends when the mechanism arrives but keeps
-its closed-loop goal, so an arm, elevator or wrist holds its position until another command or
-`stop()` changes it. Only an interrupted command stops the motor. Copy that: a command that cuts
-power on arrival lets a mechanism under gravity fall.
+its closed-loop goal, so an arm, elevator or wrist holds its position. Copy that: a command that
+cuts power on arrival lets a mechanism under gravity fall. Because the hold outlives the command,
+every copied mechanism needs all four of these:
+
+| Event | What happens | How |
+| --- | --- | --- |
+| The go-to command arrives | The goal stays set; the motor keeps holding it. | `finallyDo` stops only when `interrupted`. |
+| The go-to command is interrupted | Goal cleared, motor at zero output. | `finallyDo(interrupted -> stop())`. |
+| Release the hold after the command finished | Goal cleared, motor at zero output. | `stopCommand()` (requires the subsystem, so it also interrupts a running command; use it from bindings) or the public `stop()` (now, without touching commands). |
+| The robot is disabled | Goal cleared every disabled loop. On re-enable the motor stays stopped until a new command sets a goal; it never jumps back to the old one. | `periodic` calls `stop()` when `RobotState.isDisabled()`. |
+
+Another command that requires the subsystem also ends a hold by setting its own goal or output.
 
 ## What to log
 
@@ -48,8 +59,19 @@ power on arrival lets a mechanism under gravity fall.
    tolerance)`): plain unit tests with a `MotorInputsAutoLogged`.
 2. **A sim run to a setpoint** with `MechanismIOSim`: run `goToCommand`, step `periodic` and the
    command each loop, assert it finishes within the time and lands inside the tolerance, and that
-   the goal is still set after it finishes. Also that an interrupted command stops the motor.
-3. **A replay check**: record the inputs of a sim run, then build a second subsystem whose IO only
+   the goal is still set after it finishes. Enable the robot in the test first
+   (`DriverStationSim.setEnabled(true)`, then `DriverStationSim.notifyNewData()`), because a disabled
+   mechanism drops its goal.
+3. **The lifecycle**, checked through the IO and not only the subsystem's own state (a spy IO that
+   wraps `MechanismIOSim` and keeps the last applied volts and setpoint, as `BenchMechanismTest`
+   does). An unloaded sim sits still with the motor off, so a test that only waits proves nothing:
+   - **Hold:** after the command finishes, move the sim off the goal (`resetPosition`) and check
+     that `periodic` alone drives it back.
+   - **Interrupt, `stop()`, `stopCommand()` and disable:** each leaves no position setpoint and zero
+     applied volts on the next update. After `stop()` and after a disable, a mechanism moved off the
+     old goal stays where it was put.
+   - **Re-enable:** no goal and no output until a new command, which then works as before.
+4. **A replay check**: record the inputs of a sim run, then build a second subsystem whose IO only
    plays those inputs back (and ignores commands). Same commands in, the same decisions out. See
    `recordedInputsReplayToTheSameDecisions`. `MotorInputsReplayTest` checks every `MotorInputs`
    field survives the log round trip, including a NaN setpoint.
