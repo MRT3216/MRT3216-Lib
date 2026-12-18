@@ -13,7 +13,7 @@ robot repo. Code that more than one robot would copy lives here.
 
 | Package | What it gives you |
 |---|---|
-| `drive` | `SwerveDrive` subsystem (AdvantageKit TalonFX swerve template), `SwerveConfig` built from Tuner X constants, real and sim module/gyro IO, 250 Hz odometry thread, `DriveCommands` (joystick drive, drive at angle, face a point, characterization) |
+| `drive` | `SwerveDrive` subsystem (AdvantageKit TalonFX swerve template), `SwerveConfig` built from Tuner X constants, real and sim module/gyro IO, `DriveFactory` (builds the drive for real, sim or replay), 250 Hz odometry thread, `DriveCommands` (joystick drive, drive at angle, face a point, characterization) |
 | `vision` | `Vision` subsystem for any number of cameras; IOs for PhotonVision (real and sim) and Limelight that report raw camera data only; `VisionProcessor`, the unit-tested rules that accept or reject each pose and set its trust; `CameraTransformCheck` for proving a camera's CAD mount |
 | `auto` | `AutoSetup` (PathPlanner `AutoBuilder`, pathfinding, logged chooser), `DriveToPose` |
 | `mechanisms` | `MechanismIO` (hardware boundary), `MechanismIOYams`, `MechanismIOSim`, `MotorInputs` (log a YAMS motor as AdvantageKit inputs), `MechanismTelemetry`, `BenchMechanism` (reference mechanism); see [`docs/how-to-add-a-mechanism.md`](docs/how-to-add-a-mechanism.md) |
