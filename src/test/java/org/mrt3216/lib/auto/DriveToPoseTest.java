@@ -791,21 +791,47 @@ class DriveToPoseTest {
         assertEquals(d.finishOmegaToleranceRadPerSec(), c.finishOmegaToleranceRadPerSec());
     }
 
-    @Test
-    void withTranslationLimitsKeepsNonDefaultValuesAndLeavesTheOriginalAlone() {
-        DriveToPose.Config once = DriveToPose.Config.defaults().withTranslationLimits(2.0, 2.0);
-        DriveToPose.Config base = once.withTranslationLimits(0.5, 0.7);
-        assertEquals(0.5, base.driveMaxVelocity());
-        assertEquals(0.7, base.driveMaxAcceleration());
-        assertEquals(3.0, DriveToPose.Config.defaults().driveMaxVelocity(), "defaults() is unchanged");
+    /** A config whose 17 values are all different from each other and from defaults(). */
+    private static DriveToPose.Config distinctConfig() {
+        return new DriveToPose.Config(
+                1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7);
     }
 
     @Test
-    void withTranslationLimitsRejectsLimitsThatAreNotAboveZero() {
-        DriveToPose.Config d = DriveToPose.Config.defaults();
-        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(0.0, 1.0));
-        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(1.0, -1.0));
-        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(Double.NaN, 1.0));
-        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(1.0, Double.NaN));
+    void withTranslationLimitsCopiesEveryOtherValueFromTheReceiverAndLeavesItAlone() {
+        DriveToPose.Config o = distinctConfig();
+        DriveToPose.Config c = o.withTranslationLimits(0.5, 0.7);
+
+        assertEquals(0.5, c.driveMaxVelocity());
+        assertEquals(0.7, c.driveMaxAcceleration());
+        assertEquals(o.driveKp(), c.driveKp());
+        assertEquals(o.driveKd(), c.driveKd());
+        assertEquals(o.thetaKp(), c.thetaKp());
+        assertEquals(o.thetaKd(), c.thetaKd());
+        assertEquals(o.thetaMaxVelocity(), c.thetaMaxVelocity());
+        assertEquals(o.thetaMaxAcceleration(), c.thetaMaxAcceleration());
+        assertEquals(o.positionToleranceMeters(), c.positionToleranceMeters());
+        assertEquals(o.angleToleranceRad(), c.angleToleranceRad());
+        assertEquals(o.ffMinRadiusMeters(), c.ffMinRadiusMeters());
+        assertEquals(o.ffMaxRadiusMeters(), c.ffMaxRadiusMeters());
+        assertEquals(o.thetaFfMinErrorRad(), c.thetaFfMinErrorRad());
+        assertEquals(o.thetaFfMaxErrorRad(), c.thetaFfMaxErrorRad());
+        assertEquals(o.retargetThresholdMeters(), c.retargetThresholdMeters());
+        assertEquals(o.finishSpeedToleranceMps(), c.finishSpeedToleranceMps());
+        assertEquals(o.finishOmegaToleranceRadPerSec(), c.finishOmegaToleranceRadPerSec());
+
+        assertEquals(1.3, o.driveMaxVelocity(), "the receiver's own limits are unchanged");
+        assertEquals(1.4, o.driveMaxAcceleration(), "the receiver's own limits are unchanged");
+    }
+
+    @Test
+    void withTranslationLimitsRejectsLimitsThatAreNotFiniteAndAboveZero() {
+        DriveToPose.Config d = distinctConfig();
+        double inf = Double.POSITIVE_INFINITY;
+        double[] bad = {0.0, -1.0, Double.NaN, inf, Double.NEGATIVE_INFINITY};
+        for (double value : bad) {
+            assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(value, 1.0));
+            assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(1.0, value));
+        }
     }
 }

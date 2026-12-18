@@ -123,14 +123,18 @@ public class DriveToPose extends Command {
          * A copy of this config with new translation limits; every other value is unchanged. Use it
          * to slow one approach without repeating the other fifteen numbers.
          *
-         * @param maxVelocity linear speed limit (m/s), above zero
-         * @param maxAcceleration linear acceleration limit (m/s^2), above zero
-         * @throws IllegalArgumentException if either limit is not above zero (or is NaN)
+         * @param maxVelocity linear speed limit (m/s), finite and above zero
+         * @param maxAcceleration linear acceleration limit (m/s^2), finite and above zero
+         * @throws IllegalArgumentException if either limit is not finite and above zero (zero, negative,
+         *     NaN or infinite)
          */
         public Config withTranslationLimits(double maxVelocity, double maxAcceleration) {
-            if (!(maxVelocity > 0.0) || !(maxAcceleration > 0.0)) {
+            if (!Double.isFinite(maxVelocity)
+                    || !Double.isFinite(maxAcceleration)
+                    || maxVelocity <= 0.0
+                    || maxAcceleration <= 0.0) {
                 throw new IllegalArgumentException(
-                        "Translation limits must be above zero: velocity="
+                        "Translation limits must be finite and above zero: velocity="
                                 + maxVelocity
                                 + ", acceleration="
                                 + maxAcceleration);
