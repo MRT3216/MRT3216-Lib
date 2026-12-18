@@ -10,15 +10,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.command2.Command;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.system.DCMotor;
+import org.wpilib.simulation.DriverStationSim;
 
 /**
- * The bench mechanism against the plain-WPILib sim IO: it reaches a setpoint, its commands behave,
- * and (the replay check) fed only the recorded inputs it makes the same decisions.
+ * The bench mechanism against the plain-WPILib sim IO: it reaches a setpoint, holds it, releases the
+ * hold on a stop or a disable, its commands behave, and (the replay check) fed only the recorded
+ * inputs it makes the same decisions. The robot is enabled for every test unless a test disables
+ * it, because a disabled mechanism drops its goal.
  */
 class BenchMechanismTest {
     private static final double TOLERANCE = 0.02;
@@ -29,11 +34,100 @@ class BenchMechanismTest {
         HAL.initialize();
     }
 
+    @BeforeEach
+    void enable() {
+        setEnabled(true);
+    }
+
+    @AfterEach
+    void disable() {
+        setEnabled(false);
+    }
+
+    private static void setEnabled(boolean enabled) {
+        DriverStationSim.setEnabled(enabled);
+        DriverStationSim.notifyNewData();
+    }
+
+    private static MechanismIOSim newSimIO() {
+        return new MechanismIOSim(DCMotor.getKrakenX60(1), 10.0, 0.05, 5.0);
+    }
+
     private static BenchMechanism simMechanism() {
-        return new BenchMechanism(
-                "Test/Bench",
-                owner -> new MechanismIOSim(DCMotor.getKrakenX60(1), 10.0, 0.05, 5.0),
-                TOLERANCE);
+        return new BenchMechanism("Test/Bench", owner -> newSimIO(), TOLERANCE);
+    }
+
+    private static BenchMechanism simMechanism(SpyIO io) {
+        return new BenchMechanism("Test/Bench", owner -> io, TOLERANCE);
+    }
+
+    /**
+     * The sim IO with a window on what reached the motor: the applied volts and position setpoint of
+     * the last update, so a test can check the output itself and not only the subsystem's state.
+     */
+    private static final class SpyIO implements MechanismIO {
+        final MechanismIOSim sim = newSimIO();
+        double lastAppliedVolts = Double.NaN;
+        double lastSetpointRotations = Double.NaN;
+
+        @Override
+        public void updateInputs(MotorInputs inputs) {
+            sim.updateInputs(inputs);
+            lastAppliedVolts = inputs.appliedVolts;
+            lastSetpointRotations = inputs.setpointRotations;
+        }
+
+        @Override
+        public void setPosition(double rotations) {
+            sim.setPosition(rotations);
+        }
+
+        @Override
+        public void setVelocity(double rotationsPerSec) {
+            sim.setVelocity(rotationsPerSec);
+        }
+
+        @Override
+        public void setVoltage(double volts) {
+            sim.setVoltage(volts);
+        }
+
+        @Override
+        public void stop() {
+            sim.stop();
+        }
+
+        @Override
+        public void setPid(double kP, double kI, double kD) {
+            sim.setPid(kP, kI, kD);
+        }
+
+        @Override
+        public void resetPosition(double rotations) {
+            sim.resetPosition(rotations);
+        }
+
+        @Override
+        public void periodic() {
+            sim.periodic();
+        }
+    }
+
+    /** Runs goToCommand to its goal and ends it normally, as the scheduler does on arrival. */
+    private static void driveToAndFinish(BenchMechanism mechanism, double rotations) {
+        Command command = mechanism.goToCommand(rotations);
+        command.initialize();
+        for (int loops = 0; loops < LOOPS && !command.isFinished(); loops++) {
+            loop(mechanism, command);
+        }
+        assertTrue(command.isFinished(), "did not reach " + rotations + " in " + LOOPS + " loops");
+        command.end(false);
+    }
+
+    /** Asserts the motor got no output on the last update: no position setpoint and zero volts. */
+    private static void assertMotorStopped(SpyIO io, String when) {
+        assertTrue(Double.isNaN(io.lastSetpointRotations), when + ": no position setpoint");
+        assertEquals(0.0, io.lastAppliedVolts, when + ": zero applied volts");
     }
 
     /** One robot loop: subsystem periodic first, then the command. */
@@ -68,8 +162,119 @@ class BenchMechanismTest {
         assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
         assertTrue(mechanism.atSetpoint());
 
+        // A normal finish keeps the goal (issue #124).
         command.end(false);
-        assertTrue(Double.isNaN(mechanism.getGoalRotations()));
+        assertEquals(2.0, mechanism.getGoalRotations());
+    }
+
+    @Test
+    void finishedGoToCommandHoldsAgainstADisplacement() {
+        // An unloaded sim would sit at 2.0 even with the motor stopped, so push it off the goal
+        // and check that periodic alone (no command) drives it back: only a held goal does that.
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+
+        io.resetPosition(1.8);
+        mechanism.periodic();
+        assertFalse(mechanism.atSetpoint(), "displaced off the goal");
+        assertEquals(2.0, io.lastSetpointRotations, "the position setpoint is still 2.0");
+        assertTrue(io.lastAppliedVolts > 0.0, "driving back toward the goal");
+        for (int i = 0; i < LOOPS; i++) {
+            mechanism.periodic();
+        }
+        assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
+        assertTrue(mechanism.atSetpoint(), "back at the held goal with no command running");
+    }
+
+    @Test
+    void interruptedGoToCommandStopsTheMotor() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        Command command = mechanism.goToCommand(2.0);
+        command.initialize();
+        for (int i = 0; i < 5; i++) {
+            loop(mechanism, command);
+        }
+        assertFalse(command.isFinished(), "still on the way to the goal");
+        assertTrue(io.lastAppliedVolts > 0.0, "driving toward the goal before the interrupt");
+
+        command.end(true);
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "interrupted: no goal");
+        assertFalse(mechanism.atSetpoint());
+        // Through the IO: the controller lost its setpoint and the motor gets zero volts.
+        mechanism.periodic();
+        assertMotorStopped(io, "after the interrupt");
+    }
+
+    @Test
+    void stopReleasesTheHoldAfterTheCommandFinished() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+        assertTrue(mechanism.atSetpoint(), "holding before the stop");
+
+        mechanism.stop();
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "stop clears the goal");
+        assertFalse(mechanism.atSetpoint(), "stop clears atSetpoint at once");
+        mechanism.periodic();
+        assertMotorStopped(io, "after stop()");
+
+        // Released: a displacement stays put instead of being driven back to 2.0.
+        io.resetPosition(1.8);
+        for (int i = 0; i < 50; i++) {
+            mechanism.periodic();
+        }
+        assertEquals(1.8, mechanism.getPositionRotations(), 0.05);
+        assertMotorStopped(io, "still released");
+    }
+
+    @Test
+    void stopCommandRequiresTheMechanismAndReleasesTheHold() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+
+        Command stop = mechanism.stopCommand();
+        // Requiring the subsystem is what lets it interrupt a goToCommand that is still running.
+        assertTrue(stop.hasRequirement(mechanism), "stopCommand takes the subsystem");
+        stop.initialize();
+        assertTrue(stop.isFinished(), "a one-shot command");
+        stop.end(false);
+
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "stopCommand clears the goal");
+        assertFalse(mechanism.atSetpoint());
+        mechanism.periodic();
+        assertMotorStopped(io, "after stopCommand");
+    }
+
+    @Test
+    void disableDropsTheHoldAndReEnableDoesNotResumeIt() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+        assertTrue(mechanism.atSetpoint(), "holding before the disable");
+
+        setEnabled(false);
+        mechanism.periodic();
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "disable clears the goal");
+        assertFalse(mechanism.atSetpoint(), "no setpoint while disabled");
+        mechanism.periodic();
+        assertMotorStopped(io, "while disabled");
+
+        // Re-enabled with the mechanism moved off the old goal: it must not jump back to 2.0.
+        setEnabled(true);
+        io.resetPosition(1.8);
+        for (int i = 0; i < 50; i++) {
+            mechanism.periodic();
+        }
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "re-enable sets no goal by itself");
+        assertEquals(1.8, mechanism.getPositionRotations(), 0.05);
+        assertMotorStopped(io, "after re-enable, before any new command");
+
+        // A new command after re-enable works as before.
+        driveToAndFinish(mechanism, 2.0);
+        assertTrue(mechanism.atSetpoint(), "a new goal after re-enable is reached and held");
     }
 
     @Test

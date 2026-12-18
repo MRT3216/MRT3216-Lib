@@ -10,6 +10,7 @@ import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.Subsystem;
 import org.wpilib.command2.SubsystemBase;
+import org.wpilib.driverstation.RobotState;
 
 /**
  * The reference mechanism: one motor behind a {@link MechanismIO}, used to bench-test the pattern
@@ -22,6 +23,12 @@ import org.wpilib.command2.SubsystemBase;
  *   <li>Every decision ({@link #atSetpoint}) reads the logged inputs, never the motor.
  *   <li>Outputs (what was asked for, the decision) are logged with {@code recordOutput}.
  * </ol>
+ *
+ * <p>Lifecycle of a goal: {@link #goToCommand} sets a closed-loop goal and keeps it after it
+ * finishes, so the mechanism holds there. The hold ends when another command takes the subsystem,
+ * when {@link #stop} or {@link #stopCommand} runs, or when the robot is disabled. Disabling clears
+ * the goal, so on re-enable the motor stays stopped until a new command sets one; it never jumps
+ * back to a goal from before the disable.
  */
 public class BenchMechanism extends SubsystemBase {
     private final String logName;
@@ -51,6 +58,11 @@ public class BenchMechanism extends SubsystemBase {
         io.updateInputs(inputs);
         Logger.processInputs(logName, inputs);
         MatchSummary.shared().recordMotorTemperature(logName, inputs.temperatureCelsius);
+
+        // A disabled robot drops any held goal, so re-enabling never resumes a stale one.
+        if (RobotState.isDisabled()) {
+            stop();
+        }
 
         atSetpoint = isAtSetpoint(goalRotations, inputs, toleranceRotations);
 
@@ -83,14 +95,35 @@ public class BenchMechanism extends SubsystemBase {
         return inputs.positionRotations;
     }
 
-    /** Drives to a position and ends when there; stops the motor if interrupted. */
+    /**
+     * Drives to a position and ends when there. On a normal finish the closed-loop goal stays set,
+     * so the mechanism holds its position until another command, {@link #stop}, {@link
+     * #stopCommand} or a disable changes it. Stops the motor only if interrupted. Zero output is
+     * safe for this unloaded bench fixture; a loaded mechanism needs its own safe de-energized
+     * state (see docs/how-to-add-a-mechanism.md).
+     */
     public Command goToCommand(double rotations) {
         if (Double.isNaN(rotations)) {
             throw new IllegalArgumentException("goToCommand needs a real position, not NaN");
         }
         return Commands.run(() -> setGoal(rotations), this)
                 .until(() -> atSetpoint && goalRotations == rotations)
-                .finallyDo(interrupted -> stop());
+                .finallyDo(
+                        interrupted -> {
+                            if (interrupted) {
+                                stop();
+                            }
+                        });
+    }
+
+    /**
+     * Stops the mechanism and ends any hold: zero output, no goal. It requires this subsystem, so
+     * scheduling it first interrupts whatever command is running here (an interrupted {@link
+     * #goToCommand} stops too), then clears the goal left by a finished one, for example from a
+     * button binding.
+     */
+    public Command stopCommand() {
+        return Commands.runOnce(this::stop, this).withName(logName + "/Stop");
     }
 
     /** Runs open loop at a voltage until interrupted, then stops. */
@@ -112,7 +145,13 @@ public class BenchMechanism extends SubsystemBase {
         io.setVoltage(volts);
     }
 
-    private void stop() {
+    /**
+     * Stops the motor now and clears the goal, so {@link #atSetpoint} turns false at once and a hold
+     * left by a finished {@link #goToCommand} ends. Safe to call at any time. It does not cancel a
+     * running command, which would set its goal again next loop; from robot code prefer {@link
+     * #stopCommand}, which takes the subsystem first.
+     */
+    public void stop() {
         goalRotations = Double.NaN;
         atSetpoint = false;
         io.stop();
