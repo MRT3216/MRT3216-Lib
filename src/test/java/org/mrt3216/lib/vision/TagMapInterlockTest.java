@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
@@ -83,6 +84,14 @@ class TagMapInterlockTest {
         assertTrue(interlock.fieldForDriving().isEmpty());
 
         assertEquals(List.of(1.0), drive.timestamps);
+    }
+
+    /** Other test classes share this JVM's scheduler: start from an empty one. */
+    @BeforeEach
+    void freshScheduler() {
+        CommandScheduler.getInstance().cancelAll();
+        CommandScheduler.getInstance().unregisterAllSubsystems();
+        CommandScheduler.getInstance().getActiveButtonLoop().clear();
     }
 
     @AfterEach

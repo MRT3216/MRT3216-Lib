@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
@@ -131,6 +132,14 @@ class TagApproachTest {
         scheduler.run();
         assertTrue(teleop.isScheduled(), "teleop drive runs by default");
         return scheduler;
+    }
+
+    /** Other test classes share this JVM's scheduler: start from an empty one. */
+    @BeforeEach
+    void freshScheduler() {
+        CommandScheduler.getInstance().cancelAll();
+        CommandScheduler.getInstance().unregisterAllSubsystems();
+        CommandScheduler.getInstance().getActiveButtonLoop().clear();
     }
 
     @AfterEach
