@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -763,5 +764,48 @@ class DriveToPoseTest {
         assertNotNull(drive.lastCommand);
         assertEquals(3, drive.runVelocityCalls);
         assertEquals(0, drive.stopCalls);
+    }
+
+    /** Only the two translation limits change; each other component is compared by name. */
+    @Test
+    void withTranslationLimitsChangesOnlyTheTwoTranslationLimits() {
+        DriveToPose.Config d = DriveToPose.Config.defaults();
+        DriveToPose.Config c = d.withTranslationLimits(1.0, 1.5);
+
+        assertEquals(1.0, c.driveMaxVelocity());
+        assertEquals(1.5, c.driveMaxAcceleration());
+        assertEquals(d.driveKp(), c.driveKp());
+        assertEquals(d.driveKd(), c.driveKd());
+        assertEquals(d.thetaKp(), c.thetaKp());
+        assertEquals(d.thetaKd(), c.thetaKd());
+        assertEquals(d.thetaMaxVelocity(), c.thetaMaxVelocity());
+        assertEquals(d.thetaMaxAcceleration(), c.thetaMaxAcceleration());
+        assertEquals(d.positionToleranceMeters(), c.positionToleranceMeters());
+        assertEquals(d.angleToleranceRad(), c.angleToleranceRad());
+        assertEquals(d.ffMinRadiusMeters(), c.ffMinRadiusMeters());
+        assertEquals(d.ffMaxRadiusMeters(), c.ffMaxRadiusMeters());
+        assertEquals(d.thetaFfMinErrorRad(), c.thetaFfMinErrorRad());
+        assertEquals(d.thetaFfMaxErrorRad(), c.thetaFfMaxErrorRad());
+        assertEquals(d.retargetThresholdMeters(), c.retargetThresholdMeters());
+        assertEquals(d.finishSpeedToleranceMps(), c.finishSpeedToleranceMps());
+        assertEquals(d.finishOmegaToleranceRadPerSec(), c.finishOmegaToleranceRadPerSec());
+    }
+
+    @Test
+    void withTranslationLimitsKeepsNonDefaultValuesAndLeavesTheOriginalAlone() {
+        DriveToPose.Config base =
+                DriveToPose.Config.defaults().withTranslationLimits(2.0, 2.0).withTranslationLimits(0.5, 0.7);
+        assertEquals(0.5, base.driveMaxVelocity());
+        assertEquals(0.7, base.driveMaxAcceleration());
+        assertEquals(3.0, DriveToPose.Config.defaults().driveMaxVelocity(), "defaults() is unchanged");
+    }
+
+    @Test
+    void withTranslationLimitsRejectsLimitsThatAreNotAboveZero() {
+        DriveToPose.Config d = DriveToPose.Config.defaults();
+        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(0.0, 1.0));
+        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(1.0, -1.0));
+        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(Double.NaN, 1.0));
+        assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(1.0, Double.NaN));
     }
 }
