@@ -97,9 +97,10 @@ public class BenchMechanism extends SubsystemBase {
 
     /**
      * Drives to a position and ends when there. On a normal finish the closed-loop goal stays set,
-     * so the mechanism holds its position (an arm or elevator copied from this would otherwise fall)
-     * until another command, {@link #stop}, {@link #stopCommand} or a disable changes it. Stops the
-     * motor only if interrupted.
+     * so the mechanism holds its position until another command, {@link #stop}, {@link
+     * #stopCommand} or a disable changes it. Stops the motor only if interrupted. Zero output is
+     * safe for this unloaded bench fixture; a loaded mechanism needs its own safe de-energized
+     * state (see docs/how-to-add-a-mechanism.md).
      */
     public Command goToCommand(double rotations) {
         if (Double.isNaN(rotations)) {
