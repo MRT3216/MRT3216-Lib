@@ -793,8 +793,8 @@ class DriveToPoseTest {
 
     @Test
     void withTranslationLimitsKeepsNonDefaultValuesAndLeavesTheOriginalAlone() {
-        DriveToPose.Config base =
-                DriveToPose.Config.defaults().withTranslationLimits(2.0, 2.0).withTranslationLimits(0.5, 0.7);
+        DriveToPose.Config once = DriveToPose.Config.defaults().withTranslationLimits(2.0, 2.0);
+        DriveToPose.Config base = once.withTranslationLimits(0.5, 0.7);
         assertEquals(0.5, base.driveMaxVelocity());
         assertEquals(0.7, base.driveMaxAcceleration());
         assertEquals(3.0, DriveToPose.Config.defaults().driveMaxVelocity(), "defaults() is unchanged");
