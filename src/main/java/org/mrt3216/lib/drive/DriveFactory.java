@@ -14,10 +14,10 @@ import org.wpilib.math.system.DCMotor;
  * the same real / sim / replay switch.
  *
  * <ul>
- *   <li>{@link RobotMode#REAL}: a Pigeon 2 and four TalonFX modules ({@link GyroIOPigeon2}, {@link
- *       ModuleIOTalonFX}), exactly as the robots wired them by hand.
- *   <li>{@link RobotMode#SIM}: no gyro IO (the drive integrates module motion) and four {@link
- *       ModuleIOSim}.
+ *   <li>{@link RobotMode#REAL}: a Pigeon 2, four TalonFX modules and the CAN bus health logger
+ *       ({@link GyroIOPigeon2}, {@link ModuleIOTalonFX}, {@link CanBusIOPhoenix}).
+ *   <li>{@link RobotMode#SIM}: no gyro IO (the drive integrates module motion), four {@link
+ *       ModuleIOSim} and no CAN bus logging.
  *   <li>{@link RobotMode#REPLAY}: empty IO, so every input comes from the log.
  * </ul>
  *
@@ -38,6 +38,7 @@ public final class DriveFactory {
         return new SwerveDrive(
                 config,
                 gyroIO(mode, config),
+                canBusIO(mode, config),
                 moduleIO(mode, config, config.frontLeft(), simSteerMotor),
                 moduleIO(mode, config, config.frontRight(), simSteerMotor),
                 moduleIO(mode, config, config.backLeft(), simSteerMotor),
@@ -46,7 +47,21 @@ public final class DriveFactory {
 
     /** The gyro IO for {@code mode}: the Pigeon 2 on a robot, a no-op in sim and replay. */
     static GyroIO gyroIO(RobotMode mode, SwerveConfig config) {
-        return mode == RobotMode.REAL ? new GyroIOPigeon2(config) : new GyroIO() {};
+        return switch (mode) {
+            case REAL -> new GyroIOPigeon2(config);
+            case SIM, REPLAY -> new GyroIO() {};
+        };
+    }
+
+    /**
+     * The CAN bus health source for {@code mode}: {@link CanBusIOPhoenix} on a robot (so {@code
+     * Drive/CanBus/*} is logged), a no-op in sim and replay.
+     */
+    static CanBusIO canBusIO(RobotMode mode, SwerveConfig config) {
+        return switch (mode) {
+            case REAL -> new CanBusIOPhoenix(config.canBus());
+            case SIM, REPLAY -> new CanBusIO() {};
+        };
     }
 
     /** The module IO for one module in {@code mode}. */
