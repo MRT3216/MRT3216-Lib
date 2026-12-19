@@ -174,6 +174,28 @@ class TagMapInterlockTest {
     }
 
     @Test
+    void trippingRaisesTheAlertAndGateCountsSeparateDroppedFromForwarded() {
+        AtomicBoolean fms = new AtomicBoolean(false);
+        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
+        FakeDrive drive = new FakeDrive();
+        TagMap.Gate gated = TagMap.gate(drive, interlock::blocked);
+        Matrix<N3, N1> stdDevs = VecBuilder.fill(0.1, 0.1, 1.0);
+
+        gated.addVisionMeasurement(new Pose2d(), 1.0, stdDevs);
+        assertFalse(interlock.alertRaised());
+        assertEquals(1, gated.forwardedTotal());
+        assertEquals(0, gated.droppedTotal());
+
+        fms.set(true);
+        gated.addVisionMeasurement(new Pose2d(), 2.0, stdDevs);
+        gated.addVisionMeasurement(new Pose2d(), 3.0, stdDevs);
+        assertTrue(interlock.alertRaised(), "tripping raises the high alert");
+        assertEquals(1, gated.forwardedTotal(), "only the first reached the drive");
+        assertEquals(2, gated.droppedTotal());
+        assertEquals(List.of(1.0), drive.timestamps);
+    }
+
+    @Test
     void fieldConnectionAlreadyUpAtConstructionTrips() {
         AtomicBoolean fms = new AtomicBoolean(true);
         TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);

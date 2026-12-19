@@ -108,46 +108,79 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
      *
      * <p>{@code blocked} is also called every time vision reads the heading or turn rate, which
      * {@link Vision} does once per loop, so an interlock wired only through this wrapper still sees
-     * the field connection every loop. Dropped measurements are counted under {@code
-     * Vision/TagMap/DroppedMeasurements}: {@code Vision/Summary/FusedCount} counts what vision
-     * accepted, and this count says how many of those never reached the drive.
+     * the field connection every loop.
+     *
+     * <p>{@code Vision/Summary/FusedCount} counts the measurements vision accepted. This wrapper
+     * logs, once per loop for the previous loop, {@code Vision/TagMap/ForwardedThisLoop} (reached
+     * the drive) and {@code Vision/TagMap/DroppedThisLoop} (accepted but dropped here); the two add
+     * up to {@code FusedCount}.
      */
-    public static VisionConsumer gate(VisionConsumer drive, BooleanSupplier blocked) {
-        return new VisionConsumer() {
-            private long dropped = 0;
+    public static Gate gate(VisionConsumer drive, BooleanSupplier blocked) {
+        return new Gate(drive, blocked);
+    }
 
-            @Override
-            public void addVisionMeasurement(
-                    Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
-                if (blocked.getAsBoolean()) {
-                    dropped++;
-                    Logger.recordOutput("Vision/TagMap/DroppedMeasurements", dropped);
-                } else {
-                    drive.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
-                }
-            }
+    /** The wrapper {@link #gate} returns. */
+    public static final class Gate implements VisionConsumer {
+        private final VisionConsumer drive;
+        private final BooleanSupplier blocked;
+        private long droppedTotal = 0;
+        private long forwardedTotal = 0;
+        private int droppedThisLoop = 0;
+        private int forwardedThisLoop = 0;
 
-            @Override
-            public Rotation2d getRotation() {
-                blocked.getAsBoolean(); // polled every loop
-                return drive.getRotation();
-            }
+        private Gate(VisionConsumer drive, BooleanSupplier blocked) {
+            this.drive = drive;
+            this.blocked = blocked;
+        }
 
-            @Override
-            public Optional<Rotation2d> headingAt(double timestampSeconds) {
-                return drive.headingAt(timestampSeconds);
-            }
+        /** Measurements dropped here since start-up. */
+        public long droppedTotal() {
+            return droppedTotal;
+        }
 
-            @Override
-            public double yawRateRadPerSec() {
-                blocked.getAsBoolean(); // polled every loop
-                return drive.yawRateRadPerSec();
-            }
+        /** Measurements passed on to the drive since start-up. */
+        public long forwardedTotal() {
+            return forwardedTotal;
+        }
 
-            @Override
-            public double maxAbsYawRateBetween(double startSeconds, double endSeconds) {
-                return drive.maxAbsYawRateBetween(startSeconds, endSeconds);
+        @Override
+        public void addVisionMeasurement(
+                Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
+            if (blocked.getAsBoolean()) {
+                droppedTotal++;
+                droppedThisLoop++;
+            } else {
+                forwardedTotal++;
+                forwardedThisLoop++;
+                drive.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
             }
-        };
+        }
+
+        @Override
+        public Rotation2d getRotation() {
+            blocked.getAsBoolean(); // polled every loop
+            // Vision reads the heading once at the start of each loop: log the previous loop.
+            Logger.recordOutput("Vision/TagMap/ForwardedThisLoop", forwardedThisLoop);
+            Logger.recordOutput("Vision/TagMap/DroppedThisLoop", droppedThisLoop);
+            forwardedThisLoop = 0;
+            droppedThisLoop = 0;
+            return drive.getRotation();
+        }
+
+        @Override
+        public Optional<Rotation2d> headingAt(double timestampSeconds) {
+            return drive.headingAt(timestampSeconds);
+        }
+
+        @Override
+        public double yawRateRadPerSec() {
+            blocked.getAsBoolean(); // polled every loop
+            return drive.yawRateRadPerSec();
+        }
+
+        @Override
+        public double maxAbsYawRateBetween(double startSeconds, double endSeconds) {
+            return drive.maxAbsYawRateBetween(startSeconds, endSeconds);
+        }
     }
 }

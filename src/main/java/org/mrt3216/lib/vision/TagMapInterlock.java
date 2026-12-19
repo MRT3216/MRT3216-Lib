@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import org.wpilib.command2.button.Trigger;
 import org.wpilib.fields.Field;
+import org.wpilib.util.Alert;
 
 /**
  * Keeps a practice tag map from steering the robot on a real field. It trips the first time the
@@ -17,11 +18,21 @@ import org.wpilib.fields.Field;
  * a tag from the map are disabled.
  *
  * <p>The interlock only sees the field connection when {@link #blocked} runs. A trigger from
- * {@link #guard} calls it on every event-loop pass; a robot that only uses {@link TagMap#gate}
- * must also call {@code blocked()} once per loop (for example from {@code robotPeriodic}), and is
- * the one that raises the high alert when it returns true.
+ * {@link #guard} calls it on every event-loop pass, and so does the wrapper from {@link
+ * TagMap#gate} each time vision reads the heading, so either wiring sees it every loop.
+ *
+ * <p>Tripping raises the high alert {@code Vision/TagMapBlocked} by itself; nothing else needs to
+ * raise it.
  */
 public final class TagMapInterlock {
+    // Static: Alert IDs are global per JVM, so a second interlock (tests) must share it.
+    private static final Alert blockedAlert =
+            new Alert(
+                    "Vision/TagMapBlocked",
+                    "Practice tag map on a real field, or it failed to load: vision fusion and"
+                            + " drive-to-tag are off until the code restarts.",
+                    Alert.Level.HIGH);
+
     private final TagMap map;
     private final BooleanSupplier fmsAttached;
     private boolean tripped = false;
@@ -32,10 +43,16 @@ public final class TagMapInterlock {
         blocked(); // catches a field connection that is already up
     }
 
+    /** True once this interlock has raised the high alert (it stays raised until restart). */
+    boolean alertRaised() {
+        return tripped;
+    }
+
     /** True once tripped. Checks the field connection on every call. */
     public boolean blocked() {
         if (!tripped && map.fusionBlocked(fmsAttached.getAsBoolean())) {
             tripped = true;
+            blockedAlert.set(true); // stays up until restart, like the latch
         }
         return tripped;
     }
