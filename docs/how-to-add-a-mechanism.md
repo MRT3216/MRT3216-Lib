@@ -28,6 +28,11 @@ Wire it in `RobotContainer` with a switch on the robot mode: real hardware uses 
 `owner -> new MechanismIO() {}`. For a quick physics sim with no vendor library, `MechanismIOSim`
 (DC motor model plus PID) implements the same interface.
 
+A go-to-position command (`BenchMechanism.goToCommand`) ends when the mechanism arrives but keeps
+its closed-loop goal, so an arm, elevator or wrist holds its position until another command or
+`stop()` changes it. Only an interrupted command stops the motor. Copy that: a command that cuts
+power on arrival lets a mechanism under gravity fall.
+
 ## What to log
 
 - **Inputs**: `MotorInputs` already holds position, velocity, setpoint, applied volts, stator and
@@ -42,8 +47,8 @@ Wire it in `RobotContainer` with a switch on the robot mode: real hardware uses 
 1. **Decisions as static methods on logged values** (`BenchMechanism.isAtSetpoint(goal, inputs,
    tolerance)`): plain unit tests with a `MotorInputsAutoLogged`.
 2. **A sim run to a setpoint** with `MechanismIOSim`: run `goToCommand`, step `periodic` and the
-   command each loop, assert it finishes within the time and lands inside the tolerance. Also that
-   an interrupted command stops the motor.
+   command each loop, assert it finishes within the time and lands inside the tolerance, and that
+   the goal is still set after it finishes. Also that an interrupted command stops the motor.
 3. **A replay check**: record the inputs of a sim run, then build a second subsystem whose IO only
    plays those inputs back (and ignores commands). Same commands in, the same decisions out. See
    `recordedInputsReplayToTheSameDecisions`. `MotorInputsReplayTest` checks every `MotorInputs`
