@@ -153,6 +153,27 @@ class TagMapInterlockTest {
     }
 
     @Test
+    void visionOnlyWiringSeesAFieldConnectionBetweenMeasurements() {
+        // No guarded button and no periodic call: only vision's per-loop heading read touches the
+        // gate, the way Vision.periodic does.
+        AtomicBoolean fms = new AtomicBoolean(false);
+        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
+        FakeDrive drive = new FakeDrive();
+        VisionConsumer gated = TagMap.gate(drive, interlock::blocked);
+        Matrix<N3, N1> stdDevs = VecBuilder.fill(0.1, 0.1, 1.0);
+
+        gated.getRotation();
+        fms.set(true); // the field connects between two measurements...
+        gated.yawRateRadPerSec();
+        fms.set(false); // ...and drops again before the next one
+        gated.getRotation();
+        gated.addVisionMeasurement(new Pose2d(), 5.0, stdDevs);
+
+        assertTrue(interlock.blocked());
+        assertEquals(List.of(), drive.timestamps, "the practice map never reaches the drive");
+    }
+
+    @Test
     void fieldConnectionAlreadyUpAtConstructionTrips() {
         AtomicBoolean fms = new AtomicBoolean(true);
         TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);

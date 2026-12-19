@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import org.littletonrobotics.junction.Logger;
 import org.wpilib.fields.Field;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -104,19 +105,31 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
     /**
      * Wraps the drive so vision poses are dropped while {@code blocked} is true. Heading and turn
      * rate still come from the drive, so vision's logging and checks keep running.
+     *
+     * <p>{@code blocked} is also called every time vision reads the heading or turn rate, which
+     * {@link Vision} does once per loop, so an interlock wired only through this wrapper still sees
+     * the field connection every loop. Dropped measurements are counted under {@code
+     * Vision/TagMap/DroppedMeasurements}: {@code Vision/Summary/FusedCount} counts what vision
+     * accepted, and this count says how many of those never reached the drive.
      */
     public static VisionConsumer gate(VisionConsumer drive, BooleanSupplier blocked) {
         return new VisionConsumer() {
+            private long dropped = 0;
+
             @Override
             public void addVisionMeasurement(
                     Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
-                if (!blocked.getAsBoolean()) {
+                if (blocked.getAsBoolean()) {
+                    dropped++;
+                    Logger.recordOutput("Vision/TagMap/DroppedMeasurements", dropped);
+                } else {
                     drive.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
                 }
             }
 
             @Override
             public Rotation2d getRotation() {
+                blocked.getAsBoolean(); // polled every loop
                 return drive.getRotation();
             }
 
@@ -127,6 +140,7 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
 
             @Override
             public double yawRateRadPerSec() {
+                blocked.getAsBoolean(); // polled every loop
                 return drive.yawRateRadPerSec();
             }
 
