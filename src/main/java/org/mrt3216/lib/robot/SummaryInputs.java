@@ -18,7 +18,6 @@ final class SummaryInputs implements LoggableInputs {
     boolean eStopped = false;
     boolean enabled = false;
     boolean autonomous = false;
-    boolean lowBatteryAlert = false;
     String matchKey = "";
 
     @Override
@@ -30,7 +29,6 @@ final class SummaryInputs implements LoggableInputs {
         table.put("EStopped", eStopped);
         table.put("Enabled", enabled);
         table.put("Autonomous", autonomous);
-        table.put("LowBatteryAlert", lowBatteryAlert);
         table.put("MatchKey", matchKey);
     }
 
@@ -43,7 +41,6 @@ final class SummaryInputs implements LoggableInputs {
         eStopped = table.get("EStopped", eStopped);
         enabled = table.get("Enabled", enabled);
         autonomous = table.get("Autonomous", autonomous);
-        lowBatteryAlert = table.get("LowBatteryAlert", lowBatteryAlert);
         matchKey = table.get("MatchKey", matchKey);
     }
 }

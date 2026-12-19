@@ -27,7 +27,6 @@ import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.system.RobotController;
-import org.wpilib.system.Timer;
 import org.wpilib.util.Alert;
 
 /**
@@ -44,7 +43,7 @@ public abstract class MrtRobot extends LoggedRobot {
     private final RobotBody body;
     private final LowBatteryMonitor lowBattery;
     private final SystemLoadMonitor systemLoad = new SystemLoadMonitor();
-    private final Timer disabledTimer = new Timer();
+    private double disabledSinceSecs = Double.NaN;
     private final Alert lowBatteryAlert =
             new Alert(
                     "Robot/LowBattery",
@@ -95,7 +94,6 @@ public abstract class MrtRobot extends LoggedRobot {
             RobotIdentity.checkAndAlert(setup.robotName(), setup.expectedSerial(), serial);
         }
         logActiveCommands();
-        disabledTimer.start();
         if (setup.mode() == RobotMode.REAL) {
             summary.setOutput(MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY)), "match.summary.json");
         }
@@ -170,8 +168,11 @@ public abstract class MrtRobot extends LoggedRobot {
         LoggedTracer.record("Commands");
         body.periodic();
         LoggedTracer.record("RobotContainer");
-        updateLowBattery();
-        updateSummary();
+        // The logged timestamp, not the wall clock, so a replay sees the same loop times and hold
+        // times.
+        double nowSecs = Logger.getTimestamp() / 1e6;
+        updateLowBattery(nowSecs);
+        updateSummary(nowSecs);
         systemLoad.update();
     }
 
@@ -184,7 +185,6 @@ public abstract class MrtRobot extends LoggedRobot {
         summaryInputs.eStopped = RobotState.isEStopped();
         summaryInputs.enabled = RobotState.isEnabled();
         summaryInputs.autonomous = RobotState.isAutonomous();
-        summaryInputs.lowBatteryAlert = lowBattery.isOn();
         summaryInputs.matchKey = matchKey();
         Logger.processInputs("Summary/Inputs", summaryInputs);
         // A new FMS match starts with clean counts; the same match (a DS reconnect, auto re-enabled)
@@ -195,16 +195,14 @@ public abstract class MrtRobot extends LoggedRobot {
     }
 
     /** Feeds the robot-level values to the match summary, after the subsystems have reported. */
-    private void updateSummary() {
-        // The logged timestamp, not the wall clock, so a replay sees the same loop times.
-        double nowSecs = Logger.getTimestamp() / 1e6;
+    private void updateSummary(double nowSecs) {
         if (!Double.isNaN(lastLoopSecs)) {
             summary.recordLoopPeriod(nowSecs - lastLoopSecs);
         }
         lastLoopSecs = nowSecs;
         summary.recordBattery(summaryInputs.batteryVolts);
         summary.recordBrownedOut(summaryInputs.brownedOut);
-        summary.recordAlert("Robot/LowBattery", summaryInputs.lowBatteryAlert);
+        summary.recordAlert("Robot/LowBattery", lowBattery.isOn());
         summary.updateDriverStation(
                 summaryInputs.fmsAttached,
                 summaryInputs.dsAttached,
@@ -225,16 +223,30 @@ public abstract class MrtRobot extends LoggedRobot {
                 + MatchState.getReplayNumber();
     }
 
-    private void updateLowBattery() {
-        double voltage = RobotController.getBatteryVoltage();
-        Logger.recordOutput("Battery/Voltage", voltage);
-        boolean enabled = RobotState.isEnabled();
-        // The alert is for a battery that sat disabled, not a sag under load: restart the timer
-        // every loop while enabled, so it measures time since the robot was last enabled.
-        if (enabled) {
-            disabledTimer.restart();
-        }
-        lowBatteryAlert.set(lowBattery.update(enabled, voltage, disabledTimer.get()));
+    record LowBatteryStep(boolean alertOn, double disabledSinceSecs) {}
+
+    static LowBatteryStep updateLowBattery(
+            LowBatteryMonitor monitor,
+            SummaryInputs inputs,
+            double disabledSinceSecs,
+            double nowSecs) {
+        // The alert is for a battery that sat disabled, not a sag under load: reset the start
+        // timestamp while enabled (and on the first loop, so a non-zero log timestamp does not trip
+        // immediately), then measure elapsed disabled time from the logged timestamp.
+        double since =
+                (inputs.enabled || Double.isNaN(disabledSinceSecs)) ? nowSecs : disabledSinceSecs;
+        double secondsDisabled = Math.max(0.0, nowSecs - since);
+        boolean alertOn = monitor.update(inputs.enabled, inputs.batteryVolts, secondsDisabled);
+        return new LowBatteryStep(alertOn, since);
+    }
+
+    private void updateLowBattery(double nowSecs) {
+        LowBatteryStep step =
+                updateLowBattery(lowBattery, summaryInputs, disabledSinceSecs, nowSecs);
+        disabledSinceSecs = step.disabledSinceSecs();
+        Logger.recordOutput("Battery/Voltage", summaryInputs.batteryVolts);
+        Logger.recordOutput("Battery/LowBatteryAlert", step.alertOn());
+        lowBatteryAlert.set(step.alertOn());
     }
 
     @Override
