@@ -25,10 +25,13 @@ import org.wpilib.driverstation.RobotState;
  * </ol>
  *
  * <p>Lifecycle of a goal: {@link #goToCommand} sets a closed-loop goal and keeps it after it
- * finishes, so the mechanism holds there. The hold ends when another command takes the subsystem,
- * when {@link #stop} or {@link #stopCommand} runs, or when the robot is disabled. Disabling clears
- * the goal, so on re-enable the motor stays stopped until a new command sets one; it never jumps
- * back to a goal from before the disable.
+ * finishes, so the mechanism holds there. The hold belongs to the command that owned the
+ * subsystem when the goal was set (the go-to command itself, or a group it runs in). It ends when
+ * another command takes the subsystem, even one that sets no output of its own (a default command
+ * included), when {@link #stop} or {@link #stopCommand} runs, or when the robot is disabled.
+ * Disabling clears the goal, so on re-enable the motor stays stopped until a new command sets one;
+ * it never jumps back to a goal from before the disable. The robot's enabled state comes from the
+ * Driver Station, which AdvantageKit logs and replays, so replay makes the same decisions.
  */
 public class BenchMechanism extends SubsystemBase {
     private final String logName;
@@ -38,6 +41,11 @@ public class BenchMechanism extends SubsystemBase {
 
     private double goalRotations = Double.NaN;
     private boolean atSetpoint = false;
+    /**
+     * The command that owned this subsystem when the goal was set; null when none (a command run
+     * outside the scheduler, as in unit tests). A different owner ends the hold.
+     */
+    private Command goalOwner = null;
 
     /**
      * @param logName log key prefix, e.g. {@code "BenchMechanism"}
@@ -61,6 +69,12 @@ public class BenchMechanism extends SubsystemBase {
 
         // A disabled robot drops any held goal, so re-enabling never resumes a stale one.
         if (RobotState.isDisabled()) {
+            stop();
+        }
+        // Another command took the subsystem after the goal was set: the hold is not its own, so it
+        // ends here even if that command never sets an output.
+        Command owner = getCurrentCommand();
+        if (!Double.isNaN(goalRotations) && owner != null && owner != goalOwner) {
             stop();
         }
 
@@ -97,8 +111,8 @@ public class BenchMechanism extends SubsystemBase {
 
     /**
      * Drives to a position and ends when there. On a normal finish the closed-loop goal stays set,
-     * so the mechanism holds its position until another command, {@link #stop}, {@link
-     * #stopCommand} or a disable changes it. Stops the motor only if interrupted. Zero output is
+     * so the mechanism holds its position until another command takes the subsystem (even one that
+     * sets no output), {@link #stop}, {@link #stopCommand} or a disable ends it. Stops the motor only if interrupted. Zero output is
      * safe for this unloaded bench fixture; a loaded mechanism needs its own safe de-energized
      * state (see docs/how-to-add-a-mechanism.md).
      */
@@ -107,6 +121,9 @@ public class BenchMechanism extends SubsystemBase {
             throw new IllegalArgumentException("goToCommand needs a real position, not NaN");
         }
         return Commands.run(() -> setGoal(rotations), this)
+                // At schedule time, before the next periodic: the scheduler already lists the
+                // command (or the group it runs in) as this subsystem's owner.
+                .beforeStarting(() -> goalOwner = getCurrentCommand())
                 .until(() -> atSetpoint && goalRotations == rotations)
                 .finallyDo(
                         interrupted -> {
@@ -152,6 +169,7 @@ public class BenchMechanism extends SubsystemBase {
      * #stopCommand}, which takes the subsystem first.
      */
     public void stop() {
+        goalOwner = null;
         goalRotations = Double.NaN;
         atSetpoint = false;
         io.stop();

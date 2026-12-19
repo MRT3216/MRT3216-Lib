@@ -33,16 +33,18 @@ Wire it in `RobotContainer` with a switch on the robot mode: real hardware uses 
 A go-to-position command (`BenchMechanism.goToCommand`) ends when the mechanism arrives but keeps
 its closed-loop goal, so the mechanism holds its position. This lifecycle is written and tested for
 the unloaded bench fixture only: an unloaded motor that is safe when it outputs nothing. Because
-the hold outlives the command, a mechanism that copies it needs all four of these:
+the hold outlives the command, a mechanism that copies it needs all five of these:
 
 | Event | What happens | How |
 | --- | --- | --- |
 | The go-to command arrives | The goal stays set; the motor keeps holding it. | The `finallyDo` below does nothing on a normal finish. |
 | The go-to command is interrupted | Goal cleared, motor at zero output. | `finallyDo(interrupted -> { if (interrupted) { stop(); } })`. |
 | Release the hold after the command finished | Goal cleared, motor at zero output. | `stopCommand()` (requires the subsystem, so it also interrupts a running command; use it from bindings) or the public `stop()` (now, without touching commands). |
+| Another command takes the subsystem | Goal cleared, motor at zero output, even if that command (a default command, say) sets no output itself. A group that ran the go-to command still owns the hold while it runs. | `goToCommand` notes the subsystem's owner when it starts (`beforeStarting`); `periodic` calls `stop()` when a held goal's owner is no longer `getCurrentCommand()` and some other command is. |
 | The robot is disabled | Goal cleared every disabled loop. On re-enable the motor stays stopped until a new command sets a goal; it never jumps back to the old one. | `periodic` calls `stop()` when `RobotState.isDisabled()`. |
 
-Another command that requires the subsystem also ends a hold by setting its own goal or output.
+The enabled state comes from the Driver Station, which AdvantageKit logs and replays, so the disable
+rule makes the same decisions in replay.
 
 **A loaded mechanism (arm, elevator, wrist, anything gravity or a spring acts on) is not covered.**
 Zero output clears the command; it does not hold the load. A loaded arm or elevator can fall or
@@ -79,9 +81,13 @@ nothing about what happens when power goes.
      applied volts on the next update. After `stop()` and after a disable, a mechanism moved off the
      old goal stays where it was put.
    - **Re-enable:** no goal and no output until a new command, which then works as before.
+   - **Through the scheduler**, as on the robot: a scheduled `stopCommand()` interrupts a running
+     go-to command and its goal never comes back; disabling during a running command cancels it;
+     another command taking the subsystem ends the hold even when it sets no output.
 4. **A replay check**: record the inputs of a sim run, then build a second subsystem whose IO only
    plays those inputs back (and ignores commands). Same commands in, the same decisions out. See
-   `recordedInputsReplayToTheSameDecisions`. `MotorInputsReplayTest` checks every `MotorInputs`
+   `recordedInputsReplayToTheSameDecisions`, and across a disable and re-enable
+   `recordedInputsReplayToTheSameDecisionsAcrossADisableAndReEnable`. `MotorInputsReplayTest` checks every `MotorInputs`
    field survives the log round trip, including a NaN setpoint.
 
 A real match log is the full proof: replay it through the robot code and compare the logged

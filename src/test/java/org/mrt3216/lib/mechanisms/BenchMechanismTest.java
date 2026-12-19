@@ -10,11 +10,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.command2.Command;
+import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command2.Commands;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.simulation.DriverStationSim;
@@ -41,6 +44,7 @@ class BenchMechanismTest {
 
     @AfterEach
     void disable() {
+        CommandScheduler.getInstance().cancelAll();
         setEnabled(false);
     }
 
@@ -415,5 +419,174 @@ class BenchMechanismTest {
                     replayed.getPositionRotations(),
                     "position, loop " + i);
         }
+    }
+
+    // --- Through the command scheduler, as on the robot (Codex's review of 9fa0651) ---
+
+    /** Runs scheduler loops (subsystem periodic, then commands) until {@code done}, at most LOOPS. */
+    private static void runUntil(BooleanSupplier done) {
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        for (int loops = 0; loops < LOOPS && !done.getAsBoolean(); loops++) {
+            scheduler.run();
+        }
+        assertTrue(done.getAsBoolean(), "did not happen in " + LOOPS + " scheduler loops");
+    }
+
+    private static void runLoops(int loops) {
+        for (int i = 0; i < loops; i++) {
+            CommandScheduler.getInstance().run();
+        }
+    }
+
+    @Test
+    void anotherCommandTakingTheSubsystemEndsTheHoldEvenWithoutOutput() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Command goTo = mechanism.goToCommand(2.0);
+        scheduler.schedule(goTo);
+        runUntil(() -> !scheduler.isScheduled(goTo));
+        assertEquals(2.0, mechanism.getGoalRotations(), "holding after a normal finish");
+
+        // Requires the mechanism, never sets an output (like an empty default command).
+        Command quiet = Commands.run(() -> {}, mechanism);
+        scheduler.schedule(quiet);
+        scheduler.run();
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "the new owner ended the hold");
+        assertFalse(mechanism.atSetpoint());
+        scheduler.run();
+        assertMotorStopped(io, "while the other command owns the subsystem");
+    }
+
+    @Test
+    void theHoldStaysWhileTheGroupThatSetItStillRuns() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        // The group owns the subsystem the whole time, so the hold is its own after the go-to ends.
+        Command group = Commands.sequence(mechanism.goToCommand(2.0), Commands.run(() -> {}));
+        scheduler.schedule(group);
+        runUntil(mechanism::atSetpoint);
+        runLoops(10);
+        assertTrue(scheduler.isScheduled(group));
+        assertEquals(2.0, mechanism.getGoalRotations(), "still holding inside the group");
+        io.resetPosition(1.8);
+        runLoops(LOOPS);
+        assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
+    }
+
+    @Test
+    void scheduledStopCommandInterruptsARunningGoToAndItsGoalNeverComesBack() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Command goTo = mechanism.goToCommand(2.0);
+        scheduler.schedule(goTo);
+        runLoops(5);
+        assertTrue(scheduler.isScheduled(goTo), "still on the way");
+        assertTrue(io.lastAppliedVolts > 0.0, "driving toward the goal");
+
+        scheduler.schedule(mechanism.stopCommand());
+        assertFalse(scheduler.isScheduled(goTo), "stopCommand interrupted the go-to command");
+        for (int i = 0; i < 50; i++) {
+            scheduler.run();
+            assertTrue(Double.isNaN(mechanism.getGoalRotations()), "goal reasserted at loop " + i);
+        }
+        assertMotorStopped(io, "after the scheduled stop");
+    }
+
+    @Test
+    void disablingDuringARunningGoToStopsItAndReEnableDoesNotResumeIt() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Command goTo = mechanism.goToCommand(2.0);
+        scheduler.schedule(goTo);
+        runLoops(5);
+        assertTrue(scheduler.isScheduled(goTo));
+
+        setEnabled(false);
+        scheduler.run();
+        assertFalse(scheduler.isScheduled(goTo), "the scheduler cancels it when disabled");
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()), "disable cleared the goal");
+        scheduler.run();
+        assertMotorStopped(io, "while disabled");
+
+        setEnabled(true);
+        for (int i = 0; i < 50; i++) {
+            scheduler.run();
+            assertTrue(Double.isNaN(mechanism.getGoalRotations()), "resumed a goal at loop " + i);
+        }
+        assertMotorStopped(io, "after re-enable, with no new command");
+    }
+
+    /**
+     * One scripted run, the same live and in replay: a go-to command that finishes and holds, a
+     * disable, a re-enable, then a new go-to command. {@code afterLoop} runs after every loop.
+     */
+    private static void disableScenario(BenchMechanism mechanism, Runnable afterLoop) {
+        Command first = mechanism.goToCommand(2.0);
+        first.initialize();
+        for (int i = 0; i < LOOPS && !first.isFinished(); i++) {
+            loop(mechanism, first);
+            afterLoop.run();
+        }
+        first.end(false);
+        for (int i = 0; i < 10; i++) { // holding
+            mechanism.periodic();
+            afterLoop.run();
+        }
+        setEnabled(false);
+        for (int i = 0; i < 10; i++) { // disabled
+            mechanism.periodic();
+            afterLoop.run();
+        }
+        setEnabled(true);
+        for (int i = 0; i < 10; i++) { // re-enabled, no goal yet
+            mechanism.periodic();
+            afterLoop.run();
+        }
+        Command second = mechanism.goToCommand(1.0);
+        second.initialize();
+        for (int i = 0; i < LOOPS && !second.isFinished(); i++) {
+            loop(mechanism, second);
+            afterLoop.run();
+        }
+        second.end(false);
+    }
+
+    @Test
+    void recordedInputsReplayToTheSameDecisionsAcrossADisableAndReEnable() {
+        // Record: the sim run. The enabled state is the Driver Station's, which AdvantageKit logs and
+        // replays; the scenario sets it the same way both times.
+        BenchMechanism live = simMechanism();
+        List<MotorInputsAutoLogged> recordedInputs = new ArrayList<>();
+        List<Boolean> recordedAtSetpoint = new ArrayList<>();
+        List<Double> recordedGoal = new ArrayList<>();
+        disableScenario(
+                live,
+                () -> {
+                    MotorInputsAutoLogged snapshot = new MotorInputsAutoLogged();
+                    snapshot.positionRotations = live.getPositionRotations();
+                    recordedInputs.add(snapshot);
+                    recordedAtSetpoint.add(live.atSetpoint());
+                    recordedGoal.add(live.getGoalRotations());
+                });
+        assertTrue(recordedGoal.contains(2.0), "the recording held the first goal");
+        assertTrue(recordedGoal.stream().anyMatch(g -> Double.isNaN(g)), "the disable cleared it");
+        assertEquals(1.0, recordedGoal.get(recordedGoal.size() - 1), "the new goal after re-enable");
+
+        // Replay: no hardware, the same script, only the recorded inputs.
+        BenchMechanism replayed =
+                new BenchMechanism("Test/BenchReplay", owner -> new ReplayIO(recordedInputs), TOLERANCE);
+        int[] loop = {0};
+        disableScenario(
+                replayed,
+                () -> {
+                    int i = loop[0]++;
+                    assertEquals(recordedAtSetpoint.get(i), replayed.atSetpoint(), "atSetpoint, loop " + i);
+                    assertEquals(recordedGoal.get(i), replayed.getGoalRotations(), "goal, loop " + i);
+                });
+        assertEquals(recordedInputs.size(), loop[0], "the replay ran the same loops");
     }
 }
