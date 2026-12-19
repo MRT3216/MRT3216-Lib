@@ -39,6 +39,12 @@ public final class TagApproach {
             double approachDistanceMeters,
             double robotLengthMeters,
             double robotWidthMeters) {
+        if (!(maxTagDistanceMeters >= 0.0)
+                || !(approachDistanceMeters >= 0.0 && Double.isFinite(approachDistanceMeters))
+                || !(robotLengthMeters > 0.0 && Double.isFinite(robotLengthMeters))
+                || !(robotWidthMeters > 0.0 && Double.isFinite(robotWidthMeters))) {
+            return Optional.empty(); // NaN, negative or non-finite settings never produce a target
+        }
         FieldTag nearest = null;
         double nearestDistance = Double.POSITIVE_INFINITY;
         for (FieldTag tag : field.getTags()) {

@@ -15,6 +15,11 @@ import org.wpilib.fields.Field;
  * until the code restarts, so a dropped field connection mid-match cannot turn the practice map
  * back on. While tripped, vision poses are dropped ({@link TagMap#gate}) and commands that drive to
  * a tag from the map are disabled.
+ *
+ * <p>The interlock only sees the field connection when {@link #blocked} runs. A trigger from
+ * {@link #guard} calls it on every event-loop pass; a robot that only uses {@link TagMap#gate}
+ * must also call {@code blocked()} once per loop (for example from {@code robotPeriodic}), and is
+ * the one that raises the high alert when it returns true.
  */
 public final class TagMapInterlock {
     private final TagMap map;

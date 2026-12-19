@@ -90,6 +90,29 @@ class TagApproachTest {
                 field, new Pose2d(8.0, 0.5, Rotation2d.fromDegrees(90.0)), 1.2, 0.84));
     }
 
+    @Test
+    void footprintCheckHandlesDiagonalCorners() {
+        // A 1.2 x 0.84 robot at 45 degrees reaches (1.2 + 0.84) / 2 / sqrt(2) = 0.721 m sideways:
+        // it fits 0.75 m from the wall but not 0.70 m.
+        Field field = field();
+        Rotation2d diagonal = Rotation2d.fromDegrees(45.0);
+        assertTrue(TagApproach.footprintInsideField(field, new Pose2d(8.0, 0.75, diagonal), 1.2, 0.84));
+        assertFalse(TagApproach.footprintInsideField(field, new Pose2d(8.0, 0.70, diagonal), 1.2, 0.84));
+    }
+
+    @Test
+    void invalidSettingsNeverProduceATarget() {
+        Field field = field(new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)));
+        Pose2d robot = new Pose2d(7.0, 4.0, Rotation2d.ZERO);
+        double nan = Double.NaN;
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, SIZE, SIZE).isPresent());
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, nan, 1.0, SIZE, SIZE).isEmpty());
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, nan, SIZE, SIZE).isEmpty());
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, -1.0, SIZE, SIZE).isEmpty());
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 0.0, SIZE).isEmpty());
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, SIZE, nan).isEmpty());
+    }
+
     // X-button binding, run through the command scheduler the way RobotContainer binds it.
 
     private static final TagMap PRACTICE =
@@ -187,6 +210,27 @@ class TagApproachTest {
         int afterRelease = driveTargets.size();
         scheduler.run();
         assertEquals(afterRelease, driveTargets.size(), "the approach stopped");
+    }
+
+    @Test
+    void aSecondPressChoosesAFreshTargetExactlyOnce() {
+        CommandScheduler scheduler = bind();
+        Pose2d first = new Pose2d(4.0, 4.0, Rotation2d.PI);
+        Pose2d second = new Pose2d(9.0, 2.0, Rotation2d.ZERO);
+        nextTarget.set(Optional.of(first));
+        xHeld.set(true);
+        scheduler.run();
+        scheduler.run();
+        xHeld.set(false);
+        scheduler.run();
+        scheduler.run();
+        nextTarget.set(Optional.of(second));
+        xHeld.set(true);
+        for (int i = 0; i < 4; i++) {
+            scheduler.run();
+        }
+        assertEquals(2, targetCalls.get(), "one choice per press");
+        assertEquals(second, driveTargets.get(driveTargets.size() - 1));
     }
 
     @Test

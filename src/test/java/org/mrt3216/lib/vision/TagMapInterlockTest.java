@@ -154,7 +154,9 @@ class TagMapInterlockTest {
 
     @Test
     void fieldConnectionAlreadyUpAtConstructionTrips() {
-        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, () -> true);
+        AtomicBoolean fms = new AtomicBoolean(true);
+        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
+        fms.set(false); // dropped right after construction, before anyone called blocked()
         assertTrue(interlock.blocked());
     }
 
