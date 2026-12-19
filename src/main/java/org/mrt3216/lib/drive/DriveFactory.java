@@ -26,55 +26,113 @@ import org.wpilib.math.system.DCMotor;
 public final class DriveFactory {
     private DriveFactory() {}
 
+    /** Creates the pieces of a drive; one implementation per mode. */
+    interface Parts {
+        GyroIO gyro(SwerveConfig config);
+
+        CanBusIO canBus(SwerveConfig config);
+
+        ModuleIO module(
+                SwerveConfig config,
+                SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+                        constants);
+    }
+
     /**
      * Builds the drive for {@code mode}.
      *
      * @param mode where the code is running
      * @param config this robot's drivetrain description
      * @param simSteerMotor steer motor model for the sim modules (the drive motor model comes from
-     *     {@link SwerveConfig#driveMotor()}); ignored outside sim
+     *     {@link SwerveConfig#driveMotor()}); ignored outside sim, so replay may pass null
      */
     public static SwerveDrive create(RobotMode mode, SwerveConfig config, DCMotor simSteerMotor) {
-        return new SwerveDrive(
-                config,
-                gyroIO(mode, config),
-                canBusIO(mode, config),
-                moduleIO(mode, config, config.frontLeft(), simSteerMotor),
-                moduleIO(mode, config, config.frontRight(), simSteerMotor),
-                moduleIO(mode, config, config.backLeft(), simSteerMotor),
-                moduleIO(mode, config, config.backRight(), simSteerMotor));
+        return build(config, parts(mode, simSteerMotor));
     }
 
-    /** The gyro IO for {@code mode}: the Pigeon 2 on a robot, a no-op in sim and replay. */
-    static GyroIO gyroIO(RobotMode mode, SwerveConfig config) {
-        return switch (mode) {
-            case REAL -> new GyroIOPigeon2(config);
-            case SIM, REPLAY -> new GyroIO() {};
-        };
+    /** Assembles the drive from {@code parts}: the modules in the order FL, FR, BL, BR. */
+    static SwerveDrive build(SwerveConfig config, Parts parts) {
+        GyroIO gyro = parts.gyro(config);
+        CanBusIO canBus = parts.canBus(config);
+        ModuleIO fl = parts.module(config, config.frontLeft());
+        ModuleIO fr = parts.module(config, config.frontRight());
+        ModuleIO bl = parts.module(config, config.backLeft());
+        ModuleIO br = parts.module(config, config.backRight());
+        return new SwerveDrive(config, gyro, canBus, fl, fr, bl, br);
     }
 
-    /**
-     * The CAN bus health source for {@code mode}: {@link CanBusIOPhoenix} on a robot (so {@code
-     * Drive/CanBus/*} is logged), a no-op in sim and replay.
-     */
-    static CanBusIO canBusIO(RobotMode mode, SwerveConfig config) {
+    /** The parts for {@code mode}. */
+    static Parts parts(RobotMode mode, DCMotor simSteerMotor) {
         return switch (mode) {
-            case REAL -> new CanBusIOPhoenix(config.canBus());
-            case SIM, REPLAY -> new CanBusIO() {};
-        };
-    }
+            case REAL ->
+                    new Parts() {
+                        @Override
+                        public GyroIO gyro(SwerveConfig config) {
+                            return new GyroIOPigeon2(config);
+                        }
 
-    /** The module IO for one module in {@code mode}. */
-    static ModuleIO moduleIO(
-            RobotMode mode,
-            SwerveConfig config,
-            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
-                    constants,
-            DCMotor simSteerMotor) {
-        return switch (mode) {
-            case REAL -> new ModuleIOTalonFX(config, constants);
-            case SIM -> new ModuleIOSim(constants, config.driveMotor(), simSteerMotor);
-            case REPLAY -> new ModuleIO() {};
+                        @Override
+                        public CanBusIO canBus(SwerveConfig config) {
+                            return new CanBusIOPhoenix(config.canBus());
+                        }
+
+                        @Override
+                        public ModuleIO module(
+                                SwerveConfig config,
+                                SwerveModuleConstants<
+                                                TalonFXConfiguration,
+                                                TalonFXConfiguration,
+                                                CANcoderConfiguration>
+                                        constants) {
+                            return new ModuleIOTalonFX(config, constants);
+                        }
+                    };
+            case SIM ->
+                    new Parts() {
+                        @Override
+                        public GyroIO gyro(SwerveConfig config) {
+                            return new GyroIO() {};
+                        }
+
+                        @Override
+                        public CanBusIO canBus(SwerveConfig config) {
+                            return new CanBusIO() {};
+                        }
+
+                        @Override
+                        public ModuleIO module(
+                                SwerveConfig config,
+                                SwerveModuleConstants<
+                                                TalonFXConfiguration,
+                                                TalonFXConfiguration,
+                                                CANcoderConfiguration>
+                                        constants) {
+                            return new ModuleIOSim(constants, config.driveMotor(), simSteerMotor);
+                        }
+                    };
+            case REPLAY ->
+                    new Parts() {
+                        @Override
+                        public GyroIO gyro(SwerveConfig config) {
+                            return new GyroIO() {};
+                        }
+
+                        @Override
+                        public CanBusIO canBus(SwerveConfig config) {
+                            return new CanBusIO() {};
+                        }
+
+                        @Override
+                        public ModuleIO module(
+                                SwerveConfig config,
+                                SwerveModuleConstants<
+                                                TalonFXConfiguration,
+                                                TalonFXConfiguration,
+                                                CANcoderConfiguration>
+                                        constants) {
+                            return new ModuleIO() {};
+                        }
+                    };
         };
     }
 }

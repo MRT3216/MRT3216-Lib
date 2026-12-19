@@ -4,6 +4,9 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
@@ -11,10 +14,13 @@ import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.junit.jupiter.api.BeforeAll;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.robot.RobotMode;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.system.DCMotor;
 
 /**
@@ -45,8 +51,12 @@ class DriveFactoryTest {
     }
 
     private static SwerveConfig config() {
+        return config(MOTOR);
+    }
+
+    private static SwerveConfig config(DCMotor driveMotor) {
         return new SwerveConfig(
-                null, 0, null, at(0.3, 0.3), at(0.3, -0.3), at(-0.3, 0.3), at(-0.3, -0.3), 4.0, 250.0, true, 50.0, 5.0, 1.5, MOTOR, null, null);
+                null, 0, null, at(0.3, 0.3), at(0.3, -0.3), at(-0.3, 0.3), at(-0.3, -0.3), 4.0, 250.0, true, 50.0, 5.0, 1.5, driveMotor, null, null);
     }
 
     @BeforeAll
@@ -54,51 +64,121 @@ class DriveFactoryTest {
         HAL.initialize();
     }
 
-    @Test
-    void simBuildsSimModules() {
-        ModuleIO io = DriveFactory.moduleIO(RobotMode.SIM, config(), module(), MOTOR);
-        assertInstanceOf(ModuleIOSim.class, io);
+    /** Records what {@code build} asks for, so the wiring can be checked without hardware. */
+    private static final class RecordingParts implements DriveFactory.Parts {
+        final GyroIO gyro = new GyroIO() {};
+        final CanBusIO canBus = new CanBusIO() {};
+        final List<SwerveConfig> gyroConfigs = new ArrayList<>();
+        final List<SwerveConfig> canBusConfigs = new ArrayList<>();
+        final List<SwerveConfig> moduleConfigs = new ArrayList<>();
+        final List<SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>>
+                moduleConstants = new ArrayList<>();
+
+        @Override
+        public GyroIO gyro(SwerveConfig config) {
+            gyroConfigs.add(config);
+            return gyro;
+        }
+
+        @Override
+        public CanBusIO canBus(SwerveConfig config) {
+            canBusConfigs.add(config);
+            return canBus;
+        }
+
+        @Override
+        public ModuleIO module(
+                SwerveConfig config,
+                SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+                        constants) {
+            moduleConfigs.add(config);
+            moduleConstants.add(constants);
+            return new ModuleIO() {};
+        }
     }
 
     @Test
-    void replayModuleIOIsInert() {
-        ModuleIO io = DriveFactory.moduleIO(RobotMode.REPLAY, config(), module(), null);
-        assertEquals(0, io.getClass().getDeclaredMethods().length);
+    void buildAsksForOneGyroOneCanBusAndFourModulesInCornerOrder() {
+        SwerveConfig config = config();
+        RecordingParts parts = new RecordingParts();
+        SwerveDrive drive = DriveFactory.build(config, parts);
+        try {
+            assertEquals(1, parts.gyroConfigs.size());
+            assertSame(config, parts.gyroConfigs.get(0));
+            assertEquals(1, parts.canBusConfigs.size());
+            assertSame(config, parts.canBusConfigs.get(0));
+            assertEquals(4, parts.moduleConstants.size());
+            assertSame(config.frontLeft(), parts.moduleConstants.get(0));
+            assertSame(config.frontRight(), parts.moduleConstants.get(1));
+            assertSame(config.backLeft(), parts.moduleConstants.get(2));
+            assertSame(config.backRight(), parts.moduleConstants.get(3));
+            parts.moduleConfigs.forEach(c -> assertSame(config, c));
+        } finally {
+            CommandScheduler.getInstance().unregisterSubsystem(drive);
+        }
+    }
+
+    @Test
+    void realModeUsesTheHardwareClasses() {
+        // Constructing them needs CAN devices, so check the CAN logger (which does not) and that the
+        // real parts are a different set from the sim and replay ones.
+        DriveFactory.Parts real = DriveFactory.parts(RobotMode.REAL, null);
+        assertTrue(real.canBus(config()) instanceof CanBusIOPhoenix);
+        for (RobotMode mode : new RobotMode[] {RobotMode.SIM, RobotMode.REPLAY}) {
+            DriveFactory.Parts parts = DriveFactory.parts(mode, MOTOR);
+            assertEquals(0, parts.canBus(config()).getClass().getDeclaredMethods().length);
+            assertEquals(0, parts.gyro(config()).getClass().getDeclaredMethods().length);
+        }
+    }
+
+    @Test
+    void simModulesUseTheConfigDriveMotorAndTheGivenSteerMotor() {
+        double drive1 = driveSpeedAfterOneStep(DCMotor.getKrakenX60Foc(1), DCMotor.getKrakenX60Foc(1));
+        double drive2 = driveSpeedAfterOneStep(DCMotor.getNEO(1), DCMotor.getKrakenX60Foc(1));
+        assertNotEquals(drive1, drive2, 1e-6);
+        double steer1 = steerSpeedAfterOneStep(DCMotor.getKrakenX60Foc(1), DCMotor.getKrakenX60Foc(1));
+        double steer2 = steerSpeedAfterOneStep(DCMotor.getKrakenX60Foc(1), DCMotor.getNEO(1));
+        assertNotEquals(steer1, steer2, 1e-6);
+    }
+
+    private static double driveSpeedAfterOneStep(DCMotor driveMotor, DCMotor steerMotor) {
+        ModuleIO io = simModule(driveMotor, steerMotor);
+        io.setDriveOpenLoop(6.0);
         ModuleIO.ModuleIOInputs inputs = new ModuleIO.ModuleIOInputs();
         io.updateInputs(inputs);
-        assertFalse(inputs.driveConnected);
-        assertFalse(inputs.turnConnected);
+        return inputs.driveVelocityRadPerSec;
+    }
+
+    private static double steerSpeedAfterOneStep(DCMotor driveMotor, DCMotor steerMotor) {
+        ModuleIO io = simModule(driveMotor, steerMotor);
+        io.setTurnOpenLoop(6.0);
+        ModuleIO.ModuleIOInputs inputs = new ModuleIO.ModuleIOInputs();
+        io.updateInputs(inputs);
+        return inputs.turnVelocityRadPerSec;
+    }
+
+    private static ModuleIO simModule(DCMotor driveMotor, DCMotor steerMotor) {
+        SwerveConfig config = config(driveMotor);
+        return DriveFactory.parts(RobotMode.SIM, steerMotor).module(config, config.frontLeft());
     }
 
     @Test
-    void simAndReplayGyroAreInert() {
+    void createdSimDriveMovesAndReplayDriveStaysStill() {
         for (RobotMode mode : new RobotMode[] {RobotMode.SIM, RobotMode.REPLAY}) {
-            GyroIO gyro = DriveFactory.gyroIO(mode, config());
-            assertEquals(0, gyro.getClass().getDeclaredMethods().length);
-            GyroIO.GyroIOInputs inputs = new GyroIO.GyroIOInputs();
-            gyro.updateInputs(inputs);
-            assertFalse(inputs.connected);
-        }
-    }
-
-    @Test
-    void canBusLoggingIsOnlyForRealRobots() {
-        assertInstanceOf(CanBusIOPhoenix.class, DriveFactory.canBusIO(RobotMode.REAL, config()));
-        for (RobotMode mode : new RobotMode[] {RobotMode.SIM, RobotMode.REPLAY}) {
-            assertEquals(
-                    0, DriveFactory.canBusIO(mode, config()).getClass().getDeclaredMethods().length);
-        }
-    }
-
-    @Test
-    void createBuildsADriveInSimAndReplay() {
-        // Replay needs no steer motor model: it is ignored outside sim.
-        for (RobotMode mode : new RobotMode[] {RobotMode.SIM, RobotMode.REPLAY}) {
+            // Replay needs no steer motor model: it is ignored outside sim.
             SwerveDrive drive =
                     DriveFactory.create(mode, config(), mode == RobotMode.SIM ? MOTOR : null);
             try {
-                drive.periodic();
-                assertEquals(0.0, drive.getPose().getX(), 1e-9);
+                for (int i = 0; i < 25; i++) {
+                    drive.runVelocity(new ChassisVelocities(1.0, 0.0, 0.0));
+                    drive.periodic();
+                }
+                double travelled = Math.abs(drive.getModulePositions()[0].distance);
+                if (mode == RobotMode.SIM) {
+                    assertTrue(travelled > 0.01, "sim wheels should turn, moved " + travelled);
+                } else {
+                    assertEquals(0.0, travelled, 1e-9);
+                }
             } finally {
                 CommandScheduler.getInstance().unregisterSubsystem(drive);
             }
