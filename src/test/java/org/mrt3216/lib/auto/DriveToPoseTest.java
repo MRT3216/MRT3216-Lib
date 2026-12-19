@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -763,5 +764,74 @@ class DriveToPoseTest {
         assertNotNull(drive.lastCommand);
         assertEquals(3, drive.runVelocityCalls);
         assertEquals(0, drive.stopCalls);
+    }
+
+    /** Only the two translation limits change; each other component is compared by name. */
+    @Test
+    void withTranslationLimitsChangesOnlyTheTwoTranslationLimits() {
+        DriveToPose.Config d = DriveToPose.Config.defaults();
+        DriveToPose.Config c = d.withTranslationLimits(1.0, 1.5);
+
+        assertEquals(1.0, c.driveMaxVelocity());
+        assertEquals(1.5, c.driveMaxAcceleration());
+        assertEquals(d.driveKp(), c.driveKp());
+        assertEquals(d.driveKd(), c.driveKd());
+        assertEquals(d.thetaKp(), c.thetaKp());
+        assertEquals(d.thetaKd(), c.thetaKd());
+        assertEquals(d.thetaMaxVelocity(), c.thetaMaxVelocity());
+        assertEquals(d.thetaMaxAcceleration(), c.thetaMaxAcceleration());
+        assertEquals(d.positionToleranceMeters(), c.positionToleranceMeters());
+        assertEquals(d.angleToleranceRad(), c.angleToleranceRad());
+        assertEquals(d.ffMinRadiusMeters(), c.ffMinRadiusMeters());
+        assertEquals(d.ffMaxRadiusMeters(), c.ffMaxRadiusMeters());
+        assertEquals(d.thetaFfMinErrorRad(), c.thetaFfMinErrorRad());
+        assertEquals(d.thetaFfMaxErrorRad(), c.thetaFfMaxErrorRad());
+        assertEquals(d.retargetThresholdMeters(), c.retargetThresholdMeters());
+        assertEquals(d.finishSpeedToleranceMps(), c.finishSpeedToleranceMps());
+        assertEquals(d.finishOmegaToleranceRadPerSec(), c.finishOmegaToleranceRadPerSec());
+    }
+
+    /** A config whose 17 values are all different from each other and from defaults(). */
+    private static DriveToPose.Config distinctConfig() {
+        return new DriveToPose.Config(
+                1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7);
+    }
+
+    @Test
+    void withTranslationLimitsCopiesEveryOtherValueFromTheReceiverAndLeavesItAlone() {
+        DriveToPose.Config o = distinctConfig();
+        DriveToPose.Config c = o.withTranslationLimits(0.5, 0.7);
+
+        assertEquals(0.5, c.driveMaxVelocity());
+        assertEquals(0.7, c.driveMaxAcceleration());
+        assertEquals(o.driveKp(), c.driveKp());
+        assertEquals(o.driveKd(), c.driveKd());
+        assertEquals(o.thetaKp(), c.thetaKp());
+        assertEquals(o.thetaKd(), c.thetaKd());
+        assertEquals(o.thetaMaxVelocity(), c.thetaMaxVelocity());
+        assertEquals(o.thetaMaxAcceleration(), c.thetaMaxAcceleration());
+        assertEquals(o.positionToleranceMeters(), c.positionToleranceMeters());
+        assertEquals(o.angleToleranceRad(), c.angleToleranceRad());
+        assertEquals(o.ffMinRadiusMeters(), c.ffMinRadiusMeters());
+        assertEquals(o.ffMaxRadiusMeters(), c.ffMaxRadiusMeters());
+        assertEquals(o.thetaFfMinErrorRad(), c.thetaFfMinErrorRad());
+        assertEquals(o.thetaFfMaxErrorRad(), c.thetaFfMaxErrorRad());
+        assertEquals(o.retargetThresholdMeters(), c.retargetThresholdMeters());
+        assertEquals(o.finishSpeedToleranceMps(), c.finishSpeedToleranceMps());
+        assertEquals(o.finishOmegaToleranceRadPerSec(), c.finishOmegaToleranceRadPerSec());
+
+        assertEquals(1.3, o.driveMaxVelocity(), "the receiver's own limits are unchanged");
+        assertEquals(1.4, o.driveMaxAcceleration(), "the receiver's own limits are unchanged");
+    }
+
+    @Test
+    void withTranslationLimitsRejectsLimitsThatAreNotFiniteAndAboveZero() {
+        DriveToPose.Config d = distinctConfig();
+        double inf = Double.POSITIVE_INFINITY;
+        double[] bad = {0.0, -1.0, Double.NaN, inf, Double.NEGATIVE_INFINITY};
+        for (double value : bad) {
+            assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(value, 1.0));
+            assertThrows(IllegalArgumentException.class, () -> d.withTranslationLimits(1.0, value));
+        }
     }
 }
