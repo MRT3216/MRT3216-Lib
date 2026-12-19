@@ -20,14 +20,7 @@ repo's settings are in `agent-workflow.json`. Project specifics:
 - Vendor library bumps start here; each robot then copies the same JSON into its `vendordeps/`.
   All vendor libraries move to a newer WPILib alpha together.
 - A change here reaches a robot only when that robot moves its `lib` pointer, in its own PR.
-- Reviews: docs-only PRs get none. Other PRs follow the shared block: the dispatch PC posts the
-  `agent-workflow/review` check and a cloud thread waits for it instead of reviewing its own work
-  (`npm run review` is for a local session before pushing). Label a PR `high-risk` (or put
-  `Tier: high-risk` in its body) for drive control, motor output and
-  current limits, the odometry thread, and vision pose fusion (`VisionProcessor`).
-- **In the cloud**, don't run `./gradlew build` (the WPILib and Maven hosts are blocked): write "Build: not run in cloud; GitHub Actions CI is the check" in the PR body. No submodule here.
-- **Autos changes** (PathPlanner paths, auto commands) get a `Tier: high-risk` line in the PR body; the merge gate has no autos paths, so nothing else stops them.
-- **Reviews:** a new Instinct Verdict naming the head SHA is needed after any re-push.
+- **Cloud runs, reviews, high-risk tiers and autos changes:** `docs/agent-cloud.md` (read it before a cloud thread builds, reviews or merges).
 
 <!-- agent-workflow:begin -->
 ## Multi-agent workflow (shared; do not edit here)
