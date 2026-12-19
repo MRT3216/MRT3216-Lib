@@ -42,9 +42,26 @@ class BenchMechanismTest {
         setEnabled(true);
     }
 
+    /**
+     * Every mechanism a test made. A subsystem registers itself with the scheduler, so one left
+     * registered would run its periodic in a later test's scheduler loop (a replay IO then reads past
+     * its recording).
+     */
+    private static final List<BenchMechanism> CREATED = new ArrayList<>();
+
+    private static BenchMechanism track(BenchMechanism mechanism) {
+        CREATED.add(mechanism);
+        return mechanism;
+    }
+
     @AfterEach
     void disable() {
-        CommandScheduler.getInstance().cancelAll();
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        scheduler.cancelAll();
+        for (BenchMechanism mechanism : CREATED) {
+            scheduler.unregisterSubsystem(mechanism);
+        }
+        CREATED.clear();
         setEnabled(false);
     }
 
@@ -58,11 +75,11 @@ class BenchMechanismTest {
     }
 
     private static BenchMechanism simMechanism() {
-        return new BenchMechanism("Test/Bench", owner -> newSimIO(), TOLERANCE);
+        return track(new BenchMechanism("Test/Bench", owner -> newSimIO(), TOLERANCE));
     }
 
     private static BenchMechanism simMechanism(SpyIO io) {
-        return new BenchMechanism("Test/Bench", owner -> io, TOLERANCE);
+        return track(new BenchMechanism("Test/Bench", owner -> io, TOLERANCE));
     }
 
     /**
@@ -407,7 +424,7 @@ class BenchMechanismTest {
 
         // Replay: a mechanism with no hardware, the same commands, only the recorded inputs.
         BenchMechanism replayed =
-                new BenchMechanism("Test/BenchReplay", owner -> new ReplayIO(recordedInputs), TOLERANCE);
+                track(new BenchMechanism("Test/BenchReplay", owner -> new ReplayIO(recordedInputs), TOLERANCE));
         Command replayCommand = replayed.goToCommand(2.0);
         replayCommand.initialize();
         for (int i = 0; i < 100; i++) {
@@ -578,7 +595,7 @@ class BenchMechanismTest {
 
         // Replay: no hardware, the same script, only the recorded inputs.
         BenchMechanism replayed =
-                new BenchMechanism("Test/BenchReplay", owner -> new ReplayIO(recordedInputs), TOLERANCE);
+                track(new BenchMechanism("Test/BenchReplay", owner -> new ReplayIO(recordedInputs), TOLERANCE));
         int[] loop = {0};
         disableScenario(
                 replayed,
