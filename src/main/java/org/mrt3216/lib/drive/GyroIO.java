@@ -12,6 +12,7 @@ import org.wpilib.math.geometry.Rotation2d;
 public interface GyroIO {
     @AutoLog
     class GyroIOInputs {
+        /** Whether the gyro is reachable, debounced so one late frame does not clear it. */
         public boolean connected = false;
         public Rotation2d yawPosition = Rotation2d.ZERO;
         public double yawVelocityRadPerSec = 0.0;
@@ -23,6 +24,10 @@ public interface GyroIO {
         /** Robot-frame acceleration (X forward, Y left), m/s^2, sampled at a low rate. */
         public double accelXMetersPerSecSq = 0.0;
         public double accelYMetersPerSecSq = 0.0;
+        /**
+         * Yaw samples for odometry. The drive uses every sample here even when {@link #connected} is
+         * false, so an implementation must leave these empty when the yaw is stale.
+         */
         public double[] odometryYawTimestamps = new double[] {};
         public Rotation2d[] odometryYawPositions = new Rotation2d[] {};
         /** True when the collision readings below are fresh and valid. */

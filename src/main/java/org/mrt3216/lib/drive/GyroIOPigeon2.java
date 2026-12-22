@@ -11,6 +11,7 @@ import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
 import java.util.Queue;
 import org.mrt3216.lib.util.PhoenixUtil;
+import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.util.Units;
 import org.wpilib.units.measure.Angle;
@@ -38,6 +39,7 @@ public class GyroIOPigeon2 implements GyroIO {
     private final StatusSignal<Double> collisionGravityZ;
     private final Queue<Double> yawPositionQueue;
     private final Queue<Double> yawTimestampQueue;
+    private final Debouncer connectedDebounce = newConnectedDebouncer();
 
     public GyroIOPigeon2(SwerveConfig config) {
         pigeon = new Pigeon2(config.pigeonId(), config.canBus());
@@ -88,9 +90,17 @@ public class GyroIOPigeon2 implements GyroIO {
         yawPositionQueue = odometryThread.registerSignal(yaw.clone());
     }
 
+    /** One late frame is not a disconnect: the same 0.5 s falling debounce the modules use. */
+    static Debouncer newConnectedDebouncer() {
+        return new Debouncer(0.5, Debouncer.DebounceType.FALLING);
+    }
+
     @Override
     public void updateInputs(GyroIOInputs inputs) {
-        inputs.connected = BaseStatusSignal.refreshAll(yaw, yawVelocity).isOK();
+        inputs.connected =
+                connectedDebounce.calculate(BaseStatusSignal.refreshAll(yaw, yawVelocity).isOK());
+        // Not debounced, and yaw only: a late yawVelocity frame does not spoil the yaw samples.
+        boolean yawOk = yaw.getStatus().isOK();
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
         // Mount-check signals: their status does not decide whether the gyro is connected.
@@ -122,6 +132,12 @@ public class GyroIOPigeon2 implements GyroIO {
         inputs.gravityYG = collisionGravityY.getValueAsDouble();
         inputs.gravityZG = collisionGravityZ.getValueAsDouble();
 
+        // The odometry thread keeps queueing the last yaw it saw after the Pigeon goes silent. Drop
+        // those samples, so the drive integrates heading from the wheels instead of freezing it.
+        if (!yawOk) {
+            yawTimestampQueue.clear();
+            yawPositionQueue.clear();
+        }
         inputs.odometryYawTimestamps =
                 yawTimestampQueue.stream().mapToDouble((Double value) -> value).toArray();
         inputs.odometryYawPositions =
