@@ -5,14 +5,16 @@ package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.ArrayDeque;
+import java.util.Queue;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.util.MatchSummary;
-import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 
@@ -141,64 +143,83 @@ class SwerveDrivePeriodicTest {
         gyro.connected = true;
     }
 
-    /** One loop with {@code connected} false but good yaw samples: heading stays on the gyro. */
+    /**
+     * One late yaw velocity frame, through the Pigeon's own status filter: heading stays on the gyro
+     * and no disconnect is counted. An outage longer than the debounce is counted.
+     */
     @Test
-    void gyroBlipKeepsGyroHeading() {
-        flush();
-        gyro.connected = false;
-        // The gyro turns while the wheels roll straight, so only the gyro can supply this heading.
-        turnGyroWhileDrivingStraight(0.1, 0.2);
-        gyro.connected = true;
-        assertEquals(0.2, drive.getRotation().getRadians(), EPS);
-        assertEquals(0.2, drive.getGyroRotation().getRadians(), EPS);
+    void lateGyroFrameKeepsGyroHeadingAndCountsNoDisconnect() {
+        try (FakeMathClock mathClock = new FakeMathClock()) {
+            LateFrameGyroIO lateGyro = new LateFrameGyroIO();
+            SwerveDrive lateDrive =
+                    new SwerveDrive(config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
+            straightLoop(lateDrive);
+            String before = canDisconnects();
 
-        turnGyroWhileDrivingStraight(0.3, 0.4);
-        assertEquals(0.4, drive.getRotation().getRadians(), EPS);
-    }
+            // The gyro turns while the wheels roll straight, so only the gyro can supply the heading.
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = false;
+            lateGyro.yawDegrees = 10.0;
+            straightLoop(lateDrive);
+            assertTrue(lateDrive.isGyroYawFromGyro());
+            assertEquals(10.0, lateDrive.getRotation().getDegrees(), EPS);
 
-    /** The Pigeon IO's debounce turns one late frame into no disconnect at all. */
-    @Test
-    void lateGyroFrameIsNotCountedAsADisconnect() {
-        Debouncer debounce = GyroIOPigeon2.newConnectedDebouncer();
-        gyro.connected = debounce.calculate(true);
-        flush();
-        String before = canDisconnects();
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = true;
+            lateGyro.yawDegrees = 20.0;
+            straightLoop(lateDrive);
+            assertEquals(20.0, lateDrive.getRotation().getDegrees(), EPS);
+            assertEquals(before, canDisconnects());
 
-        gyro.connected = debounce.calculate(false); // the late frame
-        turnGyroWhileDrivingStraight(0.1, 0.2);
-        assertTrue(drive.isGyroYawFromGyro());
-        gyro.connected = debounce.calculate(true);
-        turnGyroWhileDrivingStraight(0.3, 0.4);
-
-        assertEquals(0.4, drive.getRotation().getRadians(), EPS);
-        assertEquals(before, canDisconnects());
+            lateGyro.allOk = false;
+            mathClock.nowSecs += 0.6;
+            straightLoop(lateDrive);
+            assertFalse(lateDrive.isGyroYawFromGyro());
+            assertNotEquals(before, canDisconnects());
+        }
     }
 
     /** A dead gyro sends no samples, so heading comes from the wheels even before the debounce ends. */
     @Test
     void missingGyroSamplesFallBackToWheelsWhileStillConnected() {
         flush();
-        for (FakeModuleIO m : modules) {
-            m.drive(base, 0.05, clock, clock + 0.01, Rotation2d.ZERO);
-        }
         gyro.yawPositions = new Rotation2d[] {};
-        drive.periodic();
-        base += 0.05;
-        clock += 0.02;
+        spinInPlace(0.2);
         assertFalse(drive.isGyroYawFromGyro());
-        assertEquals(0.05, drive.getPose().getX(), EPS);
+        assertEquals(0.2, drive.getGyroRotation().getRadians(), 1e-3);
+        assertEquals(0.2, drive.getRotation().getRadians(), 1e-3);
     }
 
-    /** Two samples: the wheels roll straight while the gyro reads the two given yaws. */
-    private void turnGyroWhileDrivingStraight(double yaw0, double yaw1) {
-        for (FakeModuleIO m : modules) {
-            m.drive(base, 0.02, clock, clock + 0.01, Rotation2d.ZERO);
+    /** Logs from before the IO dropped stale samples hold them with connected false: not used. */
+    @Test
+    void staleSamplesAreIgnoredWhileDisconnected() {
+        flush();
+        gyro.connected = false;
+        gyro.yawPositions = new Rotation2d[] {new Rotation2d(1.0), new Rotation2d(1.0)};
+        spinInPlace(0.2);
+        assertEquals(0.2, drive.getRotation().getRadians(), 1e-3);
+    }
+
+    /** Two samples in which the wheels turn the robot CCW by {@code theta} radians. */
+    private void spinInPlace(double theta) {
+        double d = Math.hypot(0.3, 0.3) * theta;
+        double[] tangentDegrees = {135, 45, -135, -45};
+        for (int i = 0; i < 4; i++) {
+            modules[i].drive(base, d, clock, clock + 0.01, Rotation2d.fromDegrees(tangentDegrees[i]));
         }
-        gyro.yawPositions =
-                new Rotation2d[] {new Rotation2d(yaw0), new Rotation2d(yaw1)};
         drive.periodic();
+        base += d;
+        clock += 0.02;
+    }
+
+    /** One loop of one sample, the wheels rolling straight. */
+    private void straightLoop(SwerveDrive target) {
         base += 0.02;
         clock += 0.02;
+        for (FakeModuleIO m : modules) {
+            m.flush(base, clock);
+        }
+        target.periodic();
     }
 
     /** The shared summary's disconnect counts, as JSON. */
@@ -206,6 +227,22 @@ class SwerveDrivePeriodicTest {
         String json = MatchSummary.shared().toJson();
         int start = json.indexOf("\"canDisconnects\":");
         return json.substring(start, json.indexOf('}', start));
+    }
+
+    /** Stand-in for the Pigeon: good yaw samples, and a status that can be late for a loop. */
+    private static final class LateFrameGyroIO implements GyroIO {
+        private final GyroStatusFilter filter = new GyroStatusFilter();
+        private final Queue<Double> timestamps = new ArrayDeque<>();
+        private final Queue<Double> yaws = new ArrayDeque<>();
+        boolean allOk = true;
+        double yawDegrees = 0.0;
+
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            timestamps.add(0.0);
+            yaws.add(yawDegrees);
+            filter.update(inputs, allOk, true, timestamps, yaws);
+        }
     }
 
     @Test

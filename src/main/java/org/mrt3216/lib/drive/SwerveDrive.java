@@ -270,12 +270,11 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                 lastModulePositions[moduleIndex] = modulePositions[moduleIndex];
             }
 
-            // Samples present are samples good (see GyroIOInputs), whatever `connected` says.
-            if (i < gyroInputs.odometryYawPositions.length) {
+            if (gyroInputs.connected && i < gyroInputs.odometryYawPositions.length) {
                 rawGyroRotation = gyroInputs.odometryYawPositions[i];
             } else {
                 yawFromWheelsThisLoop = true;
-                // No gyro sample: integrate the rotation from the module deltas instead
+                // No gyro: integrate the rotation from the module deltas instead
                 Twist2d twist = kinematics.toTwist2d(moduleDeltas);
                 rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
             }
