@@ -37,11 +37,11 @@ the hold outlives the command, a mechanism that copies it needs all five of thes
 
 | Event | What happens | How |
 | --- | --- | --- |
-| The go-to command arrives | The goal stays set; the motor keeps holding it. | The `finallyDo` below does nothing on a normal finish. |
-| The go-to command is interrupted | Goal cleared, motor at zero output. | `finallyDo(interrupted -> { if (interrupted) { stop(); } })`. |
-| Release the hold after the command finished | Goal cleared, motor at zero output. | `stopCommand()` (requires the subsystem, so it also interrupts a running command; use it from bindings) or the public `stop()` (now, without touching commands). |
-| Another command takes the subsystem | Goal cleared, motor at zero output, even if that command (a default command, say) sets no output itself. A group that ran the go-to command still owns the hold while it runs. | `goToCommand` notes the subsystem's owner when it starts (`beforeStarting`); `periodic` calls `stop()` when a held goal's owner is no longer `getCurrentCommand()` and some other command is. |
-| The robot is disabled | Goal cleared every disabled loop. On re-enable the motor stays stopped until a new command sets a goal; it never jumps back to the old one. | `periodic` calls `stop()` when `RobotState.isDisabled()`. |
+| The go-to command arrives | The goal stays set; the motor keeps holding it. | The command's end action does nothing on a normal finish. |
+| The go-to command is interrupted | Goal cleared, motor at zero output. | The `FunctionalCommand` end action: `interrupted -> { if (interrupted) { release(); } }` (`release()` is the private zero output, no goal). |
+| Stop, while the command runs or after it finished | Goal cleared, motor at zero output. | `stopCommand()` (requires the subsystem, so it also interrupts a running command; use it from bindings and inside groups) or the public `stop()` (now; it cancels the command that owns the subsystem, the whole group if it runs in one, because a command left running would set its goal again next loop). |
+| Another command takes the subsystem | Goal cleared, motor at zero output, even if that command (a default command, say) sets no output itself. A group that ran the go-to command still owns the hold while it runs. | `goToCommand` notes the subsystem's owner when it starts and each time it sets the goal; `periodic` forgets the owner once no command owns the subsystem (so a reused command object counts as new) and calls `release()` when a held goal's owner is not the command that owns the subsystem now. |
+| The robot is disabled | Goal cleared every disabled loop. On re-enable the motor stays stopped until a new command sets a goal; it never jumps back to the old one. | `periodic` calls `release()` when `RobotState.isDisabled()`. |
 
 The enabled state comes from the Driver Station, which AdvantageKit logs and replays, so the disable
 rule makes the same decisions in replay.
@@ -83,7 +83,9 @@ nothing about what happens when power goes.
    - **Re-enable:** no goal and no output until a new command, which then works as before.
    - **Through the scheduler**, as on the robot: a scheduled `stopCommand()` interrupts a running
      go-to command and its goal never comes back; disabling during a running command cancels it;
-     another command taking the subsystem ends the hold even when it sets no output.
+     another command taking the subsystem ends the hold even when it sets no output, and so does a
+     reused command object scheduled again. A plain `stop()` during a running command ends the
+     command (and its group), and the motor stays stopped.
 4. **A replay check**: record the inputs of a sim run, then build a second subsystem whose IO only
    plays those inputs back (and ignores commands). Same commands in, the same decisions out. See
    `recordedInputsReplayToTheSameDecisions`, and across a disable and re-enable
