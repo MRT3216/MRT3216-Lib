@@ -39,6 +39,12 @@ public class GyroIOPigeon2 implements GyroIO {
     private final Queue<Double> yawPositionQueue;
     private final Queue<Double> yawTimestampQueue;
 
+    /**
+     * Configures the Pigeon 2, zeroes its yaw and registers its yaw signal with the odometry thread.
+     *
+     * @param config the drivetrain description: Pigeon CAN ID, CAN bus, optional Pigeon configs and
+     *     odometry frequency
+     */
     public GyroIOPigeon2(SwerveConfig config) {
         pigeon = new Pigeon2(config.pigeonId(), config.canBus());
         yaw = pigeon.getYaw();
