@@ -2,9 +2,8 @@
 
 Hardware and software facts about SystemCore that matter on Testy's first day and for the 2027
 robot. Most come from teams who ran SystemCore alpha units in 2025 and 2026. Each fact names its
-source. **Checked Dec 11, 2026**, against WPILib 2027 alpha 7 (our pin) and alpha 8 (latest).
-SystemCore is still in alpha: check a fact again before relying on it at an event, and update the
-date here when you do.
+source. **Checked Dec 23, 2026**, against WPILib 2027 alpha 7 (our pin) and beta 1 (latest, Dec 19).
+Check a fact again before relying on it at an event, and update the date here when you do.
 
 Testy's [first-day test plan](https://github.com/MRT3216/MRT3216-2027-Testy/blob/main/docs/first-day-test-plan.md)
 links here.
@@ -46,6 +45,8 @@ links here.
   with 200 Hz odometry. If the swerve ever moves to a SystemCore port, drop odometry to 100 Hz
   (Testy's first-day plan says the same). How many of its buses are CAN FD capable is disputed in
   the CANivore thread above. Source: 6328 thread, post 22.
+- **A CANivore may add a bus in 2027 but not in 2028**, according to FIRST's rule preview. Check the game
+  manual. Source: [the preview, reposted](https://www.chiefdelphi.com/t/523740) (Aug 2026).
 - **A CANivore-to-SystemCore link drop zeroed every device on it for up to 1.3 s** on Spectrum
   3847's robot; integrating those zeros moved their fused pose 45 m. Until Lib issue
   [#56](https://github.com/MRT3216/MRT3216-Lib/issues/56) (odometry guard) is merged, our odometry
@@ -55,12 +56,20 @@ links here.
 
 ## Image and WPILib versions
 
-- **WPILib 2027 alpha 7** (our pin) requires **SystemCore image 14**. **Alpha 8** (Oct 30) requires
-  image 14 or later and is "largely compatible with alpha 7 vendordeps"; the next release, Beta 1,
-  will break vendordeps. Source: [allwpilib releases](https://github.com/wpilibsuite/allwpilib/releases).
+- **WPILib 2027 alpha 7** (our pin) runs on SystemCore images 14 to 17. **Use image 17.** Earlier images
+  locked up and rebooted in matches, and 17 has a matching CANivore driver. Alpha units take a different
+  image file from beta and production units. Sources: the image release notes and
+  [team reports](https://www.chiefdelphi.com/t/521852).
+- **Beta 1** (Dec 19) needs image 2027.1.x and new builds of every vendor library, and it moves the field
+  origin to the center of the field. See Phases 15 and 16 in [PLAN.md](PLAN.md). Source:
+  [allwpilib releases](https://github.com/wpilibsuite/allwpilib/releases).
+- **SystemCore's own battery reading is wrong** by a few tenths of a volt or more, in either direction,
+  until the kickoff image. Compare it with a meter. Source:
+  [SystemcoreTesting issue 306](https://github.com/wpilibsuite/SystemcoreTesting/issues/306).
+- **Wait 30 s after disabling before switching off** on images before 2027.1.0. Written data could take
+  that long to reach the disk.
 - We tried alpha 8 on Dec 13 and went back: the pinned PhotonLib fails to load on it (`libcscore.so`
-  missing; see the README versions section). Moving to alpha 8 needs a PhotonLib build for it, in Lib
-  issue [#57](https://github.com/MRT3216/MRT3216-Lib/issues/57).
+  missing; see the README versions section). The plan now skips alpha 8 and goes to beta 1.
 - A SystemCore delivered with a newer image may not run alpha 7 code. On day one, write down the
   image version (Testy plan, phase 1) before reimaging.
 

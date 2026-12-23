@@ -3,10 +3,20 @@
 Design, Dec 23, 2026. Status: **proposed**, not approved and not built. The work is listed as phases
 in [PLAN.md](../PLAN.md).
 
+**Have a CAN problem today? Go to the [pit card](#pit-card-do-this-now-no-code-needed). It needs no code.**
+
+Words used here:
+
+- **CANH and CANL:** the two CAN wires, yellow and green. Every device on a bus shares them.
+- **Daisy chain:** the wires go from one device to the next in a line.
+- **Terminator:** a 120 ohm resistor. Each end of a bus needs one.
+- **CANivore:** the USB box that runs the swerve's CAN bus. It has one terminator built in.
+- **REC and TEC:** counts of receive and transmit errors. They go up with errors and come back down.
+- **Bus-off:** so many errors that the controller stopped talking on the bus.
+
 ## Why
 
-In 2026 a CAN wire that shorted now and then cost the team about one and a half competitions. The
-robot raised "disconnected" alerts, but nothing said that they were all one fault or what to check,
+In 2026 a CAN wire that shorted now and then took a long time to find. The robot raised "disconnected" alerts, but nothing said that they were all one fault or what to check,
 and nothing was left on screen after the match.
 
 Goal: in the first match where it happens, the pit reads one sentence such as:
@@ -26,8 +36,8 @@ Goal: in the first match where it happens, the pit reads one sentence such as:
 | CANivore USB cable | Yes, the status read itself fails | Yes |
 | A wire rubbed thin that has not shorted yet | **No** | Only inspection, or a meter while someone moves the wires |
 
-This would not have prevented the first failure. It should cut the hunt from competitions to one or
-two pit visits.
+This would not have prevented the first failure. It should cut the hunt to one or two pit
+visits.
 
 ## Facts the design rests on
 
@@ -44,9 +54,9 @@ two pit visits.
   `getIsDeviceCANGood()`** on every device, made for finding short disconnects. If the device says
   good but the robot cannot see it, the controller is dropping frames. If the device says bad, suspect
   the wire. Add an optional field for it now, and use it once we are on the beta.
-- **Asking for a signal rate can fail without a word.** In one of our 2026 logs, three drive motors and
-  four encoders stayed at their default rates, so odometry ran at half speed for the whole log. Nothing
-  reported it. The Lib has the same gap: `ModuleIOTalonFX.applyStatusRates` and `GyroIOPigeon2` ignore
+- **Asking for a signal rate can fail without a word.** In one of our 2026 logs, three of the
+  eight swerve motors and two of the four encoders stayed at their default 100 Hz. Odometry was set for
+  250 Hz and ran at about 120 Hz for the whole log. Nothing reported it. The Lib has the same gap: `ModuleIOTalonFX.applyStatusRates` and `GyroIOPigeon2` ignore
   the returned status.
 - Bus totals can look fine while devices drop out. Team 3061's sample match logs show the CANivore as
   "OK" for whole matches with real errors in the alerts. Per-device frame age is the main detector.
@@ -57,8 +67,9 @@ two pit visits.
   a second and the main loop copies the newest result. A sample counter shows if the thread stalls.
 - For each swerve device, log the age of its newest frame, before the 0.5 s wait. Use the frame
   timestamp, not `isOK()`, whose time limit is not documented. Count a dropout only when the age passes
-  the larger of 2.5 update periods and 35 ms. Team 6829 found that shorter gaps on a 250 Hz CANivore
-  are normal jitter.
+  the larger of 2.5 update periods and 35 ms. Team 6829 uses 35 ms on its 250 Hz CANivore, because
+  normal jitter goes past 2.5 periods there. A real dropout shorter than that is hidden, so check the
+  number on Testy. Use 2.5 periods alone on slower buses.
 - At boot, check the status of every rate request, retry it, then compare the rate asked for with the
   rate measured. Log the real odometry rate and raise an alert if it is under 90% of the request.
 - Log battery voltage and the brownout flag beside every event. **A brownout also makes a robot stutter
@@ -74,7 +85,14 @@ two pit visits.
 
 ## Part 2: prove it on the bench
 
-One session on Testy, robot disabled and on blocks. Keep the 12 V wires well away from the CAN pair.
+One session on Testy, robot disabled and on blocks, with a mentor present.
+
+- One person holds the Driver Station and nobody enables.
+- Short only CANH to CANL. Never let a CAN wire touch 12 V or the frame.
+- Main breaker off before joining or cutting any wire.
+- Undo each fault before the next one. At the end, remove the switch, tug every connector you touched,
+  and watch all 13 devices for 5 minutes before anyone enables.
+
 Make five faults on purpose:
 
 1. Short the CAN pair with a momentary switch.
@@ -93,7 +111,10 @@ and delete any alert the hardware cannot support.
 - 30 s with nobody touching the robot. Any event here means the bus is bad at rest.
 - Then a large green or red block and a live event count while someone moves one cable at a time.
 - While the test is open, all outputs are held at neutral **even if someone enables the robot**, until
-  the test is closed and the robot is disabled again.
+  the test is closed and the robot is disabled again. The Lib can do this for the drive. Each robot repo
+  must connect its mechanisms too, with a test. This is only a backup. **The real rule is that the robot
+  stays disabled.**
+- Before anyone reaches in, arms and elevators rest at the bottom or are pinned.
 - Pit rule: one person holds the Driver Station and nobody else touches it.
 
 **Pre-match line** (10 s, nothing moves): every device present, no bus-off, no unchecked CAN fault
@@ -112,19 +133,24 @@ and gets its own high-risk phase.
 
 ## Pit card: do this now, no code needed
 
-1. Power off. Measure between CANH and CANL.
+1. Robot on and **disabled**: look at the CANivore's CAN light. Green flashing fast means its terminator is
+   on, which is right. Green with two blinks and a pause means it is off, so turn it on in Tuner X. Red
+   means no CAN communication.
+   ([CTRE's list](https://v6.docs.ctr-electronics.com/en/stable/docs/canivore/canivore-intro.html))
+2. Main breaker off, then **unplug the battery**. Leave it unplugged for all the steps below. Measure
+   between CANH and CANL.
    - **CANivore bus: about 120 ohms is right.** Two teams report that the CANivore's own terminator
      switches off with the power, so only the one at the far end is measured. Do not add a third one.
-     Check the CANivore's terminator by its light, with power on (see CTRE's CANivore page).
    - A bus whose two terminators are always connected: about 60 ohms.
    - Near 0 means a short. An open reading means a break or no terminator.
    - Write down the reading on a day when the bus works. A change matters more than the number.
-2. Keep the meter on while someone moves the harness and turns each module by hand. For last season's
+3. Keep the meter on while someone moves the harness and turns each module by hand. For last season's
    kind of fault this is the test most likely to find the exact spot.
-3. Measure each CAN wire to the frame. There should be no low reading.
-4. Tug every crimp. Sleeve the wire wherever it crosses metal or a moving module.
-5. Carry spare CAN jumpers, a terminator, a CANivore and its USB cable.
-6. Keep the swerve and the mechanisms on separate buses, so a mechanism short cannot stop the drive.
+4. Measure each CAN wire to the frame. It should read open or many thousands of ohms. Under about 3,000
+   means a wire or a device touches the frame.
+5. Tug every crimp. Sleeve the wire wherever it crosses metal or a moving module.
+6. Carry spare CAN jumpers, a terminator, a CANivore and its USB cable.
+7. Keep the swerve and the mechanisms on separate buses, so a mechanism short cannot stop the drive.
 
 ## Earlier work by others
 
