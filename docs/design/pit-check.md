@@ -107,6 +107,8 @@ This moves motors on a robot with people close by, so it is **high-risk** tier.
 
 ## By hand, beside the software
 
+- This check runs on blocks with little load, so **a pass does not clear a CAN alert**. Use the
+  [hard-drive check](can-health.md#part-3-find-it) for that.
 - Main breaker off: spin each wheel by hand and feel for drag.
 - After a match, check motor temperatures in the log or with an IR thermometer. Do not touch a motor
   first. It can burn you.

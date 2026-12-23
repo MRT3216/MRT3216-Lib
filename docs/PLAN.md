@@ -33,8 +33,8 @@ Findings such as `drive-1` are listed in [REVIEW-2026-12-23.md](REVIEW-2026-12-2
 
 **The two headline features**
 
-- **CAN fault monitor** (Phases 13 and 22, [design](design/can-health.md)). In 2026 a CAN wire that
-  shorted now and then was very hard to find. This turns 13 separate alerts into one sentence that says
+- **CAN fault monitor** (Phases 13 and 22, [design](design/can-health.md)). In 2026 a damaged CAN
+  wire that failed now and then was very hard to find. This turns 13 separate alerts into one sentence that says
   what stopped and what to check.
 - **Pit check** (Phases 19 and 23, [design](design/pit-check.md)). Hold two buttons with the robot on
   blocks. It runs each swerve motor and names the one that works harder than normal.
@@ -191,14 +191,14 @@ A robot can brown out even on good batteries if nothing limits what the motors p
 
 ## Phase 13
 
-Build part 1 of the [design](design/can-health.md): background status read, frame age for each device before any debounce, three alerts, and match-summary fields. Also:
+Build part 1 of the [design](design/can-health.md): background status read, frame age for each device before any debounce, what each swerve motor says about being enabled, four alerts, and match-summary fields. **The most important alert is "swerve motors not hearing enabled"**: it is the one that would have caught the 2026 fault. Also:
 
 1. At boot, check the status of every signal-rate request and retry it a few times. Then compare the rate measured with the rate asked for. **Never retry while the robot is enabled.** Log the odometry rate, and alert under 90% while every device is answering (`drive-n1`). A silent device slows it too, and that has its own alert.
 2. Ask for the CANcoder's position and velocity rates directly (`drive-11`).
 3. Log battery voltage and brownouts beside each event, so the two are never confused.
 4. The competition robot must switch to `DriveFactory` (#136). Until then it logs no CAN bus data at all.
 
-**Tests:** all devices silent gives one alert, not 13. One device silent names that device. A slow loop gives none.
+**Tests:** all devices silent gives one alert, not 13. One device silent names that device. A slow loop gives none. Motors that say "disabled" for 0.18 s while enabled, with fresh data, give the not-enabled alert. A normal enable or disable gives none.
 
 ## Phase 14
 
@@ -278,7 +278,7 @@ Leave out `vision-8` for now. It needs the PhotonVision setting that Phase 15 ne
 
 ## Phase 22
 
-Follow parts 2 and 3 of the [design](design/can-health.md). The bench session comes first. Delete any alert that the bench shows cannot work.
+Follow parts 2 and 3 of the [design](design/can-health.md). The bench session comes first. Delete any alert that the bench shows cannot work. A CAN alert is only cleared after a repair and the hard-drive check, because a robot at rest or on blocks can look fine.
 
 ## Phase 23
 

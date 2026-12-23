@@ -16,18 +16,44 @@ Words used here:
 
 ## Why
 
-In 2026 a CAN wire that shorted now and then took a long time to find. The robot raised "disconnected" alerts, but nothing said that they were all one fault or what to check,
+In 2026 a damaged CAN wire that failed now and then took a long time to find. The robot raised "disconnected" alerts, but nothing said that they were all one fault or what to check,
 and nothing was left on screen after the match.
 
 Goal: in the first match where it happens, the pit reads one sentence such as:
 
-> All 13 devices on the Drivetrain bus stopped for 0.8 s. No device reported a reboot. Check for a
-> pinched CAN wire. Run the wiggle test.
+> The swerve motors stopped hearing "enabled" 12 times (2.4 s in all) while the Driver Station had the
+> robot enabled. Battery was normal. Check the Drivetrain CAN wires. Run the wiggle test.
+
+### What the fault looked like in a match log
+
+We went back to a 2026 match log recorded while that wire was bad. It changed this design.
+
+- **The motors kept sending data the whole time.** What they lost was the "robot is enabled" message.
+  108 times, all eight swerve motors reported that the robot was disabled while the Driver Station said
+  enabled. Most lasted about 0.18 s, which the drivers saw as a stutter. The last one never ended, and
+  the robot sat still for the final 44 s.
+- **So an alert that waits for every device to go silent would have missed nearly all of it.**
+- In most cases the whole bus went quiet for about 10 ms first. The motors gave up about 0.08 s later.
+- Longer data gaps (over 30 ms) hit almost only five devices: one whole module and part of the module
+  next to it. The cut wire was found near that module.
+- An earlier log shows the same five devices stuck at their default signal rate from startup, so the
+  wire was probably already bad then. That was a warning nobody could see.
+- **It did not show at rest.** There was no data loss at all in the two minutes disabled before the
+  match. Shutdowns were much more likely when the drive motors pulled hard, but a few happened with almost
+  no current.
+- About a dozen short pit and test logs from the same weeks look clean. Most were gentle runs, so a
+  clean one proves little.
+- Battery voltage did not explain it, and the robot code did not change its thread priority, which CTRE
+  says can also delay the enable message.
+
+We do not know why the enable message stopped for 0.2 s at a time. A CAN controller restarting after
+bus-off is the best guess. Those logs hold no error counters, so the new code must record them.
 
 ## What it can and cannot tell you
 
 | Fault | Will the robot notice? | Can it say where? |
 |---|---|---|
+| Motors stop hearing "enabled" while still sending data (what we had in 2026) | Yes | Not by itself. The devices with the most data gaps point to a section |
 | Short between the two CAN wires, 0.1 s or longer | Yes | **No.** A short stops the whole bus wherever it is. Use the wiggle test and a meter |
 | Short of a few ms | Unknown until the bench test | No |
 | One device's connector or tap | Yes | Yes, that device |
@@ -37,7 +63,7 @@ Goal: in the first match where it happens, the pit reads one sentence such as:
 | A wire rubbed thin that has not shorted yet | **No** | Only inspection, or a meter while someone moves the wires |
 
 This would not have prevented the first failure. It should cut the hunt to one or two pit
-visits.
+visits. It also cannot work around the fault: on SystemCore, robot code cannot resend the enable message.
 
 ## Facts the design rests on
 
@@ -58,6 +84,11 @@ visits.
   eight swerve motors and two of the four encoders stayed at their default 100 Hz. Odometry was set for
   250 Hz and ran at about 120 Hz for the whole log. Nothing reported it. The Lib has the same gap: `ModuleIOTalonFX.applyStatusRates` and `GyroIOPigeon2` ignore
   the returned status.
+- **Each TalonFX reports whether it hears "enabled"**: `getRobotEnable()`, in the pinned alpha. CANcoders
+  and the Pigeon have no such signal. `ModuleIOTalonFX` calls `optimizeBusUtilization()`, which can turn
+  off signals nobody asked for, so give this one a rate first.
+- The pinned alpha's `getStatus()` also has a bus state, a restart count and a bus error count. The 2026
+  library does not.
 - Bus totals can look fine while devices drop out. Team 3061's sample match logs show the CANivore as
   "OK" for whole matches with real errors in the alerts. Per-device frame age is the main detector.
 
@@ -75,12 +106,22 @@ visits.
 - Log battery voltage and the brownout flag beside every event. **A brownout also makes a robot stutter
   or die**, and from the driver station it looks the same. A brownout shows low voltage and motors that
   still answer. A CAN fault shows normal voltage and devices that go silent.
-- Three alerts only:
-  1. **Whole bus stopped:** every device that was answering went silent together for 100 ms. Skip
+- For each swerve motor, log what `getRobotEnable()` says and compare it with the Driver Station.
+- Four alerts only:
+  1. **Swerve motors not hearing "enabled":** the Driver Station has been enabled for at least 0.25 s, but a
+     motor whose data is fresh has said "disabled" for more than 50 ms. Count the events and the seconds
+     lost. If battery voltage was normal, say so and point to the CAN wires. Ignore the first 0.25 s after
+     any enable or disable. We ran this rule over our 2026 logs as if on a 50 Hz robot loop. It raised
+     107 events in the bad match and none in eight clean runs (168 s enabled). Still to be checked on Testy.
+  2. **Whole bus stopped:** every device that was answering went silent together for 100 ms. Skip
      loops that were themselves slow. This one alert replaces the 13 single ones.
-  2. **CANivore link lost:** the status read fails.
-  3. **CAN bus errors:** the bus-off or restart count went up since boot.
-- Bus drops, seconds down and bus-off count go into the match summary.
+  3. **CANivore link lost:** the status read fails.
+  4. **CAN bus errors:** the bus-off or restart count went up since boot.
+- **An alert stays on screen after the match, even if the bus looks fine again.** This fault comes and
+  goes.
+- Not-enabled count and seconds, bus drops, seconds down, bus-off count and data gaps for each device go
+  into the match summary. List the gaps by device, so a group of neighbours stands out. If the same
+  devices also failed to get their signal rate at boot, say so.
 - All decisions come from logged inputs and logged time, so a replay gives the same answer.
 
 ## Part 2: prove it on the bench
@@ -93,13 +134,18 @@ One session on Testy, robot disabled and on blocks, with a mentor present.
 - Undo each fault before the next one. At the end, remove the switch, tug every connector you touched,
   and watch all 13 devices for 5 minutes before anyone enables.
 
-Make five faults on purpose:
+Make six faults on purpose:
 
 1. Short the CAN pair with a momentary switch.
 2. Unplug one device's CAN connector only.
 3. Pull one breaker (do not unplug live power leads).
 4. Unplug the far half of the chain.
 5. Unplug the CANivore's USB cable.
+6. Open **one** of the two CAN wires, not both, partway along the chain. This is the closest to a cut wire.
+   Do it with a small switch, as in fault 1.
+
+Nobody enables here, so this session cannot prove alert 1. Test that one with unit tests that copy
+the 2026 pattern: 0.18 s of "disabled" with fresh data.
 
 Write down: which counts move, what the status code says, whether a CAN-only unplug sets the reboot
 flag, how long the bus takes to recover, and when `isOK()` goes false. Set the limits from this log
@@ -117,8 +163,15 @@ and delete any alert the hardware cannot support.
 - Before anyone reaches in, arms and elevators rest at the bottom or are pinned.
 - Pit rule: one person holds the Driver Station and nobody else touches it.
 
+**Hard-drive check** (after any CAN alert, on the floor with clear space, with a mentor)
+- A robot can pass every test at rest and still have this fault. After a repair, drive hard for two
+  minutes: fast starts, stops and direction changes. Read the not-enabled count. It must be zero.
+- **A clean check on blocks does not clear a CAN alert.**
+- With no floor time before the next match, do the wiggle test and the meter test on the pit card, and
+  leave the warning up.
+
 **Pre-match line** (10 s, nothing moves): every device present, no bus-off, no unchecked CAN fault
-from the last match. It never blocks enabling.
+from the last match. It never blocks enabling. It is a check of the bus at rest, and the screen says so.
 
 **Saved fault:** kept through a power cycle only if it happened while enabled and with normal battery
 voltage. Otherwise ordinary pit work would set it off and people would learn to ignore it. It is
