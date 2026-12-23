@@ -39,8 +39,8 @@ Findings such as `drive-1` are listed in [REVIEW-2026-12-23.md](REVIEW-2026-12-2
 - **Pit check** (Phases 19 and 23, [design](design/pit-check.md)). Hold two buttons with the robot on
   blocks. It runs each swerve motor and names the one that works harder than normal.
 
-Dan approved the CAN fault monitor design on Dec 23, 2026, but it is not to be built until he says so.
-The pit check design still needs his yes. The
+Dan approved the CAN fault monitor design on Dec 23, 2026, but it is not to be built until Dan says so.
+The pit check design still needs approval. The
 [pit card](design/can-health.md#pit-card-do-this-now-no-code-needed) for finding a bad CAN wire needs no
 code. Print it now.
 
