@@ -28,7 +28,8 @@ Goal: in the first match where it happens, the pit reads one sentence such as:
 
 We went back to a 2026 match log recorded while that wire was bad. It changed this design.
 
-- **The motors kept sending data the whole time.** What they lost was the "robot is enabled" message.
+- **The motors kept sending data during the stutters.** Some dropped off the bus only after the final
+  shutdown. What they lost first was the "robot is enabled" message.
   108 times, all eight swerve motors reported that the robot was disabled while the Driver Station said
   enabled. Most lasted about 0.18 s, which the drivers saw as a stutter. The last one never ended, and
   the robot sat still for the final 44 s.
