@@ -1,6 +1,7 @@
 # CAN bus fault monitor
 
-Design, Dec 23, 2026. Status: **proposed**, not approved and not built. The work is listed as phases
+Design, Dec 23, 2026. Status: **approved by Dan on Dec 23, 2026, not built.** Do not start building until
+Dan says to. The work is listed as phases
 in [PLAN.md](../PLAN.md).
 
 **Have a CAN problem today? Go to the [pit card](#pit-card-do-this-now-no-code-needed). It needs no code.**

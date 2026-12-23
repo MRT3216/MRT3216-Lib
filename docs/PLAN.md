@@ -39,7 +39,8 @@ Findings such as `drive-1` are listed in [REVIEW-2026-12-23.md](REVIEW-2026-12-2
 - **Pit check** (Phases 19 and 23, [design](design/pit-check.md)). Hold two buttons with the robot on
   blocks. It runs each swerve motor and names the one that works harder than normal.
 
-Both designs need Dan's yes before their first phase starts. The
+Dan approved the CAN fault monitor design on Dec 23, 2026, but it is not to be built until he says so.
+The pit check design still needs his yes. The
 [pit card](design/can-health.md#pit-card-do-this-now-no-code-needed) for finding a bad CAN wire needs no
 code. Print it now.
 
@@ -79,7 +80,7 @@ code. Print it now.
 10. [ ] **Phase 10.** Recover from a restart in the middle of a match (#86). Needs Phase 9. Files: `vision/`, `auto/AutoSetup.java`, `drive/SwerveDrive.java`, `drive/GyroIOPigeon2.java`, `util/PhoenixUtil.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
 11. [ ] **Phase 11.** Record power and brownouts. Files: `util/EnergyTracker.java`, `robot/MrtRobot.java`, `robot/RobotSetup.java`, `drive/GyroIO*.java`, `drive/ModuleIOTalonFX.java`, the match summary, tests. **Agent:** Codex / Claude. **Tier:** standard.
 12. [ ] **Phase 12.** Set supply current limits on purpose. Needs a log from Phase 6. Files: `drive/` config and `ModuleIOTalonFX.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
-13. [ ] **Phase 13.** CAN fault monitor, part 1: see it. **Do not start before Dan approves the design.** Needs Phases 5 and 7. Steps 1 and 2 are high-risk and are done with Dan. Files: `drive/CanBusIO*.java`, `drive/ModuleIO*.java`, `drive/GyroIO*.java`, a new pure rules class, the match summary, tests. **Agent:** Claude / Codex. **Tier:** standard.
+13. [ ] **Phase 13.** CAN fault monitor, part 1: see it. Design approved Dec 23, 2026. **Do not start until Dan says to.** Needs Phases 5 and 7. Steps 1 and 2 are high-risk and are done with Dan. Files: `drive/CanBusIO*.java`, `drive/ModuleIO*.java`, `drive/GyroIO*.java`, a new pure rules class, the match summary, tests. **Agent:** Claude / Codex. **Tier:** standard.
 14. [ ] **Phase 14.** Find and cut loop time. Needs a log from Phase 6, and Phase 7. Step 2 is high-risk and is done with Dan. Files: `util/LoggedTracer.java`, `mechanisms/`, `drive/ModuleIOTalonFX.java`, `drive/GyroIOPigeon2.java`, `drive/SwerveDrive.java`, tests. **Agent:** Codex / Claude. **Tier:** standard.
 15. [ ] **Phase 15.** One owner for the field frame, and a tag-map check for each camera. High-risk because it changes how autos flip. Files: `util/AllianceFlipUtil.java`, `auto/AutoSetup.java`, `vision/TagMap.java`, `vision/Vision.java`, `vision/VisionProcessor.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
 16. [ ] **Phase 16.** Beta 1 on a parked branch (replaces #57). Go or no-go on Jan 7. Files: `build.gradle`, `vendordeps/`, renames across `src/`. **Agent:** Claude / Codex. **Tier:** standard.
