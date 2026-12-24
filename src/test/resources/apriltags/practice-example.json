@@ -1,0 +1,33 @@
+{
+  "name": "Practice example (not a real field)",
+  "season": "2027",
+  "game": "Practice",
+  "field-dimensions": {
+    "length": 6.0,
+    "width": 4.0
+  },
+  "program": "frc",
+  "field-tags": [
+    {
+      "ID": 1,
+      "pose": {
+        "translation": { "x": 0.0, "y": 2.0, "z": 1.0 },
+        "rotation": { "quaternion": { "W": 1.0, "X": 0.0, "Y": 0.0, "Z": 0.0 } }
+      }
+    },
+    {
+      "ID": 2,
+      "pose": {
+        "translation": { "x": 0.0, "y": 3.0, "z": 1.0 },
+        "rotation": { "quaternion": { "W": 1.0, "X": 0.0, "Y": 0.0, "Z": 0.0 } }
+      }
+    },
+    {
+      "ID": 3,
+      "pose": {
+        "translation": { "x": 6.0, "y": 2.0, "z": 1.0 },
+        "rotation": { "quaternion": { "W": 0.0, "X": 0.0, "Y": 0.0, "Z": 1.0 } }
+      }
+    }
+  ]
+}

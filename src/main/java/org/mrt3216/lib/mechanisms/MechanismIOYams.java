@@ -22,6 +22,9 @@ public class MechanismIOYams implements MechanismIO {
     private final SmartMechanism mechanism;
     private final SmartMotorController motor;
 
+    /**
+     * @param mechanism the YAMS mechanism to drive; its motor controller is read for the logged inputs
+     */
     public MechanismIOYams(SmartMechanism mechanism) {
         this.mechanism = mechanism;
         this.motor = mechanism.getMotorController();
