@@ -4,6 +4,7 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -37,6 +38,7 @@ class SysIdLimitTest {
         double speed = 0.0;
         double meters = 7.0; // the count never starts at zero on a real robot
         boolean reporting = true;
+        boolean broken = false;
 
         void step() {
             double wanted = volts * MPS_PER_VOLT;
@@ -53,6 +55,9 @@ class SysIdLimitTest {
             if (reporting) {
                 inputs.drivePositionRad = meters / WHEEL_RADIUS;
                 inputs.driveVelocityRadPerSec = speed / WHEEL_RADIUS;
+            }
+            if (broken) {
+                inputs.drivePositionRad = Double.NaN;
             }
             inputs.driveConnected = true;
             inputs.turnConnected = true;
@@ -139,6 +144,39 @@ class SysIdLimitTest {
         run(drive.sysIdQuasistatic(Direction.FORWARD, 100.0));
         assertTrue(topSpeed < SwerveDrive.SYSID_MAX_SPEED_MPS + 0.1, "reached " + topSpeed + " m/s");
         assertTrue(topSpeed > SwerveDrive.SYSID_MAX_SPEED_MPS - 0.1, "reached " + topSpeed + " m/s");
+    }
+
+    /** Refused while the command is built, so there is nothing to schedule and no voltage. */
+    @Test
+    void aRoomThatIsNotARealDistanceIsRefused() {
+        double[] rooms = {
+            Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 0.0, -0.0, -5.0
+        };
+        for (double room : rooms) {
+            for (Direction direction : Direction.values()) {
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> drive.sysIdDynamic(direction, room),
+                        "step test in " + room + " m");
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> drive.sysIdQuasistatic(direction, room),
+                        "ramp test in " + room + " m");
+            }
+        }
+        step();
+        for (FakeModuleIO module : io) {
+            assertEquals(0.0, module.volts, "no voltage");
+        }
+    }
+
+    /** With no distance to go by, the test must end, not run on to its time limit. */
+    @Test
+    void aWheelDistanceThatIsNotARealNumberEndsTheTest() {
+        step();
+        io[0].broken = true;
+        double traveled = run(drive.sysIdDynamic(Direction.FORWARD));
+        assertTrue(traveled < 0.1, "used " + traveled + " m");
     }
 
     @Test

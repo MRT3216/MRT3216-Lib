@@ -56,7 +56,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final CollisionDetector collisionDetector = new CollisionDetector();
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
-    /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
     /** Clear floor a drive SysId test may use when the caller does not say, meters. */
     public static final double SYSID_ROOM_METERS = 5.0;
 
@@ -66,6 +65,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** How hard the robot is assumed to stop after a SysId test, m/s^2: well under the tires' grip. */
     private static final double SYSID_STOPPING_MPS2 = 3.0;
 
+    /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
     private static final Alert gyroDisconnectedAlert =
             new Alert(
                     "Drive/GyroDisconnected",
@@ -380,6 +380,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
      * reporting is not the robot's real distance.
      *
      * @param roomMeters clear floor in the direction of the test, meters
+     * @throws IllegalArgumentException if the room is not a real number above zero
      */
     public Command sysIdQuasistatic(SysIdRoutine.Direction direction, double roomMeters) {
         return withinRoom(sysId.quasistatic(direction), roomMeters);
@@ -395,6 +396,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
      * the same way as {@link #sysIdQuasistatic(SysIdRoutine.Direction, double)}.
      *
      * @param roomMeters clear floor in the direction of the test, meters
+     * @throws IllegalArgumentException if the room is not a real number above zero
      */
     public Command sysIdDynamic(SysIdRoutine.Direction direction, double roomMeters) {
         return withinRoom(sysId.dynamic(direction), roomMeters);
@@ -402,6 +404,10 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Points the wheels straight for a second, then runs the test until a limit is reached. */
     private Command withinRoom(Command test, double roomMeters) {
+        if (!Double.isFinite(roomMeters) || roomMeters <= 0.0) {
+            throw new IllegalArgumentException(
+                    "A drive SysId test needs its clear floor in meters, above zero. Got " + roomMeters);
+        }
         double[] start = new double[modules.length];
         return run(() -> runCharacterization(0.0))
                 .withTimeout(1.0)
@@ -424,7 +430,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             speed = Math.max(speed, Math.abs(modules[i].getVelocityMetersPerSec()));
         }
         double stopping = speed * speed / (2.0 * SYSID_STOPPING_MPS2);
-        return speed >= SYSID_MAX_SPEED_MPS || traveled + stopping >= roomMeters;
+        // Written so that a reading that is not a real number ends the test too.
+        return !(speed < SYSID_MAX_SPEED_MPS && traveled + stopping < roomMeters);
     }
 
     /** Measured module velocities (angle and wheel speed). */
