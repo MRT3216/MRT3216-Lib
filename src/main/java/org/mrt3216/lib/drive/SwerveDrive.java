@@ -90,6 +90,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                 new SwerveModulePosition()
             };
     private final SwerveDrivePoseEstimator poseEstimator;
+    private final VisionCorrections visionCorrections;
     /**
      * Robot-relative velocity last sent to the modules (after wheel-speed limiting), or null when
      * the drive is not under velocity control (disabled, characterization).
@@ -134,6 +135,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         poseEstimator =
                 new SwerveDrivePoseEstimator(
                         kinematics, rawGyroRotation, lastModulePositions, Pose2d.ZERO);
+        visionCorrections = new VisionCorrections(poseEstimator::addVisionMeasurement);
         simTruePose =
                 RobotBase.isSimulation()
                         ? new SimTruePose(kinematics, lastModulePositions, Pose2d.ZERO)
@@ -280,6 +282,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             }
 
             poseEstimator.updateWithTime(sampleTimestamps[i], rawGyroRotation, modulePositions);
+            visionCorrections.odometryUpdated(sampleTimestamps[i]);
             if (simTruePose != null) {
                 simTruePose.update(modulePositions);
             }
@@ -468,6 +471,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** Resets the estimated pose. */
     public void setPose(Pose2d pose) {
         poseEstimator.resetPosition(rawGyroRotation, getModulePositions(), pose);
+        visionCorrections.reset();
         if (simTruePose != null) {
             simTruePose.reset(getModulePositions(), pose);
         }
@@ -495,7 +499,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     @Override
     public void addVisionMeasurement(
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
-        poseEstimator.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
+        visionCorrections.add(visionRobotPose, timestampSeconds, stdDevs);
     }
 
     /** Estimated heading at a past time, from the pose estimator's history (about 1.5 s). */

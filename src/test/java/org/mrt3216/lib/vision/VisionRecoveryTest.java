@@ -1,0 +1,358 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.drive.GyroIO;
+import org.mrt3216.lib.drive.ModuleIO;
+import org.mrt3216.lib.drive.SwerveConfig;
+import org.mrt3216.lib.drive.SwerveDrive;
+import org.wpilib.command2.CommandScheduler;
+import org.wpilib.fields.Field;
+import org.wpilib.fields.FieldTag;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation3d;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
+import org.wpilib.simulation.SimHooks;
+import org.wpilib.system.Timer;
+
+/**
+ * The real {@link Vision} feeding the real pose estimator in {@link SwerveDrive}: dropouts, late
+ * frames, frames out of order and solves facing the wrong way. Scripted wheels, gyro and cameras on
+ * a paused clock, so nothing is random. See docs/plans/vision-recovery-test.md.
+ */
+class VisionRecoveryTest {
+    private static final double TICK = 0.02;
+    private static final double WHEEL_RADIUS = 0.05;
+    private static final Pose2d START = new Pose2d(3.0, 4.0, Rotation2d.ZERO);
+    private static final Rotation3d FACING_BACK = new Rotation3d(0.0, 0.0, Math.PI);
+    private static final List<FieldTag> TAGS =
+            List.of(
+                    new FieldTag(1, new Pose3d(7.0, 3.5, 0.5, FACING_BACK)),
+                    new FieldTag(2, new Pose3d(7.0, 4.5, 0.5, FACING_BACK)));
+    private static final Field FIELD =
+            new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", TAGS);
+    private static final Transform3d ROBOT_TO_CAMERA =
+            new Transform3d(new Translation3d(0.3, 0.1, 0.4), Rotation3d.ZERO);
+
+    private static final class WheelIO implements ModuleIO {
+        double meters = 0.0;
+
+        @Override
+        public void updateInputs(ModuleIOInputs inputs) {
+            inputs.driveConnected = true;
+            inputs.turnConnected = true;
+            inputs.turnEncoderConnected = true;
+            inputs.drivePositionRad = meters / WHEEL_RADIUS;
+            inputs.odometryTimestamps = new double[] {Timer.getTimestamp()};
+            inputs.odometryDrivePositionsRad = new double[] {meters / WHEEL_RADIUS};
+            inputs.odometryTurnPositions = new Rotation2d[] {Rotation2d.ZERO};
+        }
+    }
+
+    private static final class FixedGyroIO implements GyroIO {
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            inputs.connected = true;
+            inputs.odometryYawTimestamps = new double[] {Timer.getTimestamp()};
+            inputs.odometryYawPositions = new Rotation2d[] {Rotation2d.ZERO};
+        }
+    }
+
+    /** Two tags seen from where the robot really was {@code ageSecs} ago, once per tick. */
+    private final class CameraIO implements VisionIO {
+        final VisionFaultInjector faults = new VisionFaultInjector();
+        double ageSecs = 0.04;
+        /** Turns the solve in place by this much, as a wrong solution of the tags does. */
+        Rotation3d wrongTurn = Rotation3d.ZERO;
+
+        @Override
+        public void updateInputs(VisionIOInputs inputs) {
+            inputs.connected = true;
+            inputs.frames = new FrameObservation[0];
+            inputs.tags = new TagObservation[0];
+            double captured = Timer.getTimestamp() - ageSecs;
+            Optional<Pose2d> truth = truthAt(captured);
+            if (truth.isEmpty()) {
+                return;
+            }
+            Pose3d camera = new Pose3d(truth.get()).transformBy(ROBOT_TO_CAMERA);
+            Pose3d middle = new Pose3d(7.0, 4.0, 0.5, Rotation3d.ZERO);
+            Pose3d solved =
+                    wrongTurn.equals(Rotation3d.ZERO)
+                            ? camera
+                            // The whole view swung around the tags: right distance, wrong side.
+                            : new Pose3d(
+                                    middle.getTranslation()
+                                            .plus(
+                                                    camera
+                                                            .getTranslation()
+                                                            .minus(middle.getTranslation())
+                                                            .rotateBy(wrongTurn)),
+                                    camera.getRotation().rotateBy(wrongTurn));
+            inputs.frames =
+                    new FrameObservation[] {
+                        new FrameObservation(
+                                captured,
+                                true,
+                                new Transform3d(solved.getTranslation(), solved.getRotation()),
+                                0.3)
+                    };
+            inputs.tags =
+                    TAGS.stream()
+                            .map(
+                                    tag -> {
+                                        var seen = new Transform3d(camera, tag.getPose());
+                                        return new TagObservation(0, tag.getID(), seen, seen, 0.1, true);
+                                    })
+                            .toArray(TagObservation[]::new);
+            faults.apply(inputs);
+        }
+    }
+
+    /** Forwards to the real drive and notes what was fused. */
+    private final class Watcher implements VisionConsumer {
+        @Override
+        public void addVisionMeasurement(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
+            fused.add(timestamp);
+            drive.addVisionMeasurement(pose, timestamp, stdDevs);
+        }
+
+        @Override
+        public Rotation2d getRotation() {
+            return drive.getRotation();
+        }
+
+        @Override
+        public Optional<Rotation2d> headingAt(double timestampSeconds) {
+            return drive.headingAt(timestampSeconds);
+        }
+
+        @Override
+        public double yawRateRadPerSec() {
+            return drive.yawRateRadPerSec();
+        }
+
+        @Override
+        public double maxAbsYawRateBetween(double startSeconds, double endSeconds) {
+            return drive.maxAbsYawRateBetween(startSeconds, endSeconds);
+        }
+    }
+
+    private record Truth(double timestamp, Pose2d pose) {}
+
+    private final WheelIO[] wheels = {new WheelIO(), new WheelIO(), new WheelIO(), new WheelIO()};
+    private final List<Double> fused = new ArrayList<>();
+    private final List<Truth> truths = new ArrayList<>();
+    private final List<CameraIO> cameras = new ArrayList<>();
+    private SwerveDrive drive;
+    private Vision vision;
+
+    @BeforeEach
+    void start() {
+        assertTrue(HAL.initialize());
+        SimHooks.pauseTiming();
+        SimHooks.stepTiming(1.0);
+        drive =
+                new SwerveDrive(config(), new FixedGyroIO(), wheels[0], wheels[1], wheels[2], wheels[3]);
+    }
+
+    @AfterEach
+    void stop() {
+        SimHooks.resumeTiming();
+        CommandScheduler.getInstance().unregisterSubsystem(drive);
+        CommandScheduler.getInstance().unregisterSubsystem(vision);
+    }
+
+    /** Cameras by name (names are alerts too, so each test uses its own), then a settled start. */
+    private void withCameras(String... names) {
+        for (int i = 0; i < names.length; i++) {
+            cameras.add(new CameraIO());
+        }
+        vision =
+                new Vision(
+                        new Watcher(),
+                        FIELD,
+                        Set.of(),
+                        VisionParams.defaults(),
+                        Arrays.stream(names).map(name -> new CameraConfig(name, ROBOT_TO_CAMERA)).toList(),
+                        cameras.toArray(new VisionIO[0]));
+        drive.periodic();
+        drive.setPose(START);
+        ticks(25, 0.0);
+        assertFalse(fused.isEmpty(), "no camera frame reached the drive");
+        assertTrue(error() < 0.01, "off by " + error() + " m before any fault");
+    }
+
+    private Optional<Pose2d> truthAt(double timestamp) {
+        Truth found = null;
+        for (Truth truth : truths) {
+            if (truth.timestamp() <= timestamp + 1e-6) {
+                found = truth;
+            }
+        }
+        return Optional.ofNullable(found).map(Truth::pose);
+    }
+
+    private void ticks(int count, double metersPerTick) {
+        for (int i = 0; i < count; i++) {
+            SimHooks.stepTiming(TICK);
+            for (WheelIO wheel : wheels) {
+                wheel.meters += metersPerTick;
+            }
+            drive.periodic();
+            truths.add(new Truth(Timer.getTimestamp(), drive.getSimTruePose()));
+            vision.periodic();
+        }
+    }
+
+    private double error() {
+        return drive.getPose().getTranslation().getDistance(drive.getSimTruePose().getTranslation());
+    }
+
+    /** 1.2 m of wheel travel of which a quarter is slip, with no camera frames. */
+    private void slipBlind() {
+        cameras.forEach(camera -> camera.faults.setDropRate(1.0));
+        ticks(15, 0.0); // frames already in flight
+        fused.clear();
+        drive.setSimSlipFraction(0.25);
+        ticks(30, 0.04);
+        drive.setSimSlipFraction(0.0);
+        assertEquals(0, fused.size(), "frames fused during the dropout");
+        assertEquals(0.30, error(), 0.02);
+    }
+
+    @Test
+    void aStaleFrameIsRefusedAndFreshOnesRecoverTheSlip() {
+        withCameras("recovery");
+        slipBlind();
+        CameraIO camera = cameras.get(0);
+        ticks(40, 0.0);
+        double before = error();
+
+        camera.faults.clear();
+        camera.ageSecs = 0.45;
+        ticks(1, 0.0);
+        assertTrue(drive.getPoseAt(Timer.getTimestamp() - 0.45).isPresent());
+        assertEquals(0, fused.size(), "a frame 0.45 s old was fused");
+        assertEquals(before, error(), 1e-6);
+
+        camera.ageSecs = 0.04;
+        Pose2d truth = drive.getSimTruePose();
+        ticks(25, 0.0);
+        assertFalse(fused.isEmpty(), "no fresh frame reached the drive");
+        assertTrue(error() < before / 2.0, "error went from " + before + " to only " + error());
+        assertEquals(truth, drive.getSimTruePose());
+        assertEquals(0.0, drive.getRotation().getRadians(), 1e-9);
+    }
+
+    /**
+     * A slow camera's frame from before the slip arrives after a fast camera already corrected it.
+     * It is true, and old: it must not take the fast camera's corrections away.
+     */
+    @Test
+    void anOlderFrameFromASlowerCameraKeepsTheNewerCorrections() {
+        withCameras("order-fast", "order-slow");
+        slipBlind();
+        cameras.get(0).faults.clear();
+        ticks(10, 0.0);
+        double corrected = error();
+        assertTrue(corrected < 0.1, "the fast camera only got the error to " + corrected);
+
+        cameras.get(0).faults.setDropRate(1.0);
+        cameras.get(1).faults.clear();
+        cameras.get(1).ageSecs = 0.24; // before every one of the fast camera's frames
+        ticks(1, 0.0);
+        assertTrue(
+                error() <= corrected + 0.01,
+                "an older frame took the error from " + corrected + " back to " + error());
+    }
+
+    /** One frame solved 90 degrees around the tags, the way an ambiguous set of tags can be. */
+    @Test
+    void aMultiTagSolveFacingTheWrongWayIsNotFused() {
+        withCameras("wrong-way");
+        fused.clear();
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
+        ticks(1, 0.0);
+        assertEquals(0, fused.size(), "fused a pose turned 90 degrees");
+        assertTrue(error() < 0.01, "moved the pose by " + error() + " m");
+
+        cameras.get(0).wrongTurn = Rotation3d.ZERO;
+        ticks(1, 0.0);
+        assertEquals(1, fused.size(), "the next good frame must be fused");
+    }
+
+    /** When the robot's own heading is the wrong one, the driver must still be told. */
+    @Test
+    void aWrongRobotHeadingStillRaisesTheHeadingCheck() {
+        withCameras("wrong-heading");
+        assertFalse(vision.isHeadingMismatched());
+        ticks(1, 0.0);
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
+        ticks(60, 0.0);
+        assertTrue(vision.isHeadingMismatched());
+    }
+
+    /** A heading reset by eye is often some degrees off: the position must survive that. */
+    @Test
+    void aHeadingAFewDegreesOffKeepsTheCameras() {
+        withCameras("few-degrees");
+        fused.clear();
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(15.0));
+        ticks(5, 0.0);
+        assertEquals(5, fused.size());
+    }
+
+    private static SwerveConfig config() {
+        return new SwerveConfig(
+                null,
+                0,
+                null,
+                module(0.3, 0.3),
+                module(0.3, -0.3),
+                module(-0.3, 0.3),
+                module(-0.3, -0.3),
+                4.0,
+                250.0,
+                true,
+                50.0,
+                5.0,
+                1.5,
+                null,
+                null,
+                null);
+    }
+
+    private static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+            module(double x, double y) {
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.LocationX = x;
+        m.LocationY = y;
+        m.WheelRadius = WHEEL_RADIUS;
+        return m;
+    }
+}

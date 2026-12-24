@@ -299,7 +299,7 @@ public class Vision extends SubsystemBase {
             var result = processor.process(i, camera, cameraInputs, consumer, now, params, precisionMode);
             if (!camera.logOnly()) {
                 toFuse.addAll(result.accepted());
-                addHeadingSamples(result.accepted());
+                addHeadingSamples(result);
             }
 
             List<Pose3d> tagPoses = tagPoses(cameraInputs);
@@ -368,26 +368,40 @@ public class Vision extends SubsystemBase {
         LoggedTracer.record("Vision");
     }
 
-    /** Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check. */
-    private void addHeadingSamples(List<Measurement> accepted) {
-        for (Measurement measurement : accepted) {
-            if (measurement.type() != VisionProcessor.SourceType.MULTI_TAG) {
-                continue;
+    /**
+     * Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check, with those
+     * refused only for their heading: when the robot's heading is wrong, those are the evidence.
+     */
+    private void addHeadingSamples(VisionProcessor.Result result) {
+        for (Measurement measurement : result.accepted()) {
+            if (measurement.type() == VisionProcessor.SourceType.MULTI_TAG) {
+                addHeadingSample(measurement.timestamp(), measurement.pose());
             }
-            consumer.headingAt(measurement.timestamp())
-                    .ifPresent(
-                            heading ->
-                                    headingCheck.addSample(
-                                            measurement.timestamp(),
-                                            measurement.pose().getRotation().getZ(),
-                                            heading.getRadians()));
         }
+        for (Rejection rejection : result.rejected()) {
+            if (rejection.multiTag() && rejection.reason() == RejectReason.HEADING_MISMATCH) {
+                addHeadingSample(rejection.timestamp(), rejection.pose());
+            }
+        }
+    }
+
+    private void addHeadingSample(double timestamp, Pose3d pose) {
+        consumer.headingAt(timestamp)
+                .ifPresent(
+                        heading ->
+                                headingCheck.addSample(
+                                        timestamp, pose.getRotation().getZ(), heading.getRadians()));
+    }
+
+    /** True while recent multi-tag solves agree that the robot's heading is wrong. */
+    boolean isHeadingMismatched() {
+        return headingCheck.isMismatched(Math.toRadians(HEADING_MISMATCH_LIMIT_DEG));
     }
 
     private void updateHeadingCheck(double now) {
         headingCheck.update(now);
         double medianDeg = Math.toDegrees(headingCheck.medianErrorRad());
-        boolean mismatched = headingCheck.isMismatched(Math.toRadians(HEADING_MISMATCH_LIMIT_DEG));
+        boolean mismatched = isHeadingMismatched();
         Logger.recordOutput("Vision/HeadingCheck/MedianErrorDeg", medianDeg);
         Logger.recordOutput("Vision/HeadingCheck/Samples", headingCheck.sampleCount());
         Logger.recordOutput("Vision/HeadingCheck/Mismatched", mismatched);

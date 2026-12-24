@@ -30,7 +30,8 @@ import org.wpilib.math.util.MathUtil;
  *
  * <ul>
  *   <li>Multi-tag: robot pose = fieldToCamera * robotToCamera^-1, position std dev {@code
- *       kMultiTag * d^2 / n} over the tags the solve used.
+ *       kMultiTag * d^2 / n} over the tags the solve used. Reject it if its heading is more than
+ *       {@link #MAX_MULTI_TAG_HEADING_ERROR_RAD} from the robot's at the frame's time.
  *   <li>Single tag: build the robot pose from both the best and the alternate tag solve and keep
  *       the one whose yaw matches the gyro heading at the frame's time. Reject it if that is still
  *       more than {@code maxHeadingErrorRad} off, or the tag is beyond the camera's range.
@@ -133,6 +134,11 @@ public final class VisionProcessor {
         public Rejection(int cameraIndex, double timestamp, Pose3d pose, RejectReason reason) {
             this(cameraIndex, timestamp, pose, reason, Double.NaN);
         }
+
+        /** Whether this was a multi-tag solve: only those have a reprojection error. */
+        boolean multiTag() {
+            return !Double.isNaN(reprojectionError);
+        }
     }
 
     /** Everything one camera produced in one loop. */
@@ -140,6 +146,14 @@ public final class VisionProcessor {
 
     /** How far before a single-tag frame a fast turn still rejects it, seconds. */
     public static final double SINGLE_TAG_YAW_WINDOW_SECS = 0.3;
+
+    /**
+     * Largest difference between a multi-tag solve's heading and the robot's, radians (30 degrees).
+     * Beyond it the solve is on the wrong side of the tags, or the robot's heading is wrong; either
+     * way its position cannot be used. Wide, because a heading that is a few degrees off after a
+     * reset by eye must not cost the robot its position.
+     */
+    public static final double MAX_MULTI_TAG_HEADING_ERROR_RAD = Math.toRadians(30.0);
 
     /** Future timestamps within this much of now are clock jitter, not errors. */
     private static final double FUTURE_TOLERANCE_SECS = 0.02;
@@ -193,7 +207,16 @@ public final class VisionProcessor {
             }
             if (frame.hasMultitag()) {
                 processMultiTag(
-                        cameraIndex, camera, frame, frameTags, now, yawRate, params, accepted, rejected);
+                        cameraIndex,
+                        camera,
+                        frame,
+                        frameTags,
+                        robot,
+                        now,
+                        yawRate,
+                        params,
+                        accepted,
+                        rejected);
             } else {
                 processSingleTag(
                         cameraIndex,
@@ -223,6 +246,7 @@ public final class VisionProcessor {
             CameraConfig camera,
             FrameObservation frame,
             List<TagObservation> frameTags,
+            RobotHistory robot,
             double now,
             double yawRate,
             VisionParams params,
@@ -266,6 +290,13 @@ public final class VisionProcessor {
                 && params.maxMultiTagReprojectionError() > 0.0
                 && reprojectionError > params.maxMultiTagReprojectionError()) {
             reason = RejectReason.MULTITAG_REPROJECTION;
+        }
+        // Last, so HEADING_MISMATCH means the solve was good in every other way.
+        if (reason == null
+                && robot.headingAt(frame.timestamp())
+                        .filter(heading -> yawError(pose, heading) > MAX_MULTI_TAG_HEADING_ERROR_RAD)
+                        .isPresent()) {
+            reason = RejectReason.HEADING_MISMATCH;
         }
         if (reason != null) {
             rejected.add(new Rejection(cameraIndex, frame.timestamp(), pose, reason, reprojectionError));
