@@ -10,36 +10,101 @@ import java.util.List;
 import org.photonvision.PhotonCamera;
 import org.photonvision.targeting.PhotonPipelineResult;
 import org.photonvision.targeting.PhotonTrackedTarget;
+import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.system.Timer;
 
 /**
  * Camera IO for a PhotonVision coprocessor. Reports every unread frame's multi-tag camera pose
  * (when the coprocessor solved one) and each tag's camera-relative solves. No transforms, no
  * filtering.
+ *
+ * <p>PhotonLib throws when the coprocessor runs a PhotonVision version whose messages it cannot
+ * read. That must not stop the robot program, so an exception here only turns this camera off: it
+ * reports not connected, with the reason in {@code error}, until it reads cleanly again.
  */
 public class VisionIOPhotonVision implements VisionIO {
+    /**
+     * How long a camera stays off after its last error, seconds. PhotonLib checks the version only
+     * every 5 s and hands out whatever it decoded in between, so this must be longer than that.
+     */
+    static final double ERROR_HOLD_SECS = 6.0;
+
+    /** With no new frame for this long the last target angle is too old to aim with, seconds. */
+    static final double TARGET_TIMEOUT_SECS = 0.25;
+
     protected final PhotonCamera camera;
+
+    /** Time of the last error, negative infinity before the first. */
+    private double lastErrorTime = Double.NEGATIVE_INFINITY;
+
+    private String lastError = "";
+    private double lastFrameTime = Double.NEGATIVE_INFINITY;
 
     /** @param camera the camera; only its name is used here */
     public VisionIOPhotonVision(CameraConfig camera) {
         this.camera = new PhotonCamera(camera.name());
     }
 
+    /** Reads the frames since the last call. Throws what PhotonLib throws; a test can override it. */
+    List<PhotonPipelineResult> readFrames() {
+        return camera.getAllUnreadResults();
+    }
+
+    /** The clock PhotonLib times its version check with, seconds; a test can override it. */
+    double now() {
+        return Timer.getMonotonicTimestamp();
+    }
+
     @Override
     public void updateInputs(VisionIOInputs inputs) {
+        double now = now();
+        try {
+            // Read even during the hold: only reading makes PhotonLib check the version again.
+            List<PhotonPipelineResult> results = readFrames();
+            if (now - lastErrorTime >= ERROR_HOLD_SECS) {
+                lastError = "";
+                readResults(inputs, results, now);
+                return;
+            }
+        } catch (RuntimeException e) {
+            lastErrorTime = now;
+            String error = e.getMessage() == null ? e.toString() : e.getMessage();
+            if (!error.equals(lastError)) {
+                DriverStationErrors.reportError(
+                        "Camera " + camera.getName() + " is off: " + error, e.getStackTrace());
+            }
+            lastError = error;
+        }
+        inputs.connected = false;
+        inputs.error = lastError;
+        clearTarget(inputs);
+        inputs.frames = new FrameObservation[0];
+        inputs.tags = new TagObservation[0];
+        inputs.robotPoses = new RobotPoseObservation[0];
+    }
+
+    private static void clearTarget(VisionIOInputs inputs) {
+        inputs.hasTarget = false;
+        inputs.latestTargetObservation = new TargetObservation(Rotation2d.ZERO, Rotation2d.ZERO);
+    }
+
+    private void readResults(VisionIOInputs inputs, List<PhotonPipelineResult> results, double now) {
         inputs.connected = camera.isConnected();
+        inputs.error = "";
 
         List<FrameObservation> frames = new ArrayList<>();
         List<TagObservation> tags = new ArrayList<>();
-        for (PhotonPipelineResult result : camera.getAllUnreadResults()) {
+        for (PhotonPipelineResult result : results) {
             if (result.hasTargets()) {
                 PhotonTrackedTarget best = result.getBestTarget();
+                inputs.hasTarget = true;
                 inputs.latestTargetObservation =
                         new TargetObservation(
                                 Rotation2d.fromDegrees(best.getYaw()), Rotation2d.fromDegrees(best.getPitch()));
             } else {
-                inputs.latestTargetObservation = new TargetObservation(Rotation2d.ZERO, Rotation2d.ZERO);
+                clearTarget(inputs);
             }
 
             int frameIndex = frames.size();
@@ -71,6 +136,13 @@ public class VisionIOPhotonVision implements VisionIO {
                                 target.poseAmbiguity,
                                 usedIds.contains((short) target.fiducialId)));
             }
+        }
+
+        if (!results.isEmpty()) {
+            lastFrameTime = now;
+        }
+        if (!inputs.connected || now - lastFrameTime > TARGET_TIMEOUT_SECS) {
+            clearTarget(inputs);
         }
 
         inputs.frames = frames.toArray(new FrameObservation[0]);

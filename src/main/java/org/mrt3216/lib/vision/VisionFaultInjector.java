@@ -9,6 +9,7 @@ import java.util.Random;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation3d;
@@ -111,6 +112,9 @@ public final class VisionFaultInjector {
         }
         if (disconnected) {
             inputs.connected = false;
+            inputs.hasTarget = false;
+            inputs.latestTargetObservation =
+                    new VisionIO.TargetObservation(Rotation2d.ZERO, Rotation2d.ZERO);
             inputs.frames = new FrameObservation[0];
             inputs.tags = new TagObservation[0];
             inputs.robotPoses = new VisionIO.RobotPoseObservation[0];

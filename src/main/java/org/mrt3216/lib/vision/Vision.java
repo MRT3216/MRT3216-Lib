@@ -57,6 +57,9 @@ import org.wpilib.util.Alert;
  * off the coprocessor looks connected to the robot). PhotonVision sends a frame every capture,
  * tags or not, so silence means a problem. The alert starts after the camera's first frame, and
  * Limelight IO (which sends no frames) never raises it.
+ *
+ * <p>A camera that cannot be read at all (usually a different PhotonVision version on the
+ * coprocessor) raises an "off" alert with the reason. Only that camera is lost.
  */
 public class Vision extends SubsystemBase {
     /** Heading disagreement with multi-tag vision that raises the alert, degrees. */
@@ -75,12 +78,15 @@ public class Vision extends SubsystemBase {
     private final VisionIOInputsAutoLogged[] inputs;
     private final Alert[] disconnectedAlerts;
     private final Alert[] stalledAlerts;
+    private final Alert[] errorAlerts;
     /** Capture time of each camera's newest frame so far, NaN before the first. */
     private final double[] lastFrameTimestamps;
     private final VisionProcessor processor;
     private final HeadingCheck headingCheck = HeadingCheck.defaults();
-    private final Alert headingMismatchAlert =
+    /** Static because an alert name can be used once per program, and tests build several of these. */
+    private static final Alert HEADING_MISMATCH_ALERT =
             new Alert("Vision/HeadingMismatch", "", Alert.Level.HIGH);
+
 
     private final LoggedTunableNumber kMultiTag;
     private final LoggedTunableNumber kSingleTag;
@@ -151,6 +157,7 @@ public class Vision extends SubsystemBase {
         inputs = new VisionIOInputsAutoLogged[io.length];
         disconnectedAlerts = new Alert[io.length];
         stalledAlerts = new Alert[io.length];
+        errorAlerts = new Alert[io.length];
         lastFrameTimestamps = new double[io.length];
         Arrays.fill(lastFrameTimestamps, Double.NaN);
         for (int i = 0; i < io.length; i++) {
@@ -169,6 +176,8 @@ public class Vision extends SubsystemBase {
                                     + FRAME_TIMEOUT_SECS
                                     + " s.",
                             Alert.Level.MEDIUM);
+            errorAlerts[i] =
+                    new Alert("Vision/" + cameras.get(i).name() + "/Error", "", Alert.Level.HIGH);
         }
     }
 
@@ -191,9 +200,28 @@ public class Vision extends SubsystemBase {
                 maxMultiTagReprojectionError.get());
     }
 
-    /** Horizontal angle to the best target seen by a camera, for simple aiming. */
+    /**
+     * Whether a camera sees a target right now. False when it is unplugged, stalled or off because
+     * of an error. An aiming command should check this first and stop turning when it is false.
+     */
+    public boolean hasTarget(int cameraIndex) {
+        return inputs[cameraIndex].hasTarget;
+    }
+
+    /**
+     * Horizontal angle to the best target seen by a camera, for simple aiming. Zero when there is no
+     * target, so check {@link #hasTarget} first.
+     */
     public Rotation2d getTargetX(int cameraIndex) {
         return inputs[cameraIndex].latestTargetObservation.tx();
+    }
+
+    /** The dashboard text for a camera that cannot be read, or empty when it can. */
+    String cameraErrorText(int cameraIndex) {
+        String error = inputs[cameraIndex].error;
+        return error.isEmpty()
+                ? ""
+                : "Vision camera " + cameras.get(cameraIndex).name() + " is off: " + error;
     }
 
     /** Whether a camera saw a tag in the latest loop. */
@@ -251,6 +279,13 @@ public class Vision extends SubsystemBase {
             VisionIOInputsAutoLogged cameraInputs = inputs[i];
             disconnectedAlerts[i].set(!cameraInputs.connected);
             MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Disconnected", !cameraInputs.connected);
+            String errorText = cameraErrorText(i);
+            boolean hasError = !errorText.isEmpty();
+            if (hasError) {
+                errorAlerts[i].setText(errorText);
+            }
+            errorAlerts[i].set(hasError);
+            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Error", hasError);
             // Forget the last frame while disconnected, so a reconnect doesn't read as a stall.
             lastFrameTimestamps[i] =
                     cameraInputs.connected
@@ -357,13 +392,13 @@ public class Vision extends SubsystemBase {
         Logger.recordOutput("Vision/HeadingCheck/Samples", headingCheck.sampleCount());
         Logger.recordOutput("Vision/HeadingCheck/Mismatched", mismatched);
         if (mismatched) {
-            headingMismatchAlert.setText(
+            HEADING_MISMATCH_ALERT.setText(
                     String.format(
                             "Robot heading is %.0f deg off from multi-tag vision. Reset the heading or"
                                     + " check the gyro.",
                             medianDeg));
         }
-        headingMismatchAlert.set(mismatched);
+        HEADING_MISMATCH_ALERT.set(mismatched);
     }
 
     private List<Pose3d> tagPoses(VisionIOInputsAutoLogged cameraInputs) {
