@@ -370,6 +370,10 @@ public final class VisionProcessor {
         }
 
         // Again for the chosen solve: the alternate can be much farther away than the best one.
+        if (!Double.isFinite(distance)) {
+            rejected.add(new Rejection(cameraIndex, timestamp, chosen, RejectReason.NOT_FINITE));
+            return;
+        }
         if (distance > camera.maxSingleTagDistanceMeters()) {
             rejected.add(new Rejection(cameraIndex, timestamp, chosen, RejectReason.TOO_FAR));
             return;

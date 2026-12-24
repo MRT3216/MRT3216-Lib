@@ -491,6 +491,29 @@ class VisionProcessorTest {
     }
 
     @Test
+    void anAlternateSolveThatIsNotARealNumberIsRejected() {
+        // The best solve is good but faces the wrong way, so the gyro picks the alternate.
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Transform3d good = cameraToTag(ROBOT);
+        assertEquals(
+                1,
+                process(singleTagFrame(cameraToTag(turned), good, 0.4), STILL_FACING_TAG).accepted().size(),
+                "with real numbers the alternate is used");
+        for (double bad : NOT_FINITE) {
+            for (Translation3d translation :
+                    List.of(
+                            new Translation3d(bad, good.getY(), good.getZ()),
+                            new Translation3d(good.getX(), bad, good.getZ()),
+                            new Translation3d(good.getX(), good.getY(), bad))) {
+                Transform3d alternate = new Transform3d(translation, good.getRotation());
+                assertRejected(
+                        process(singleTagFrame(cameraToTag(turned), alternate, 0.4), STILL_FACING_TAG),
+                        RejectReason.NOT_FINITE);
+            }
+        }
+    }
+
+    @Test
     void theRangeLimitAlsoAppliesToTheAlternateSolve() {
         // The best solve is in range but faces the wrong way; the alternate matches the gyro from
         // beyond the camera's range.
