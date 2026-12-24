@@ -95,9 +95,12 @@ nothing about what happens when power goes.
 A real match log is the full proof: replay it through the robot code and compare the logged
 outputs with the recorded ones.
 
-## Not covered by unit tests
+## What the first bench run is still for
 
-`MechanismIOYams` and `MotorInputs.update` talk to a YAMS `SmartMotorController`, which needs a
-motor controller to exist. They are checked by the first bench run: command the motor, watch
-`/<Name>/Position`, `AppliedVolts` and `StatorCurrentAmps` in AdvantageScope, and confirm the
-numbers follow the command.
+`MechanismIOYams` and `MotorInputs.update` can be unit tested on a **simulated** TalonFX, with no
+hardware. The Lib has no example test for this yet (Phase 24 in [PLAN.md](PLAN.md)). Read the gains back
+from the simulated motor in that test, because YAMS may not use the unit you expect.
+
+A test cannot check motor direction, real current or real gains. On the first bench run, command the
+motor, watch `/<Name>/Position`, `AppliedVolts` and `StatorCurrentAmps` in AdvantageScope, and confirm
+that the numbers follow the command.
