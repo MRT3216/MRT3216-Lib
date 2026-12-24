@@ -57,6 +57,15 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
     /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
+    /** Clear floor a drive SysId test may use when the caller does not say, meters. */
+    public static final double SYSID_ROOM_METERS = 5.0;
+
+    /** A drive SysId test ends at this speed, m/s. */
+    public static final double SYSID_MAX_SPEED_MPS = 3.0;
+
+    /** How hard the robot is assumed to stop after a SysId test, m/s^2: well under the tires' grip. */
+    private static final double SYSID_STOPPING_MPS2 = 3.0;
+
     private static final Alert gyroDisconnectedAlert =
             new Alert(
                     "Drive/GyroDisconnected",
@@ -359,14 +368,63 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         stop();
     }
 
-    /** Quasistatic SysId test in the given direction. */
+    /** {@link #sysIdQuasistatic(SysIdRoutine.Direction, double)} with {@link #SYSID_ROOM_METERS}. */
     public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.quasistatic(direction));
+        return sysIdQuasistatic(direction, SYSID_ROOM_METERS);
     }
 
-    /** Dynamic SysId test in the given direction. */
+    /**
+     * Quasistatic SysId test in the given direction: a slow voltage ramp in a straight line. It ends
+     * by itself while the robot can still stop within {@code roomMeters} of where it started, or at
+     * {@link #SYSID_MAX_SPEED_MPS}. Still keep a hand on the disable key: a wheel that slips or stops
+     * reporting is not the robot's real distance.
+     *
+     * @param roomMeters clear floor in the direction of the test, meters
+     */
+    public Command sysIdQuasistatic(SysIdRoutine.Direction direction, double roomMeters) {
+        return withinRoom(sysId.quasistatic(direction), roomMeters);
+    }
+
+    /** {@link #sysIdDynamic(SysIdRoutine.Direction, double)} with {@link #SYSID_ROOM_METERS}. */
     public Command sysIdDynamic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.dynamic(direction));
+        return sysIdDynamic(direction, SYSID_ROOM_METERS);
+    }
+
+    /**
+     * Dynamic SysId test in the given direction: a 7 V step in a straight line. It ends by itself
+     * the same way as {@link #sysIdQuasistatic(SysIdRoutine.Direction, double)}.
+     *
+     * @param roomMeters clear floor in the direction of the test, meters
+     */
+    public Command sysIdDynamic(SysIdRoutine.Direction direction, double roomMeters) {
+        return withinRoom(sysId.dynamic(direction), roomMeters);
+    }
+
+    /** Points the wheels straight for a second, then runs the test until a limit is reached. */
+    private Command withinRoom(Command test, double roomMeters) {
+        double[] start = new double[modules.length];
+        return run(() -> runCharacterization(0.0))
+                .withTimeout(1.0)
+                .andThen(
+                        runOnce(
+                                () -> {
+                                    for (int i = 0; i < modules.length; i++) {
+                                        start[i] = modules[i].getPositionMeters();
+                                    }
+                                }))
+                .andThen(test.until(() -> sysIdLimitReached(start, roomMeters)));
+    }
+
+    /** The wheel that went farthest or fastest decides, so one dead module cannot hide the motion. */
+    private boolean sysIdLimitReached(double[] start, double roomMeters) {
+        double traveled = 0.0;
+        double speed = 0.0;
+        for (int i = 0; i < modules.length; i++) {
+            traveled = Math.max(traveled, Math.abs(modules[i].getPositionMeters() - start[i]));
+            speed = Math.max(speed, Math.abs(modules[i].getVelocityMetersPerSec()));
+        }
+        double stopping = speed * speed / (2.0 * SYSID_STOPPING_MPS2);
+        return speed >= SYSID_MAX_SPEED_MPS || traveled + stopping >= roomMeters;
     }
 
     /** Measured module velocities (angle and wheel speed). */
