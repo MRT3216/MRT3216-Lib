@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.ArrayDeque;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.GyroIO;
 import org.mrt3216.lib.drive.ModuleIO;
@@ -739,6 +740,78 @@ class DriveToPoseTest {
         }
         assertTrue(command.isFinished(), "finished within 10 s");
         assertTrue(drive.pose.getTranslation().getDistance(target[0].getTranslation()) < 0.02);
+    }
+
+    // --- Stopping from speed -----------------------------------------------------------------
+
+    /** Command to wheels, seconds: CAN, control loops and the motors' response. */
+    private static final double RESPONSE_DELAY_SECS = 0.06;
+
+    /** The hardest the carpet lets the robot change speed, m/s^2. */
+    private static final double GRIP_MPS2 = 10.0;
+
+    /**
+     * How far past the target the robot goes, meters, when the command starts {@code distance} away
+     * at {@code speed} straight toward it. Unlike {@link #step} this robot answers late and has
+     * limited grip, because one that does exactly as told hides the problem.
+     *
+     * @param jumpFrom if positive, the command first drives toward a target this much farther, which
+     *     then jumps to {@code distance} (the re-seed path instead of {@code initialize})
+     */
+    private static double overshoot(double distance, double speed, double jumpFrom) {
+        FakeDrive drive = FakeDrive.fresh();
+        drive.fieldVelocities = new ChassisVelocities(speed, 0.0, 0.0);
+        Pose2d[] target = {pose(distance + jumpFrom, 0.0, 0.0)};
+        DriveToPose command = command(drive, target, false);
+        command.initialize();
+        double x = 0.0;
+        double velocity = speed;
+        double farthest = 0.0;
+        ArrayDeque<Double> sent = new ArrayDeque<>();
+        for (int i = 0; i < Math.round(RESPONSE_DELAY_SECS / DT); i++) {
+            sent.add(speed);
+        }
+        if (jumpFrom > 0.0) {
+            command.execute();
+            target[0] = pose(distance, 0.0, 0.0);
+        }
+        for (int i = 0; i < 300; i++) {
+            command.execute();
+            sent.add(drive.lastCommand.vx);
+            double wanted = sent.remove();
+            velocity += Math.clamp(wanted - velocity, -GRIP_MPS2 * DT, GRIP_MPS2 * DT);
+            x += velocity * DT;
+            farthest = Math.max(farthest, x);
+            drive.pose = pose(x, 0.0, 0.0);
+            drive.fieldVelocities = new ChassisVelocities(velocity, 0.0, 0.0);
+        }
+        assertEquals(distance, x, CONFIG.positionToleranceMeters() + 0.005, "settles on the target");
+        return farthest - distance;
+    }
+
+    @Test
+    void aFastStartCloseToTheTargetStopsThere() {
+        // At 3 m/s this robot needs 0.63 m to stop at full grip, so 0.7 m is close to the limit.
+        for (double distance : new double[] {0.7, 1.0, 1.4, 2.0}) {
+            double overshoot = overshoot(distance, 3.0, 0.0);
+            assertTrue(overshoot < 0.04, distance + " m away: overshoots " + overshoot + " m");
+        }
+    }
+
+    @Test
+    void tooCloseToStopItOvershootsNoMoreThanItMust() {
+        // Coasting through the delay, then full-grip braking: 0.18 m + 0.45 m, from 0.5 m away.
+        double unavoidable = 3.0 * RESPONSE_DELAY_SECS + 3.0 * 3.0 / (2.0 * GRIP_MPS2) - 0.5;
+        double overshoot = overshoot(0.5, 3.0, 0.0);
+        assertTrue(overshoot < unavoidable + 0.02, "overshoots " + overshoot + " m");
+    }
+
+    @Test
+    void aTargetThatJumpsTooCloseAlsoStopsThere() {
+        for (double distance : new double[] {0.8, 1.0, 1.4}) {
+            double overshoot = overshoot(distance, 3.0, 2.0);
+            assertTrue(overshoot < 0.04, distance + " m away: overshoots " + overshoot + " m");
+        }
     }
 
     // --- end ---------------------------------------------------------------------------------
