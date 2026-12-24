@@ -111,6 +111,7 @@ class SysIdLimitTest {
             test.execute();
             step();
         }
+        assertTrue(test.isFinished(), "it must end by itself");
         test.end(false);
         assertEquals(0.0, io[0].volts, 0.0, "the motors are off after the test");
         while (Math.abs(io[0].speed) > 1e-6) {
@@ -137,6 +138,7 @@ class SysIdLimitTest {
     void aSmallerRoomIsRespected() {
         double traveled = run(drive.sysIdDynamic(Direction.FORWARD, 2.5));
         assertTrue(traveled < 2.6, "used " + traveled + " m");
+        assertTrue(traveled > 1.5, "it does use the room, used " + traveled + " m");
     }
 
     @Test
@@ -185,6 +187,7 @@ class SysIdLimitTest {
         io[0].reporting = false;
         double traveled = run(drive.sysIdDynamic(Direction.FORWARD));
         assertTrue(traveled < DEFAULT_ROOM_METERS + 0.1, "used " + traveled + " m");
+        assertTrue(traveled > 3.0, "the test still runs, used " + traveled + " m");
     }
 
     private static SwerveConfig config() {
