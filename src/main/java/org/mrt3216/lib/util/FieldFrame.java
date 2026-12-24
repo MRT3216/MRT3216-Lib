@@ -26,7 +26,7 @@ public enum FieldFrame {
     CENTER;
 
     /** The frame of the WPILib version this lib is built with. */
-    public static final FieldFrame CURRENT = BLUE_CORNER;
+    public static final FieldFrame CURRENT = CENTER;
 
     /**
      * True when a point is on the field, or at most {@code margin} outside it. False for NaN.

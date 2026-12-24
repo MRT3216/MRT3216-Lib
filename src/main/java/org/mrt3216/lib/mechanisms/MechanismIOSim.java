@@ -6,7 +6,7 @@ package org.mrt3216.lib.mechanisms;
 import org.wpilib.math.controller.PIDController;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.math.system.Models;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.simulation.DCMotorSim;
 
 /**
@@ -44,34 +44,34 @@ public class MechanismIOSim implements MechanismIO {
     public MechanismIOSim(DCMotor motor, double gearReduction, double inertiaKgM2, double kP) {
         sim =
                 new DCMotorSim(
-                        Models.singleJointedArmFromPhysicalConstants(motor, inertiaKgM2, gearReduction),
+                        Models.angularPositionFromPhysicalConstants(motor, inertiaKgM2, gearReduction),
                         motor);
         controller = new PIDController(kP, 0.0, 0.0);
         // Volts per (mechanism rotation per second) to hold a speed against back-EMF.
-        velocityFeedForwardVoltsPerRps = Units.rotationsToRadians(1.0) / motor.Kv * gearReduction;
+        velocityFeedForwardVoltsPerRps = UnitConversions.rotationsToRadians(1.0) / motor.Kv * gearReduction;
     }
 
     @Override
     public void updateInputs(MotorInputs inputs) {
         switch (mode) {
             case POSITION ->
-                    appliedVolts = controller.calculate(Units.radiansToRotations(sim.getAngularPosition()));
+                    appliedVolts = controller.calculate(UnitConversions.radiansToRotations(sim.getAngularPosition()));
             case VELOCITY ->
                     appliedVolts =
                             velocityFeedForwardVoltsPerRps * setpointRotations
                                     + controller.calculate(
-                                            Units.radiansToRotations(sim.getAngularVelocity()));
+                                            UnitConversions.radiansToRotations(sim.getAngularVelocity()));
             case VOLTAGE -> {}
         }
         appliedVolts = Math.clamp(appliedVolts, -NOMINAL_BATTERY_VOLTS, NOMINAL_BATTERY_VOLTS);
         sim.setInputVoltage(appliedVolts);
         sim.update(LOOP_SECONDS);
 
-        inputs.positionRotations = Units.radiansToRotations(sim.getAngularPosition());
-        inputs.velocityRotationsPerSec = Units.radiansToRotations(sim.getAngularVelocity());
+        inputs.positionRotations = UnitConversions.radiansToRotations(sim.getAngularPosition());
+        inputs.velocityRotationsPerSec = UnitConversions.radiansToRotations(sim.getAngularVelocity());
         inputs.setpointRotations = mode == Mode.POSITION ? setpointRotations : Double.NaN;
         inputs.appliedVolts = appliedVolts;
-        inputs.statorCurrentAmps = Math.abs(sim.getCurrentDraw());
+        inputs.statorCurrentAmps = Math.abs(sim.getMotorCurrent());
         inputs.supplyCurrentAmps =
                 Math.abs(inputs.statorCurrentAmps * appliedVolts / NOMINAL_BATTERY_VOLTS);
         inputs.temperatureCelsius = SIM_TEMPERATURE_CELSIUS;
@@ -115,6 +115,6 @@ public class MechanismIOSim implements MechanismIO {
 
     @Override
     public void resetPosition(double rotations) {
-        sim.setAngle(Units.rotationsToRadians(rotations));
+        sim.setAngle(UnitConversions.rotationsToRadians(rotations));
     }
 }

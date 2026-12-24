@@ -27,8 +27,8 @@ class AllianceFlipUtilTest {
     void rotationalFlipMirrorsBothAxesAndTurnsAround() {
         AllianceFlipUtil.configure(16.0, 8.0, AllianceFlipUtil.Symmetry.ROTATIONAL);
         Pose2d flipped = AllianceFlipUtil.apply(new Pose2d(1.0, 2.0, Rotation2d.fromDegrees(30)), true);
-        assertEquals(15.0, flipped.getX(), EPS);
-        assertEquals(6.0, flipped.getY(), EPS);
+        assertEquals(-1.0, flipped.getX(), EPS);
+        assertEquals(-2.0, flipped.getY(), EPS);
         assertEquals(-150.0, flipped.getRotation().getDegrees(), 1e-6);
     }
 
@@ -36,7 +36,7 @@ class AllianceFlipUtilTest {
     void mirroredFlipKeepsYAndReflectsHeading() {
         AllianceFlipUtil.configure(16.0, 8.0, AllianceFlipUtil.Symmetry.MIRRORED);
         Pose2d flipped = AllianceFlipUtil.apply(new Pose2d(1.0, 2.0, Rotation2d.fromDegrees(30)), true);
-        assertEquals(15.0, flipped.getX(), EPS);
+        assertEquals(-1.0, flipped.getX(), EPS);
         assertEquals(2.0, flipped.getY(), EPS);
         assertEquals(150.0, flipped.getRotation().getDegrees(), 1e-6);
     }

@@ -2,9 +2,9 @@
 
 Shared robot code for FRC Team 3216, used by MRT3216-2027-Testy and the 2027 competition robot.
 
-- WPILib **2027.0.0-alpha-7** (Systemcore), Java 25, Commands v2
+- WPILib **2027.1-1.0-beta** (Systemcore), Java 25, Commands v3
 - AdvantageKit for logging and replay, Phoenix 6 swerve, PhotonVision and Limelight vision,
-  PathPlanner autos, YAMS mechanisms
+  BLine autos, YAMS mechanisms
 
 Robot-specific things (CAN IDs, gear ratios, camera mounts, button bindings, autos) live in each
 robot repo. Code that more than one robot would copy lives here.
@@ -15,7 +15,7 @@ robot repo. Code that more than one robot would copy lives here.
 |---|---|
 | `drive` | `SwerveDrive` subsystem (AdvantageKit TalonFX swerve template), `SwerveConfig` built from Tuner X constants, real and sim module/gyro IO, `DriveFactory` (builds the drive for real, sim or replay), 250 Hz odometry thread, `DriveCommands` (joystick drive, drive at angle, face a point, characterization) |
 | `vision` | `Vision` subsystem for any number of cameras; IOs for PhotonVision (real and sim) and Limelight that report raw camera data only; `VisionProcessor`, the unit-tested rules that accept or reject each pose and set its trust; `CameraTransformCheck` for proving a camera's CAD mount; `TagMap` (official or practice AprilTag layout from `deploy/apriltags/`), `TagMapInterlock` (a practice map can never steer the robot on a real field) and `TagApproach` (drive-to-nearest-tag target) |
-| `auto` | `AutoSetup` (PathPlanner `AutoBuilder`, pathfinding, logged chooser), `DriveToPose` |
+| `auto` | `AutoSetup` (BLine path following), `BLinePaths` (loads path files into WPILib's field frame), `DriveToPose` |
 | `mechanisms` | `MechanismIO` (hardware boundary), `MechanismIOYams`, `MechanismIOSim`, `MotorInputs` (log a YAMS motor as AdvantageKit inputs), `MechanismTelemetry`, `BenchMechanism` (reference mechanism); see [`docs/how-to-add-a-mechanism.md`](docs/how-to-add-a-mechanism.md) |
 | `shooting` | `ShotSolver`: where to aim a launcher while driving (phase delay, launcher offset, time-of-flight lookahead, aim-rate feedforward, range check), unit tested, not wired to any robot yet |
 | `util` | `AllianceFlipUtil`, `LoggedTunableNumber`, `ControllerUtil`, `GeometryUtil`, `EnergyTracker`, `PhoenixUtil`, `LoggedTracer`, `MatchSummary`, `ImuMountCheck` |
@@ -144,18 +144,16 @@ This compiles the lib and runs its unit tests (`src/test`). CI runs the same com
 
 | Library | Version |
 |---|---|
-| WPILib / GradleRIO | 2027.0.0-alpha-7 |
-| AdvantageKit | 27.0.0-alpha-7 |
-| Phoenix 6 | 26.70.0-alpha-2 |
-| PathPlannerLib | 2027.0.0-alpha-4.1 |
-| PhotonLib | dev-v2027.0.0-alpha-2-88-g14cc2298 (last build on alpha 7) |
-| YAMS (Commands v2) | 2026.12.03 |
+| WPILib / GradleRIO | 2027.1-1.0-beta |
+| AdvantageKit | 27.0.0-beta-1 |
+| Phoenix 6 | 27.0.0-beta-1 (devices need 27.0 firmware) |
+| PhotonLib | dev-v2027.0.0-alpha-2-112-g319fc015 (a snapshot built for the beta; no release yet) |
+| YAMS (Commands v3) | 2026.12.18-mrtbeta1, our own build |
+| BLine | 2027.0.0-beta.3-mrtbeta1, our own build |
 
-Alpha 8 was tried Dec 13 (Daniel said yes on #57, Lib PR 93) and reverted the same day: the pinned
-PhotonLib is built on alpha 7 and does not load on alpha 8 (`libphotontargetingJNI.so` needs
-`libcscore.so`, which alpha 8 does not ship), so Testy's simulator test failed. Lib's own tests never
-create a camera, so they passed. All vendor libraries move to a newer WPILib alpha together, once
-every one of them (PhotonLib included) has a build for it.
+**This is the beta branch, for simulation only.** YAMS and BLine have no beta release, so
+[`betalibs/`](betalibs/README.md) holds builds we made. What changed and what `main` waits for:
+[`docs/wpilib-beta.md`](docs/wpilib-beta.md). All vendor libraries move to a newer WPILib together.
 
 Hardware and version facts about SystemCore itself (3.3 V analog, shared USB bus, IMU drift,
 CANivore timesync, which image each alpha needs) are in [`docs/systemcore-notes.md`](docs/systemcore-notes.md).

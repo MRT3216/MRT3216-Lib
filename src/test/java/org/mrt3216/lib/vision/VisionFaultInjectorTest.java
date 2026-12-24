@@ -172,13 +172,13 @@ class VisionFaultInjectorTest {
     // ---- Through the processor: what the injected faults do to fusion ----
 
     private static final double NOW = 10.0;
-    private static final Pose3d TAG_1 = new Pose3d(8.0, 4.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI));
+    private static final Pose3d TAG_1 = new Pose3d(0.0, 0.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI));
     private static final Field FIELD =
             new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", List.of(new FieldTag(1, TAG_1)));
     private static final Transform3d ROBOT_TO_CAMERA =
             new Transform3d(new Translation3d(0.3, 0.0, 0.2), Rotation3d.ZERO);
     private static final CameraConfig CAMERA = new CameraConfig("Test", ROBOT_TO_CAMERA);
-    private static final Pose3d ROBOT = new Pose3d(5.7, 4.0, 0.0, Rotation3d.ZERO);
+    private static final Pose3d ROBOT = new Pose3d(-2.3, 0.0, 0.0, Rotation3d.ZERO);
     private static final RobotHistory STILL_FACING_TAG =
             new RobotHistory() {
                 @Override

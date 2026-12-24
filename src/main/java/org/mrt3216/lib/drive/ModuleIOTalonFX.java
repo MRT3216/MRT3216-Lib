@@ -29,7 +29,7 @@ import org.mrt3216.lib.mechanisms.MotorResetMonitor;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
@@ -304,11 +304,11 @@ public class ModuleIOTalonFX implements ModuleIO {
         // Drive inputs
         inputs.driveConnected = driveConnectedDebounce.calculate(driveStatus.isOK());
         inputs.drivePositionRad =
-                Units.rotationsToRadians(
+                UnitConversions.rotationsToRadians(
                         uncoupledDriveRotations(
                                 drivePosition.getValueAsDouble(), turnPosition.getValueAsDouble()));
         inputs.driveVelocityRadPerSec =
-                Units.rotationsToRadians(
+                UnitConversions.rotationsToRadians(
                         uncoupledDriveVelocity(
                                 driveVelocity.getValueAsDouble(),
                                 turnVelocity.getValueAsDouble(),
@@ -324,7 +324,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnEncoderConnected = turnEncoderConnectedDebounce.calculate(turnEncoderStatus.isOK());
         inputs.turnAbsolutePosition = Rotation2d.fromRotations(turnAbsolutePosition.getValueAsDouble());
         inputs.turnPosition = Rotation2d.fromRotations(turnPosition.getValueAsDouble());
-        inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());
+        inputs.turnVelocityRadPerSec = UnitConversions.rotationsToRadians(turnVelocity.getValueAsDouble());
         inputs.turnAppliedVolts = turnAppliedVolts.getValueAsDouble();
         inputs.turnCurrentAmps = turnCurrent.getValueAsDouble();
         inputs.turnSupplyCurrentAmps = turnSupplyCurrent.getValueAsDouble();
@@ -343,7 +343,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.odometryTurnPositions = new Rotation2d[sampleCount];
         for (int i = 0; i < sampleCount; i++) {
             inputs.odometryDrivePositionsRad[i] =
-                    Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
+                    UnitConversions.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
         }
         inputs.odometryValid = new boolean[odometryValidQueue.size()];
@@ -430,7 +430,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
         double velocityRotPerSec =
                 coupledDriveSetpoint(
-                        Units.radiansToRotations(velocityRadPerSec),
+                        UnitConversions.radiansToRotations(velocityRadPerSec),
                         turnVelocity.getValueAsDouble(),
                         couplingRatio);
         driveTalon.setControl(

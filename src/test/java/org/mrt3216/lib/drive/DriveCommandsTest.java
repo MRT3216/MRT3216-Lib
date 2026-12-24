@@ -11,8 +11,8 @@ import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.junit.jupiter.api.Test;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
@@ -74,7 +74,7 @@ class DriveCommandsTest {
 
     /** Runs two scheduler cycles of the command with the robot enabled, then cancels it. */
     private static void runOnce(Command command) {
-        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Scheduler scheduler = Scheduler.getDefault();
         DriverStationSim.setEnabled(true);
         DriverStationSim.notifyNewData();
         scheduler.schedule(command);
@@ -87,27 +87,27 @@ class DriveCommandsTest {
     }
 
     @Test
-    void forwardStickIsFieldForwardOnBlueAndFieldBackwardOnRed() {
+    void forwardStickDrivesAwayFromTheDriversOnBothAlliances() {
         FakeDrive drive = new FakeDrive();
         Command forward =
                 DriveCommands.joystickDrive(
                         drive, DriveCommands.TeleopConfig.defaults(), () -> 1.0, () -> 0.0, () -> 0.0);
         try {
-            // Blue: +X on the stick is +X on the field, so +X robot-relative at heading zero.
+            // The field's X points toward the blue wall, so away from the blue drivers is -X.
             DriverStationSim.setAllianceStationId(AllianceStationID.BLUE_1);
             DriverStationSim.notifyNewData();
             runOnce(forward);
             assertNotNull(drive.lastCommand);
-            assertTrue(drive.lastCommand.vx > 0.0, "blue forward stick should drive forward");
+            assertTrue(drive.lastCommand.vx < 0.0, "blue forward stick should drive toward the red wall");
             assertEquals(0.0, drive.lastCommand.vy, EPS);
 
-            // Red: the driver faces the other way, so the same stick means -X robot-relative.
+            // Red: the driver faces the other way, so the same stick means +X.
             drive.lastCommand = null;
             DriverStationSim.setAllianceStationId(AllianceStationID.RED_1);
             DriverStationSim.notifyNewData();
             runOnce(forward);
             assertNotNull(drive.lastCommand);
-            assertTrue(drive.lastCommand.vx < 0.0, "red forward stick should drive backward");
+            assertTrue(drive.lastCommand.vx > 0.0, "red forward stick should drive toward the blue wall");
             assertEquals(0.0, drive.lastCommand.vy, EPS);
         } finally {
             DriverStationSim.setAllianceStationId(AllianceStationID.BLUE_1);
@@ -153,11 +153,6 @@ class DriveCommandsTest {
                 4.0,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

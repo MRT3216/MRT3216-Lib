@@ -119,11 +119,6 @@ class SwerveDriveLoggingTest {
                 4.0,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

@@ -36,14 +36,24 @@ public final class AllianceFlipUtil {
     /**
      * Sets the field size and symmetry for this season.
      *
-     * <p>This only affects coordinates wrapped in {@code apply(...)}. PathPlanner flips paths with
-     * its own setting: {@code AutoSetup} passes only {@link #shouldFlip} to it, so configuring
-     * {@code MIRRORED} here does not change how paths flip.
+     * <p>This only affects coordinates wrapped in {@code apply(...)}. BLine flips paths
+     * itself: {@code AutoSetup} passes only {@link #shouldFlip} to it, so configuring {@code MIRRORED}
+     * here does not change how paths flip.
      */
     public static void configure(double lengthMeters, double widthMeters, Symmetry fieldSymmetry) {
         fieldLengthMeters = lengthMeters;
         fieldWidthMeters = widthMeters;
         symmetry = fieldSymmetry;
+    }
+
+    /** Field length (X) set by {@link #configure}, meters. */
+    public static double fieldLengthMeters() {
+        return fieldLengthMeters;
+    }
+
+    /** Field width (Y) set by {@link #configure}, meters. */
+    public static double fieldWidthMeters() {
+        return fieldWidthMeters;
     }
 
     /** True when the robot is on the red alliance (read from logged DS data, so replay-safe). */

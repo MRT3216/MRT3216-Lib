@@ -3,10 +3,13 @@
 
 package org.mrt3216.lib.auto;
 
+import java.util.Set;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.drive.SwerveDrive;
-import org.wpilib.command2.Command;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Coroutine;
+import org.wpilib.command3.Mechanism;
 import org.wpilib.math.controller.ProfiledPIDController;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -16,7 +19,7 @@ import org.wpilib.math.trajectory.TrapezoidProfile;
 
 /**
  * Drives straight to a field pose with profiled PID on distance and heading. Use it for the last
- * meter or two of auto-align, where a planned path is overkill; use PathPlanner pathfinding for
+ * meter or two of auto-align, where a planned path is overkill; use a BLine path for
  * longer trips around obstacles.
  *
  * <p>Each axis commands the profile's own velocity (feedforward) plus a P/D correction toward the
@@ -38,7 +41,7 @@ import org.wpilib.math.trajectory.TrapezoidProfile;
  * and turn rate under {@code finishSpeedToleranceMps} and {@code finishOmegaToleranceRadPerSec},
  * so a robot passing through the goal at speed does not end the command.
  */
-public class DriveToPose extends Command {
+public class DriveToPose implements Command {
     /**
      * Gains and limits for {@link DriveToPose}.
      *
@@ -234,11 +237,36 @@ public class DriveToPose extends Command {
                         new TrapezoidProfile.Constraints(
                                 config.thetaMaxVelocity(), config.thetaMaxAcceleration()));
         thetaController.enableContinuousInput(-Math.PI, Math.PI);
-        addRequirements(drive);
     }
 
     @Override
-    public void initialize() {
+    public String name() {
+        return "DriveToPose";
+    }
+
+    @Override
+    public Set<Mechanism> requirements() {
+        return Set.of(drive);
+    }
+
+    /** The v2 life cycle, written out: initialize, then execute every loop until finished. */
+    @Override
+    public void run(Coroutine co) {
+        initialize();
+        execute();
+        while (!isFinished()) {
+            co.yield();
+            execute();
+        }
+        end(false);
+    }
+
+    @Override
+    public void onCancel() {
+        end(true);
+    }
+
+    void initialize() {
         Pose2d current = drive.getPose();
         Pose2d target = targetSupplier.get();
         currentTarget = target;
@@ -256,8 +284,7 @@ public class DriveToPose extends Command {
         lastSetpointVelocity = new Translation2d(fieldVelocity.vx, fieldVelocity.vy);
     }
 
-    @Override
-    public void execute() {
+    void execute() {
         Pose2d current = drive.getPose();
         Pose2d target = targetSupplier.get();
         Pose2d previousTarget = currentTarget;
@@ -379,13 +406,11 @@ public class DriveToPose extends Command {
                 && Math.abs(velocity.omega) < config.finishOmegaToleranceRadPerSec();
     }
 
-    @Override
-    public boolean isFinished() {
+    boolean isFinished() {
         return finishAtGoal && atGoal();
     }
 
-    @Override
-    public void end(boolean interrupted) {
+    void end(boolean interrupted) {
         currentTarget = null;
         drive.stop();
     }

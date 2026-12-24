@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.mrt3216.betalibs</groupId>
+  <artifactId>yams-core</artifactId>
+  <version>2026.12.18-mrtbeta1</version>
+</project>

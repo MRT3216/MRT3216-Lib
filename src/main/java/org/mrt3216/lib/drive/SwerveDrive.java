@@ -5,6 +5,7 @@
 
 package org.mrt3216.lib.drive;
 
+import static org.wpilib.units.Units.Seconds;
 import static org.wpilib.units.Units.Volts;
 
 import java.util.Optional;
@@ -16,9 +17,10 @@ import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.SubsystemBase;
-import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.sysid.SysIdRoutine;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
@@ -41,9 +43,9 @@ import org.wpilib.util.Alert;
  *
  * <p>Every decision reads logged inputs (never hardware directly), so a match log can be replayed
  * through this code and give the same answers. Robot code builds one with the IO implementations
- * for real, sim or replay, then wires PathPlanner with {@code AutoSetup.configurePathPlanner}.
+ * for real, sim or replay, then sets up BLine paths with {@code AutoSetup.configureBLine}.
  */
-public class SwerveDrive extends SubsystemBase implements VisionConsumer {
+public class SwerveDrive implements Mechanism, VisionConsumer {
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
@@ -147,12 +149,14 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         sysId =
                 new SysIdRoutine(
                         new SysIdRoutine.Config(
-                                null,
-                                null,
-                                null,
+                                SysIdRoutine.Config.DEFAULT_RAMP_RATE,
+                                SysIdRoutine.Config.DEFAULT_STEP_VOLTAGE,
+                                SysIdRoutine.Config.DEFAULT_TIMEOUT,
                                 (state) -> Logger.recordOutput("Drive/SysIdState", state.toString())),
-                        new SysIdRoutine.Mechanism(
+                        new SysIdRoutine.SysIdMechanism(
                                 (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
+
+        Scheduler.getDefault().addPeriodic(this::periodic);
     }
 
     /**
@@ -226,7 +230,10 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         Logger.recordOutput("Drive/ImuMount/AccelDirection", imuMountCheck.accelDirection());
     }
 
-    @Override
+    /**
+     * Reads the hardware and updates odometry. Commands v3 has no {@code periodic()} on a mechanism,
+     * so the constructor registers this with the scheduler, which runs it before buttons and commands.
+     */
     public void periodic() {
         // Outside the odometry lock: a slow CAN status read must not delay odometry sampling.
         canBusIO.updateInputs(canBusInputs);
@@ -384,12 +391,19 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Quasistatic SysId test in the given direction. */
     public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.quasistatic(direction));
+        return pointModulesForward().andThen(sysId.quasistatic(direction)).withAutomaticName();
     }
 
     /** Dynamic SysId test in the given direction. */
     public Command sysIdDynamic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.dynamic(direction));
+        return pointModulesForward().andThen(sysId.dynamic(direction)).withAutomaticName();
+    }
+
+    /** Turns the modules straight before a SysId test and gives them a second to get there. */
+    private Command pointModulesForward() {
+        return runRepeatedly(() -> runCharacterization(0.0))
+                .named("Point Modules Forward")
+                .withTimeout(Seconds.of(1.0));
     }
 
     /** Measured module velocities (angle and wheel speed). */

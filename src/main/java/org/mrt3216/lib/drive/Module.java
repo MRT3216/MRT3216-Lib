@@ -14,7 +14,7 @@ import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.util.Alert;
 
 /**
@@ -203,6 +203,6 @@ public class Module {
 
     /** Drive velocity in rotations/sec (Phoenix units), for feedforward characterization. */
     public double getFFCharacterizationVelocity() {
-        return Units.radiansToRotations(inputs.driveVelocityRadPerSec);
+        return UnitConversions.radiansToRotations(inputs.driveVelocityRadPerSec);
     }
 }

@@ -1,0 +1,21 @@
+// YAMS and BLine, built by us against the WPILib beta, because neither project has released a beta
+// build yet. See betalibs/README.md. Applied by build.gradle here and by mrtlib.gradle in a robot.
+//
+// When a project releases its own beta build: delete its line below and its folder, and add its
+// normal file to vendordeps/.
+def betalibsDir = buildscript.sourceFile.parentFile
+
+repositories {
+    maven {
+        name = 'mrtBetalibs'
+        url = new File(betalibsDir, 'maven')
+        content { includeGroup 'org.mrt3216.betalibs' }
+    }
+}
+
+dependencies {
+    implementation 'org.mrt3216.betalibs:yams-core:2026.12.18-mrtbeta1'
+    implementation 'org.mrt3216.betalibs:yams-commands3:2026.12.18-mrtbeta1'
+    implementation 'org.mrt3216.betalibs:bline-lib:2027.0.0-beta.3-mrtbeta1'
+    implementation 'com.googlecode.json-simple:json-simple:1.1.1' // BLine reads its paths with it
+}
