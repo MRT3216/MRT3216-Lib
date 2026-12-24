@@ -12,10 +12,13 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.DoubleSupplier;
+import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.system.Timer;
 import org.wpilib.units.measure.Angle;
+import org.wpilib.util.Alert;
 
 /**
  * Reads high-frequency drive measurements on a background thread and hands them to the main loop
@@ -29,6 +32,18 @@ public final class PhoenixOdometryThread extends Thread {
     /** Held while the main loop reads the queues so the thread does not write mid-read. */
     public static final Lock ODOMETRY_LOCK = new ReentrantLock();
 
+    /**
+     * A signal older than this has stopped arriving. Signals come every 4 ms at 250 Hz (10 ms at 100
+     * Hz), so this allows a lost frame or two.
+     */
+    static final double MAX_SIGNAL_AGE_SECS = 0.02;
+
+    /**
+     * A position older than this is too old for odometry. Looser than {@link #MAX_SIGNAL_AGE_SECS},
+     * so a short hiccup of the whole bus does not throw away the distance driven during it.
+     */
+    static final double MAX_POSITION_AGE_SECS = 0.04;
+
     private final Lock signalsLock = new ReentrantLock();
     private BaseStatusSignal[] phoenixSignals = new BaseStatusSignal[0];
     private final List<DoubleSupplier> genericSignals = new ArrayList<>();
@@ -39,7 +54,14 @@ public final class PhoenixOdometryThread extends Thread {
     private double frequencyHz = 250.0;
     private boolean canFd = true;
 
+    private final List<BaseStatusSignal[]> arrivingSignals = new ArrayList<>();
+    private final List<Queue<Boolean>> arrivingQueues = new ArrayList<>();
+
     private static PhoenixOdometryThread instance = null;
+
+    private static final Alert errorAlert =
+            new Alert("Drive/OdometryThreadError", "Odometry thread error.", Alert.Level.HIGH);
+    private boolean errorReported = false;
 
     /** Returns the single odometry thread. */
     public static synchronized PhoenixOdometryThread getInstance() {
@@ -49,7 +71,8 @@ public final class PhoenixOdometryThread extends Thread {
         return instance;
     }
 
-    private PhoenixOdometryThread() {
+    /** For tests. A robot uses {@link #getInstance()}. */
+    PhoenixOdometryThread() {
         setName("PhoenixOdometryThread");
         setDaemon(true);
     }
@@ -118,54 +141,154 @@ public final class PhoenixOdometryThread extends Thread {
         return queue;
     }
 
+    /**
+     * Returns a new queue that receives, for each sample, whether all of these signals were still
+     * arriving. Pass the same objects given to {@link #registerSignal(StatusSignal)}: the thread
+     * refreshes those.
+     */
+    public Queue<Boolean> makeArrivingQueue(BaseStatusSignal... signals) {
+        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
+        ODOMETRY_LOCK.lock();
+        try {
+            arrivingSignals.add(signals.clone());
+            arrivingQueues.add(queue);
+        } finally {
+            ODOMETRY_LOCK.unlock();
+        }
+        return queue;
+    }
+
+    /** Whether a signal's last read worked and is recent. A dead device's value just freezes. */
+    static boolean isArriving(BaseStatusSignal signal) {
+        return signal.getStatus().isOK()
+                && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
+    }
+
+    private static boolean allArriving(BaseStatusSignal[] signals) {
+        for (BaseStatusSignal signal : signals) {
+            if (!isArriving(signal)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Mean age of the signals that are still arriving, seconds. A device that dropped off the bus
+     * keeps its last timestamp, so its age grows without limit: counting it would push the time of
+     * every sample further into the past, and vision would then be fused at the wrong place.
+     *
+     * @return 0 when no signal is fresh
+     */
+    static double averageFreshLatency(BaseStatusSignal... signals) {
+        boolean[] statusOk = new boolean[signals.length];
+        double[] latencySecs = new double[signals.length];
+        for (int i = 0; i < signals.length; i++) {
+            statusOk[i] = signals[i].getStatus().isOK();
+            latencySecs[i] = signals[i].getTimestamp().getLatency();
+        }
+        return averageFreshLatency(statusOk, latencySecs);
+    }
+
+    /** The same from plain numbers: for each signal, whether its last read worked, and its age. */
+    static double averageFreshLatency(boolean[] statusOk, double[] latencySecs) {
+        double total = 0.0;
+        int fresh = 0;
+        for (int i = 0; i < latencySecs.length; i++) {
+            if (isFresh(statusOk[i], latencySecs[i])) {
+                total += latencySecs[i];
+                fresh++;
+            }
+        }
+        return fresh > 0 ? total / fresh : 0.0;
+    }
+
+    /** Whether a signal's age may count: its last read worked and it is not older than the limit. */
+    static boolean isFresh(boolean statusOk, double latencySecs) {
+        return statusOk && latencySecs >= 0.0 && latencySecs <= MAX_SIGNAL_AGE_SECS;
+    }
+
     @Override
     public void run() {
         while (true) {
-            // Wait for updates from all signals
-            signalsLock.lock();
             try {
-                if (canFd && phoenixSignals.length > 0) {
-                    BaseStatusSignal.waitForAll(2.0 / frequencyHz, phoenixSignals);
-                } else {
-                    // waitForAll cannot block on several signals on a non-FD bus, so poll instead.
-                    Thread.sleep((long) (1000.0 / frequencyHz));
-                    if (phoenixSignals.length > 0) {
-                        BaseStatusSignal.refreshAll(phoenixSignals);
-                    }
-                }
+                sampleOnce();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
-            } finally {
-                signalsLock.unlock();
+            } catch (RuntimeException e) {
+                // Without this the thread would end and the robot would lose odometry with no sign of
+                // why. One bad read skips one sample instead.
+                reportError(e);
+                // A read that fails at once must not spin this thread at full speed.
+                LockSupport.parkNanos((long) (1e9 / frequencyHz));
             }
+        }
+    }
 
-            // Save new data to queues
-            ODOMETRY_LOCK.lock();
-            try {
-                // Sample time is now minus the average CAN latency. Phoenix timestamps use a
-                // different clock from the robot's, so this is close but not exact.
-                double timestamp = Timer.getMonotonicTimestamp();
-                double totalLatency = 0.0;
-                for (BaseStatusSignal signal : phoenixSignals) {
-                    totalLatency += signal.getTimestamp().getLatency();
-                }
+    /** Waits for the next set of signals and queues one sample of each. */
+    void sampleOnce() throws InterruptedException {
+        // Wait for updates from all signals
+        signalsLock.lock();
+        try {
+            if (canFd && phoenixSignals.length > 0) {
+                BaseStatusSignal.waitForAll(2.0 / frequencyHz, phoenixSignals);
+            } else {
+                // waitForAll cannot block on several signals on a non-FD bus, so poll instead.
+                Thread.sleep((long) (1000.0 / frequencyHz));
                 if (phoenixSignals.length > 0) {
-                    timestamp -= totalLatency / phoenixSignals.length;
+                    BaseStatusSignal.refreshAll(phoenixSignals);
                 }
-
-                for (int i = 0; i < phoenixSignals.length; i++) {
-                    phoenixQueues.get(i).offer(phoenixSignals[i].getValueAsDouble());
-                }
-                for (int i = 0; i < genericSignals.size(); i++) {
-                    genericQueues.get(i).offer(genericSignals.get(i).getAsDouble());
-                }
-                for (Queue<Double> timestampQueue : timestampQueues) {
-                    timestampQueue.offer(timestamp);
-                }
-            } finally {
-                ODOMETRY_LOCK.unlock();
             }
+        } finally {
+            signalsLock.unlock();
+        }
+
+        // Save new data to queues
+        ODOMETRY_LOCK.lock();
+        try {
+            // Sample time is now minus the average CAN latency. Phoenix timestamps use a
+            // different clock from the robot's, so this is close but not exact.
+            double timestamp = Timer.getMonotonicTimestamp() - averageFreshLatency(phoenixSignals);
+
+            // Read everything before queueing anything, so an error cannot leave the queues uneven.
+            double[] phoenixValues = new double[phoenixSignals.length];
+            for (int i = 0; i < phoenixValues.length; i++) {
+                phoenixValues[i] = phoenixSignals[i].getValueAsDouble();
+            }
+            double[] genericValues = new double[genericSignals.size()];
+            for (int i = 0; i < genericValues.length; i++) {
+                genericValues[i] = genericSignals.get(i).getAsDouble();
+            }
+            boolean[] arriving = new boolean[arrivingSignals.size()];
+            for (int i = 0; i < arriving.length; i++) {
+                arriving[i] = allArriving(arrivingSignals.get(i));
+            }
+
+            for (int i = 0; i < phoenixValues.length; i++) {
+                phoenixQueues.get(i).offer(phoenixValues[i]);
+            }
+            for (int i = 0; i < genericValues.length; i++) {
+                genericQueues.get(i).offer(genericValues[i]);
+            }
+            for (int i = 0; i < arriving.length; i++) {
+                arrivingQueues.get(i).offer(arriving[i]);
+            }
+            for (Queue<Double> timestampQueue : timestampQueues) {
+                timestampQueue.offer(timestamp);
+            }
+        } finally {
+            ODOMETRY_LOCK.unlock();
+        }
+    }
+
+    /** Raises a sticky alert, and prints the first error to the Driver Station. */
+    private void reportError(RuntimeException e) {
+        errorAlert.setText("Odometry thread error, samples were lost: " + e);
+        errorAlert.set(true);
+        if (!errorReported) {
+            errorReported = true;
+            DriverStationErrors.reportError("Odometry thread error: " + e, e.getStackTrace());
         }
     }
 }

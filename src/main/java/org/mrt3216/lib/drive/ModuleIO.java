@@ -43,11 +43,13 @@ public interface ModuleIO {
         public boolean turnResetOccurred = false;
 
         /**
-         * Whether both motors' positions were arriving this loop, with no debounce: {@link
-         * OdometryGuard} leaves the module out of odometry while false. True when a log has no such
-         * field (from before it existed).
+         * For each odometry sample, whether both motors' positions were arriving when it was taken,
+         * with no debounce. {@link OdometryGuard} leaves the module out of the samples that are
+         * false. A sample with no entry counts as good: an IO that cannot tell, or a log from before
+         * this field existed.
          */
-        public boolean odometryValid = true;
+        public boolean[] odometryValid = new boolean[] {};
+
         public double[] odometryTimestamps = new double[] {};
         public double[] odometryDrivePositionsRad = new double[] {};
         public Rotation2d[] odometryTurnPositions = new Rotation2d[] {};
