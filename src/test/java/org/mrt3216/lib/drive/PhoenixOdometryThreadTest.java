@@ -1,0 +1,111 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.drive;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
+
+import com.ctre.phoenix6.BaseStatusSignal;
+import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.hardware.TalonFX;
+import java.util.Queue;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.SimulatedMotors;
+import org.wpilib.hardware.hal.HAL;
+
+/**
+ * {@link PhoenixOdometryThread} when something breaks: a device that stops sending, and a read that
+ * throws. Phoenix simulates the motors, so this needs no CAN hardware.
+ */
+class PhoenixOdometryThreadTest {
+    private static final int MOTORS = 9; // as on a robot: 8 swerve motors and a gyro
+    private static final double RATE_HZ = 250.0;
+
+    @BeforeAll
+    static void initHal() {
+        assertTrue(HAL.initialize());
+    }
+
+    @Test
+    void aSilentDeviceDoesNotAgeTheSamples() {
+        CANBus bus = new CANBus("");
+        TalonFX[] talons = new TalonFX[MOTORS];
+        BaseStatusSignal[] signals = new BaseStatusSignal[MOTORS];
+        try {
+            for (int i = 0; i < MOTORS; i++) {
+                talons[i] = new TalonFX(40 + i, bus);
+                SimulatedMotors.awaitAnswer(talons[i]);
+                signals[i] = talons[i].getPosition();
+                assertTrue(signals[i].setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+            }
+            waitSeconds(0.3, signals);
+            BaseStatusSignal silent = signals[MOTORS - 1];
+            // Not judged on the last 8 ms read above, which a busy machine can miss.
+            assertTrue(BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, signals).isOK());
+            assertTrue(silent.getStatus().isOK(), "every device is sending");
+
+            StatusCode stopped = talons[MOTORS - 1].getPosition(false).setUpdateFrequency(0.0, CALL_TIMEOUT_SECS);
+            assertTrue(stopped.isOK());
+            waitSeconds(1.5, signals);
+
+            double silentAge = silent.getTimestamp().getLatency();
+            assertTrue(silentAge > 1.0, "the last device really went silent, age " + silentAge);
+            double age = PhoenixOdometryThread.averageFreshLatency(signals);
+            assertTrue(
+                    age <= PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS,
+                    "samples were stamped " + age + " s in the past");
+        } finally {
+            for (TalonFX talon : talons) {
+                if (talon != null) {
+                    talon.close();
+                }
+            }
+        }
+    }
+
+    /** Reads the signals the way the thread does. */
+    private static void waitSeconds(double seconds, BaseStatusSignal[] signals) {
+        long end = System.nanoTime() + (long) (seconds * 1e9);
+        while (System.nanoTime() < end) {
+            BaseStatusSignal.waitForAll(2.0 / RATE_HZ, signals);
+        }
+    }
+
+    @Test
+    void onlyFreshSignalsCount() {
+        assertTrue(PhoenixOdometryThread.isFresh(true, 0.004));
+        assertFalse(PhoenixOdometryThread.isFresh(true, 0.5), "old, whatever the status says");
+        assertFalse(PhoenixOdometryThread.isFresh(false, 0.004), "failed read");
+        assertFalse(PhoenixOdometryThread.isFresh(true, Double.NaN));
+    }
+
+    @Test
+    void aReadThatThrowsSkipsOneSampleAndTheThreadGoesOn() throws InterruptedException {
+        PhoenixOdometryThread thread = PhoenixOdometryThread.getInstance();
+        AtomicInteger reads = new AtomicInteger();
+        Queue<Double> values =
+                thread.registerSignal(
+                        () -> {
+                            if (reads.getAndIncrement() == 0) {
+                                throw new IllegalStateException("simulated read error");
+                            }
+                            return 1.0;
+                        });
+        Queue<Double> timestamps = thread.makeTimestampQueue();
+        thread.start();
+
+        long deadline = System.nanoTime() + 3_000_000_000L;
+        while (timestamps.isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        assertNotNull(timestamps.peek(), "no sample after the error");
+        assertNotNull(values.peek());
+        assertTrue(thread.isAlive());
+    }
+}
