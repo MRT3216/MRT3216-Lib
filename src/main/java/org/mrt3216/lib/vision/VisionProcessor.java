@@ -30,8 +30,9 @@ import org.wpilib.math.util.MathUtil;
  *
  * <ul>
  *   <li>Multi-tag: robot pose = fieldToCamera * robotToCamera^-1, position std dev {@code
- *       kMultiTag * d^2 / n} over the tags the solve used. Reject it if its heading is more than
- *       {@link #MAX_MULTI_TAG_HEADING_ERROR_RAD} from the robot's at the frame's time.
+ *       kMultiTag * d^2 / n} over the tags the solve used. While the robot's heading is trusted, reject it if its
+ *       heading is more than {@link #MAX_MULTI_TAG_HEADING_ERROR_RAD} from the robot's at the
+ *       frame's time.
  *   <li>Single tag: build the robot pose from both the best and the alternate tag solve and keep
  *       the one whose yaw matches the gyro heading at the frame's time. Reject it if that is still
  *       more than {@code maxHeadingErrorRad} off, or the tag is beyond the camera's range.
@@ -149,9 +150,8 @@ public final class VisionProcessor {
 
     /**
      * Largest difference between a multi-tag solve's heading and the robot's, radians (30 degrees).
-     * Beyond it the solve is on the wrong side of the tags, or the robot's heading is wrong; either
-     * way its position cannot be used. Wide, because a heading that is a few degrees off after a
-     * reset by eye must not cost the robot its position.
+     * Beyond it the solve is on the wrong side of the tags. Wide, because a heading that is a few
+     * degrees off after a reset by eye must not cost the robot its position.
      */
     public static final double MAX_MULTI_TAG_HEADING_ERROR_RAD = Math.toRadians(30.0);
 
@@ -170,6 +170,18 @@ public final class VisionProcessor {
         this.allowedTags = Set.copyOf(allowedTags);
     }
 
+    /** As the full version below, with the robot's heading trusted. */
+    public Result process(
+            int cameraIndex,
+            CameraConfig camera,
+            VisionIOInputs inputs,
+            RobotHistory robot,
+            double now,
+            VisionParams params,
+            boolean precisionMode) {
+        return process(cameraIndex, camera, inputs, robot, now, params, precisionMode, true);
+    }
+
     /**
      * Processes one camera's inputs from one loop.
      *
@@ -180,6 +192,8 @@ public final class VisionProcessor {
      * @param now current time, seconds, same time base as the observations
      * @param params trust values and limits
      * @param precisionMode whether a command asked for precision mode
+     * @param headingTrusted whether multi-tag solves have recently agreed with the robot's heading.
+     *     Until they have, a solve that disagrees may be the one that is right, so it is not rejected
      */
     public Result process(
             int cameraIndex,
@@ -188,7 +202,8 @@ public final class VisionProcessor {
             RobotHistory robot,
             double now,
             VisionParams params,
-            boolean precisionMode) {
+            boolean precisionMode,
+            boolean headingTrusted) {
         List<Measurement> accepted = new ArrayList<>();
         List<Rejection> rejected = new ArrayList<>();
         if (!camera.usedForPose()) {
@@ -215,6 +230,7 @@ public final class VisionProcessor {
                         now,
                         yawRate,
                         params,
+                        headingTrusted,
                         accepted,
                         rejected);
             } else {
@@ -250,6 +266,7 @@ public final class VisionProcessor {
             double now,
             double yawRate,
             VisionParams params,
+            boolean headingTrusted,
             List<Measurement> accepted,
             List<Rejection> rejected) {
         Pose3d pose = toPose(frame.fieldToCamera().plus(camera.robotToCamera().inverse()));
@@ -293,6 +310,7 @@ public final class VisionProcessor {
         }
         // Last, so HEADING_MISMATCH means the solve was good in every other way.
         if (reason == null
+                && headingTrusted
                 && robot.headingAt(frame.timestamp())
                         .filter(heading -> yawError(pose, heading) > MAX_MULTI_TAG_HEADING_ERROR_RAD)
                         .isPresent()) {

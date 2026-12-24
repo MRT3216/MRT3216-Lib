@@ -188,6 +188,13 @@ class VisionRecoveryTest {
 
     /** Cameras by name (names are alerts too, so each test uses its own), then a settled start. */
     private void withCameras(String... names) {
+        addCameras(names);
+        ticks(25, 0.0);
+        assertFalse(fused.isEmpty(), "no camera frame reached the drive");
+        assertTrue(error() < 0.01, "off by " + error() + " m before any fault");
+    }
+
+    private void addCameras(String... names) {
         for (int i = 0; i < names.length; i++) {
             cameras.add(new CameraIO());
         }
@@ -201,9 +208,6 @@ class VisionRecoveryTest {
                         cameras.toArray(new VisionIO[0]));
         drive.periodic();
         drive.setPose(START);
-        ticks(25, 0.0);
-        assertFalse(fused.isEmpty(), "no camera frame reached the drive");
-        assertTrue(error() < 0.01, "off by " + error() + " m before any fault");
     }
 
     private Optional<Pose2d> truthAt(double timestamp) {
@@ -305,14 +309,27 @@ class VisionRecoveryTest {
         assertEquals(1, fused.size(), "the next good frame must be fused");
     }
 
-    /** When the robot's own heading is the wrong one, the driver must still be told. */
+    /** A robot heading that goes wrong is reported at once, and positions count again by themselves. */
     @Test
-    void aWrongRobotHeadingStillRaisesTheHeadingCheck() {
+    void aWrongRobotHeadingRaisesTheCheckAndPositionsCountAgainLater() {
         withCameras("wrong-heading");
         assertFalse(vision.isHeadingMismatched());
-        ticks(1, 0.0);
+        fused.clear();
         cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
         ticks(60, 0.0);
+        assertTrue(vision.isHeadingMismatched());
+        assertEquals(0, fused.size());
+        ticks((int) (Vision.HEADING_TRUST_SECS / TICK), 0.0);
+        assertFalse(fused.isEmpty(), "still refusing every position");
+    }
+
+    /** Booted facing the wrong way: nothing has confirmed the heading, so positions still count. */
+    @Test
+    void aHeadingThatWasNeverConfirmedDoesNotCostThePosition() {
+        addCameras("never-confirmed");
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
+        ticks(10, 0.0);
+        assertFalse(fused.isEmpty());
         assertTrue(vision.isHeadingMismatched());
     }
 

@@ -6,6 +6,7 @@ package org.mrt3216.lib.drive;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -15,6 +16,7 @@ import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.OdometryGuard.Reject;
+import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -310,12 +312,13 @@ class OdometryGuardTest {
     void aSilentMotorStopsArriving() throws InterruptedException {
         assertTrue(HAL.initialize());
         try (TalonFX talon = new TalonFX(60, new CANBus(""))) {
+            SimulatedMotors.awaitAnswer(talon);
             var position = talon.getPosition();
-            assertTrue(position.setUpdateFrequency(250.0).isOK());
+            assertTrue(position.setUpdateFrequency(250.0, CALL_TIMEOUT_SECS).isOK());
             assertTrue(position.waitForUpdate(1.0).getStatus().isOK());
             assertTrue(ModuleIOTalonFX.isArriving(position));
 
-            assertTrue(talon.getPosition(false).setUpdateFrequency(0.0).isOK());
+            assertTrue(talon.getPosition(false).setUpdateFrequency(0.0, CALL_TIMEOUT_SECS).isOK());
             Thread.sleep(150);
             position.refresh();
             assertFalse(ModuleIOTalonFX.isArriving(position));

@@ -69,6 +69,13 @@ public class Vision extends SubsystemBase {
     /** Heading disagreement with multi-tag vision that raises the alert, degrees. */
     public static final double HEADING_MISMATCH_LIMIT_DEG = 5.0;
 
+    /**
+     * After multi-tag solves agreed with the robot's heading, how long a solve that contradicts it is
+     * refused, seconds. If they contradict it for longer, the heading is as likely to be the wrong
+     * one, so their positions count again (with the heading alert on).
+     */
+    static final double HEADING_TRUST_SECS = 10.0;
+
     /** A connected camera with no new frame for this long raises the stalled alert, seconds. */
     public static final double FRAME_TIMEOUT_SECS = 1.5;
 
@@ -110,6 +117,8 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
+    /** When multi-tag solves last agreed with the robot's heading, seconds. */
+    private double lastHeadingAgreement = Double.NEGATIVE_INFINITY;
 
     /**
      * @param consumer where accepted poses go, and where heading comes from: usually the drive
@@ -288,6 +297,7 @@ public class Vision extends SubsystemBase {
 
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
+        boolean headingTrusted = now - lastHeadingAgreement <= HEADING_TRUST_SECS;
         List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
         List<Pose3d> allAccepted = new ArrayList<>();
@@ -321,7 +331,9 @@ public class Vision extends SubsystemBase {
 
             updateTagMapCheck(i);
 
-            var result = processor.process(i, camera, cameraInputs, consumer, now, params, precisionMode);
+            var result =
+                    processor.process(
+                            i, camera, cameraInputs, consumer, now, params, precisionMode, headingTrusted);
             if (!camera.logOnly()) {
                 toFuse.addAll(result.accepted());
                 addHeadingSamples(result);
@@ -443,6 +455,9 @@ public class Vision extends SubsystemBase {
         headingCheck.update(now);
         double medianDeg = Math.toDegrees(headingCheck.medianErrorRad());
         boolean mismatched = isHeadingMismatched();
+        if (!mismatched && !Double.isNaN(medianDeg)) {
+            lastHeadingAgreement = now;
+        }
         Logger.recordOutput("Vision/HeadingCheck/MedianErrorDeg", medianDeg);
         Logger.recordOutput("Vision/HeadingCheck/Samples", headingCheck.sampleCount());
         Logger.recordOutput("Vision/HeadingCheck/Mismatched", mismatched);
