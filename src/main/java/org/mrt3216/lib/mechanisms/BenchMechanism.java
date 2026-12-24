@@ -56,7 +56,10 @@ public class BenchMechanism extends SubsystemBase {
 
     private final Alert positionLostAlert;
     private final Alert disconnectedAlert;
-    /** Homed from boot, as the bench fixture starts at its zero; a reboot loses that. */
+    /**
+     * Holds whether the position is lost. At boot it is not, as the bench fixture starts at its zero;
+     * after that only {@link #checkHoming} says it is known again.
+     */
     private final MotorResetMonitor resetMonitor = new MotorResetMonitor();
 
     /**
@@ -103,7 +106,6 @@ public class BenchMechanism extends SubsystemBase {
         this.logName = logName;
         this.io = ioFactory.apply(this);
         this.toleranceRotations = toleranceRotations;
-        resetMonitor.markHomed();
         positionLostAlert =
                 alert(
                         logName + "/PositionLost",
@@ -124,7 +126,6 @@ public class BenchMechanism extends SubsystemBase {
 
         MatchSummary.shared().recordConnection(logName, inputs.connected);
 
-        resetMonitor.update(inputs.resetOccurred);
         if (inputs.resetOccurred) {
             // Not only the goal: a group would go on to its next step without the mechanism.
             stop();
