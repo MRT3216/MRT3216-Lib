@@ -91,10 +91,18 @@ class BenchMechanismTest {
         final MechanismIOSim sim = newSimIO();
         double lastAppliedVolts = Double.NaN;
         double lastSetpointRotations = Double.NaN;
+        boolean rebootNow = false;
+        boolean connected = true;
 
         @Override
         public void updateInputs(MotorInputs inputs) {
             sim.updateInputs(inputs);
+            inputs.resetOccurred = rebootNow;
+            if (rebootNow) {
+                sim.resetPosition(0.0); // it counts from zero again, wherever the mechanism is
+                rebootNow = false;
+            }
+            inputs.connected = connected;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
         }
@@ -776,5 +784,84 @@ class BenchMechanismTest {
                     assertEquals(recordedGoal.get(i), replayed.getGoalRotations(), "goal, loop " + i);
                 });
         assertEquals(recordedInputs.size(), loop[0], "the replay ran the same loops");
+    }
+
+    // --- A motor that reboots or stops answering (issues #120 and #125) ---
+
+    @Test
+    void aRebootEndsAHoldAndRefusesGoalsUntilHomed() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Command goTo = mechanism.goToCommand(2.0);
+        scheduler.schedule(goTo);
+        runUntil(() -> !scheduler.isScheduled(goTo));
+        assertFalse(mechanism.positionLost());
+
+        io.rebootNow = true;
+        scheduler.run();
+        assertTrue(mechanism.positionLost());
+        assertStaysStopped(mechanism, io, "after the reboot");
+
+        // A new goal is measured from the wrong zero: nothing may move, and it may not finish.
+        Command refused = mechanism.goToCommand(1.0);
+        scheduler.schedule(refused);
+        assertStaysStopped(mechanism, io, "a goal while the position is lost");
+        assertTrue(scheduler.isScheduled(refused), "a sequence waits here");
+        scheduler.cancel(refused);
+
+        // Homing can still move it, and makes goals work again.
+        Command homing = mechanism.runVoltsCommand(-1.0);
+        scheduler.schedule(homing);
+        runLoops(3);
+        assertEquals(-1.0, io.lastAppliedVolts, "open loop still works for homing");
+        scheduler.cancel(homing);
+        mechanism.setHome(0.5);
+        assertFalse(mechanism.positionLost());
+        scheduler.schedule(goTo);
+        runUntil(() -> !scheduler.isScheduled(goTo));
+        assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
+    }
+
+    @Test
+    void aRebootDuringAGroupEndsTheWholeGroup() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        boolean[] nextStepRan = {false};
+        Command group =
+                Commands.sequence(
+                        mechanism.goToCommand(2.0), Commands.runOnce(() -> nextStepRan[0] = true));
+        scheduler.schedule(group);
+        runLoops(5);
+        assertTrue(io.lastAppliedVolts > 0.0, "driving toward the goal");
+
+        io.rebootNow = true;
+        scheduler.run();
+        assertFalse(scheduler.isScheduled(group));
+        assertStaysStopped(mechanism, io, "after the reboot");
+        assertFalse(nextStepRan[0], "the group does not go on without the mechanism");
+    }
+
+    @Test
+    void aMotorThatStopsAnsweringIsNeverAtTheSetpoint() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Command goTo = mechanism.goToCommand(2.0);
+        scheduler.schedule(goTo);
+        runUntil(mechanism::atSetpoint);
+
+        // Its last position is still right at the goal.
+        io.connected = false;
+        scheduler.schedule(goTo);
+        runLoops(10);
+        assertFalse(mechanism.atSetpoint());
+        assertTrue(scheduler.isScheduled(goTo), "still waiting");
+        assertMotorStopped(io, "no goal left for the motor to act on when it returns");
+
+        io.connected = true;
+        runUntil(() -> !scheduler.isScheduled(goTo));
+        assertTrue(mechanism.atSetpoint(), "back without a reboot: no homing needed");
     }
 }

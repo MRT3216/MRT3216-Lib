@@ -52,6 +52,12 @@ public class MotorInputs {
      * sets it.
      */
     public boolean resetOccurred = false;
+    /**
+     * Whether the motor controller answers. While false every other field is its last known value, so
+     * no decision may trust them. True unless the IO says otherwise (a sim, a log from before this
+     * field).
+     */
+    public boolean connected = true;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.

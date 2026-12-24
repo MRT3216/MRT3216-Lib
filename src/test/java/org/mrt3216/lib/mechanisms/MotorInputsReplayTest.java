@@ -4,6 +4,7 @@
 package org.mrt3216.lib.mechanisms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,9 @@ class MotorInputsReplayTest {
         recorded.supplyCurrentAmps = 9.0;
         recorded.temperatureCelsius = 41.0;
 
+        recorded.resetOccurred = true;
+        recorded.connected = false;
+
         LogTable table = new LogTable(0);
         recorded.toLog(table);
         MotorInputsAutoLogged replayed = new MotorInputsAutoLogged();
@@ -34,6 +38,8 @@ class MotorInputsReplayTest {
         assertEquals(recorded.statorCurrentAmps, replayed.statorCurrentAmps);
         assertEquals(recorded.supplyCurrentAmps, replayed.supplyCurrentAmps);
         assertEquals(recorded.temperatureCelsius, replayed.temperatureCelsius);
+        assertTrue(replayed.resetOccurred);
+        assertFalse(replayed.connected);
     }
 
     @Test
