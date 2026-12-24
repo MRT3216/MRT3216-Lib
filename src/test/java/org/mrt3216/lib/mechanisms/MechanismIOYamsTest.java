@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.hardware.TalonFX;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose3d;
@@ -49,8 +50,8 @@ class MechanismIOYamsTest {
     private static SmartMechanism mechanism(int canId) {
         assertTrue(HAL.initialize());
         var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
-        return new BareMechanism(
-                new TalonFXWrapper(new TalonFX(canId, new CANBus("")), DCMotor.getKrakenX60(1), config));
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
+        return new BareMechanism(new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config));
     }
 
     @Test
