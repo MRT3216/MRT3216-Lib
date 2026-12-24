@@ -78,6 +78,7 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     // Timestamp inputs from the odometry thread
     private final Queue<Double> timestampQueue;
+    private final Queue<Boolean> odometryValidQueue;
 
     // Inputs from drive motor
     private final StatusSignal<Angle> drivePosition;
@@ -208,7 +209,8 @@ public class ModuleIOTalonFX implements ModuleIO {
 
         // Drive status signals
         drivePosition = driveTalon.getPosition();
-        drivePositionQueue = odometryThread.registerSignal(drivePosition.clone());
+        StatusSignal<Angle> odometryDrivePosition = drivePosition.clone();
+        drivePositionQueue = odometryThread.registerSignal(odometryDrivePosition);
         driveVelocity = driveTalon.getVelocity();
         driveAppliedVolts = driveTalon.getMotorVoltage();
         driveCurrent = driveTalon.getStatorCurrent();
@@ -219,7 +221,10 @@ public class ModuleIOTalonFX implements ModuleIO {
         // Turn status signals
         turnAbsolutePosition = cancoder.getAbsolutePosition();
         turnPosition = turnTalon.getPosition();
-        turnPositionQueue = odometryThread.registerSignal(turnPosition.clone());
+        StatusSignal<Angle> odometryTurnPosition = turnPosition.clone();
+        turnPositionQueue = odometryThread.registerSignal(odometryTurnPosition);
+        odometryValidQueue =
+                odometryThread.makeArrivingQueue(odometryDrivePosition, odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
@@ -343,6 +348,10 @@ public class ModuleIOTalonFX implements ModuleIO {
             inputs.odometryDrivePositionsRad[i] =
                     Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
+        }
+        inputs.odometryValid = new boolean[odometryValidQueue.size()];
+        for (int i = 0; i < inputs.odometryValid.length; i++) {
+            inputs.odometryValid[i] = odometryValidQueue.remove();
         }
         timestampQueue.clear();
         drivePositionQueue.clear();
