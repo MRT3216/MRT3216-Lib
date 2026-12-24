@@ -6,10 +6,16 @@ package org.mrt3216.lib.drive;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.signals.ControlModeValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import com.ctre.phoenix6.unmanaged.Unmanaged;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.SimulatedMotors;
+import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
@@ -85,6 +91,58 @@ class DeadSteeringTest {
         module.periodic();
         module.runCharacterization(6.0);
         assertEquals("coast", io.drive);
+    }
+
+    @Test
+    void characterizationDrivesAWheelThatCanSteer() {
+        module.periodic();
+        module.runCharacterization(6.0);
+        assertEquals("open loop", io.drive);
+        assertEquals(6.0, io.driveOutput);
+    }
+
+    /** On the motors Phoenix simulates: the drive motor itself is told to coast. */
+    @Test
+    void theRealIoTellsTheDriveMotorToCoast() {
+        assertTrue(HAL.initialize());
+        CANBus bus = new CANBus("");
+        TalonFX driveMotor = SimulatedMotors.awaitAnswer(new TalonFX(40, bus));
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                constants();
+        m.DriveMotorId = 40;
+        m.SteerMotorId = 41;
+        m.EncoderId = 42;
+        m.DriveMotorGearRatio = 6.0;
+        m.SteerMotorGearRatio = 20.0;
+        m.SlipCurrent = 60.0;
+        m.DriveMotorInitialConfigs = new TalonFXConfiguration();
+        m.SteerMotorInitialConfigs = new TalonFXConfiguration();
+        m.EncoderInitialConfigs = new CANcoderConfiguration();
+        ModuleIOTalonFX real = new ModuleIOTalonFX(config(bus, m), m);
+
+        real.setDriveOpenLoop(1.0);
+        assertTrue(modeBecomes(driveMotor, ControlModeValue.VoltageFOC), "driving first");
+        real.coastDrive();
+        assertTrue(modeBecomes(driveMotor, ControlModeValue.CoastOut), "then coasting");
+    }
+
+    /** Whether the motor reports this mode within ten seconds, on an enabled robot. */
+    private static boolean modeBecomes(TalonFX motor, ControlModeValue wanted) {
+        long end = System.nanoTime() + 10_000_000_000L;
+        while (System.nanoTime() < end) {
+            Unmanaged.feedEnable(1000);
+            if (motor.getControlMode().waitForUpdate(0.1, false).getValue() == wanted) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static SwerveConfig config(
+            CANBus bus,
+            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m) {
+        return new SwerveConfig(
+                bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null);
     }
 
     @Test
