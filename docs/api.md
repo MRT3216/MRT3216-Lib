@@ -28,5 +28,6 @@ at `lib/` shows them too, because the robot compiles the Lib's sources.
 
 ## Publishing
 
-Not set up yet. The reference is built locally. Putting it online (for example on GitHub Pages, or
-linked from the team guides site) needs a CI workflow or repo setting change, which is Dan's call.
+`.github/workflows/api-docs.yml` builds the Javadoc and publishes it to GitHub Pages at
+<https://mrt3216.github.io/MRT3216-Lib/> whenever Lib code on `main` changes. It needs
+Settings > Pages > Source set to "GitHub Actions" once; that setting is Dan's.
