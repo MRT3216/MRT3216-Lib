@@ -174,8 +174,8 @@ public final class VisionFaultInjector {
     }
 
     /**
-     * The camera IO took the target from the newest frame. If that frame is dropped, put back the
-     * target of the last frame that got through, until it is too old to aim with.
+     * The camera IO took the target from the newest frame. If that frame is dropped, put back what
+     * the last frame that got through shows, until it is too old to aim with.
      */
     private void dropTarget(VisionIOInputs inputs, int[] newIndex) {
         if (inputs.frames.length == 0) {
@@ -189,7 +189,7 @@ public final class VisionFaultInjector {
         }
         for (int i = 0; i < newest; i++) {
             if (newIndex[i] >= 0) {
-                keptFrameTimestamp = inputs.frames[i].timestamp();
+                keepTargetOfFrame(inputs, i);
             }
         }
         if (!(newestTimestamp - keptFrameTimestamp <= VisionIOPhotonVision.TARGET_TIMEOUT_SECS)) {
@@ -203,6 +203,32 @@ public final class VisionFaultInjector {
         keptHasTarget = inputs.hasTarget;
         keptTarget = inputs.latestTargetObservation;
         keptFrameTimestamp = timestamp;
+    }
+
+    /**
+     * As {@link #keepTarget}, for a frame that was not the newest. The IO reports no target for
+     * those, so it is worked out from the frame's best tag, which comes first; without one the frame
+     * shows no target.
+     */
+    private void keepTargetOfFrame(VisionIOInputs inputs, int frameIndex) {
+        clearKeptTarget();
+        keptFrameTimestamp = inputs.frames[frameIndex].timestamp();
+        for (TagObservation tag : inputs.tags) {
+            if (tag.frameIndex() == frameIndex) {
+                keptHasTarget = true;
+                keptTarget = targetAt(tag.bestCameraToTarget().getTranslation());
+                return;
+            }
+        }
+    }
+
+    /** The angles PhotonVision gives a target at this place: right and up are positive. */
+    static VisionIO.TargetObservation targetAt(Translation3d fromCamera) {
+        double x = fromCamera.getX();
+        double y = fromCamera.getY();
+        return new VisionIO.TargetObservation(
+                new Rotation2d(-Math.atan2(y, x)),
+                new Rotation2d(Math.atan2(fromCamera.getZ(), Math.hypot(x, y))));
     }
 
     private void clearKeptTarget() {
