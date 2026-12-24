@@ -47,6 +47,8 @@ code. Print it now.
 
 **Rules for this plan**
 
+- **Some steps are already on branches.** Check the phase in
+  ["Steps still open in each phase"](LIB-RANKED-FINDINGS-2026-12-24.md#3-steps-still-open-in-each-phase) before you build anything.
 - **Before you start a phase, look for its number in the last column of the review's table.** Some smaller
   findings are only listed there. Fix each one, or say in the PR why you left it.
 - At most three code tasks at once. High-risk phases are done with Dan, grouped into sittings.

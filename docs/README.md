@@ -11,5 +11,6 @@ robots use it; `AGENTS.md` has the rules for agents.
 - [design/can-health.md](design/can-health.md): approved design (not built yet) for spotting CAN bus faults, with a pit card you can use today.
 - [design/pit-check.md](design/pit-check.md): approved design (not built yet) for a pit check that tests each swerve motor and mechanism and compares it with its own healthy numbers.
 - [design/robot-base.md](design/robot-base.md): approved design for robot start-up and deploy checks in the Lib (issue #35).
+- [LIB-RANKED-FINDINGS-2026-12-24.md](LIB-RANKED-FINDINGS-2026-12-24.md): the findings of that review ranked, which are fixed on a branch, and the steps each plan phase still has open.
 - [REVIEW-2026-12-23.md](REVIEW-2026-12-23.md): full review of Dec 23, 2026, with every finding and the phase that fixes it.
 - [REVIEW-2026-12-07.md](REVIEW-2026-12-07.md): code review snapshot of Dec 7, 2026.
