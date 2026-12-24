@@ -79,6 +79,13 @@ class GyroStatusFilterTest {
         assertEquals(0, inputs.odometryYawPositions.length);
     }
 
+    @Test
+    void aGyroThatWasNeverReadIsNotConnected() {
+        GyroIO.GyroIOInputs unread = new GyroIO.GyroIOInputs();
+        assertFalse(unread.connected);
+        assertFalse(unread.connectedRaw);
+    }
+
     /** A wire that fails for one loop at a time never clears the debounced flag. */
     @Test
     void theRawLinkShowsEveryDropout() {
