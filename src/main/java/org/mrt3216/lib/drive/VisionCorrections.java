@@ -57,6 +57,11 @@ final class VisionCorrections {
         recent.clear();
     }
 
+    /** Measurements kept now. For tests. */
+    int keptCount() {
+        return recent.size();
+    }
+
     /** Applies one measurement, then again those captured after it. */
     void add(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
         if (!(newestOdometry - timestamp <= KEEP_SECS)) {

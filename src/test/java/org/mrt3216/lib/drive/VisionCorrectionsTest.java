@@ -109,6 +109,37 @@ class VisionCorrectionsTest {
         assertSame(corrected, estimator.getEstimatedPosition());
     }
 
+    /** One second, written out: past the estimator's own 1.5 s of history it would ignore them. */
+    @Test
+    void measurementsAreKeptForOneSecond() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        kept.odometryUpdated(10.0);
+        kept.add(Pose2d.ZERO, 8.9, seen(0, 0, 0, 0.05).stdDevs());
+        assertEquals(List.of(), given, "older than a second: not used");
+        kept.add(Pose2d.ZERO, 9.1, seen(0, 0, 0, 0.05).stdDevs());
+        assertEquals(List.of(9.1), given);
+        assertEquals(1, kept.keptCount());
+        kept.odometryUpdated(10.0);
+        assertEquals(1, kept.keptCount());
+        kept.odometryUpdated(10.2);
+        assertEquals(0, kept.keptCount(), "forgotten, or a whole match of them would pile up");
+    }
+
+    /** The estimator has no history to correct yet, and must not be given it later either. */
+    @Test
+    void aMeasurementBeforeAnyOdometryIsDropped() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections fresh = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        fresh.add(Pose2d.ZERO, 1.0, seen(0, 0, 0, 0.05).stdDevs());
+        fresh.odometryUpdated(2.0);
+        fresh.add(Pose2d.ZERO, 1.9, seen(0, 0, 0, 0.05).stdDevs());
+        fresh.reset();
+        fresh.add(Pose2d.ZERO, 1.95, seen(0, 0, 0, 0.05).stdDevs());
+        assertEquals(List.of(1.9), given);
+        assertEquals(0, fresh.keptCount());
+    }
+
     @Test
     void correctionsFromBeforeAResetDoNotComeBack() {
         apply(List.of(seen(1.9, 5.0, 3.0, 0.02)));

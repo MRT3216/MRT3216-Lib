@@ -87,6 +87,10 @@ class VisionRecoveryTest {
         double ageSecs = 0.04;
         /** Turns the solve in place by this much, as a wrong solution of the tags does. */
         Rotation3d wrongTurn = Rotation3d.ZERO;
+        /** Puts the solve this far above the floor. */
+        double wrongHeight = 0.0;
+        /** Off: only the first tag, solved by itself. */
+        boolean multiTag = true;
 
         @Override
         public void updateInputs(VisionIOInputs inputs) {
@@ -112,20 +116,24 @@ class VisionRecoveryTest {
                                                             .minus(middle.getTranslation())
                                                             .rotateBy(wrongTurn)),
                                     camera.getRotation().rotateBy(wrongTurn));
+            Translation3d raised = solved.getTranslation().plus(new Translation3d(0.0, 0.0, wrongHeight));
             inputs.frames =
                     new FrameObservation[] {
                         new FrameObservation(
                                 captured,
-                                true,
-                                new Transform3d(solved.getTranslation(), solved.getRotation()),
+                                multiTag,
+                                new Transform3d(raised, solved.getRotation()),
                                 0.3)
                     };
             inputs.tags =
                     TAGS.stream()
+                            .limit(multiTag ? TAGS.size() : 1)
                             .map(
                                     tag -> {
-                                        var seen = new Transform3d(camera, tag.getPose());
-                                        return new TagObservation(0, tag.getID(), seen, seen, 0.1, true);
+                                        var seen =
+                                                new Transform3d(multiTag ? camera : solved, tag.getPose());
+                                        return new TagObservation(
+                                                0, tag.getID(), seen, seen, 0.1, multiTag);
                                     })
                             .toArray(TagObservation[]::new);
             faults.apply(inputs);
@@ -318,9 +326,51 @@ class VisionRecoveryTest {
         cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
         ticks(60, 0.0);
         assertTrue(vision.isHeadingMismatched());
+        ticks((int) (7.0 / TICK), 0.0);
+        assertEquals(0, fused.size(), "believed the cameras over the heading after 8 seconds");
+        ticks((int) (3.0 / TICK), 0.0);
+        assertFalse(fused.isEmpty(), "still refusing every position after 11 seconds");
+    }
+
+    /** A solve that is wrong in another way too says nothing about the robot's heading. */
+    @Test
+    void aSolveOffTheFloorIsNoEvidenceAboutTheHeading() {
+        addCameras("off-the-floor");
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
+        cameras.get(0).wrongHeight = 3.0;
+        ticks(60, 0.0);
         assertEquals(0, fused.size());
-        ticks((int) (Vision.HEADING_TRUST_SECS / TICK), 0.0);
-        assertFalse(fused.isEmpty(), "still refusing every position");
+        assertFalse(vision.isHeadingMismatched());
+    }
+
+    /** One tag cannot check the heading: the robot's heading is what chooses between its solves. */
+    @Test
+    void goodSingleTagsDoNotConfirmTheHeading() {
+        addCameras("single-tag-good");
+        CameraIO camera = cameras.get(0);
+        camera.multiTag = false;
+        ticks(75, 0.02); // into single-tag range
+        assertFalse(fused.isEmpty(), "good single tags are used");
+
+        // Had those confirmed the heading, these positions would be refused.
+        fused.clear();
+        camera.multiTag = true;
+        camera.wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
+        ticks(10, 0.0);
+        assertFalse(fused.isEmpty(), "single tags counted as proof of the heading");
+    }
+
+    @Test
+    void refusedSingleTagsDoNotCountAgainstTheHeading() {
+        addCameras("single-tag-refused");
+        CameraIO camera = cameras.get(0);
+        camera.multiTag = false;
+        ticks(75, 0.02);
+        fused.clear();
+        camera.wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
+        ticks(60, 0.0);
+        assertEquals(0, fused.size());
+        assertFalse(vision.isHeadingMismatched());
     }
 
     /** Booted facing the wrong way: nothing has confirmed the heading, so positions still count. */

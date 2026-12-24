@@ -218,6 +218,15 @@ class VisionProcessorTest {
         assertRejected(result, RejectReason.HEADING_MISMATCH);
     }
 
+    /** Unless told otherwise, the robot's heading is trusted over a multi-tag solve. */
+    @Test
+    void multiTagFacingTheWrongWayIsRejectedByDefault() {
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(40.0)));
+        assertRejected(
+                process(multiTagFrame(turned, NOW - 0.05), STILL_FACING_TAG),
+                RejectReason.HEADING_MISMATCH);
+    }
+
     @Test
     void singleTagWithoutHeadingHistoryNeedsLowAmbiguity() {
         RobotHistory noHistory = history(null, 0.0);

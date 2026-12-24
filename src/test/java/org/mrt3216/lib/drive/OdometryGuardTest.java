@@ -20,6 +20,10 @@ import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
 import org.wpilib.simulation.AlertSim;
 
 /**
@@ -300,6 +304,22 @@ class OdometryGuardTest {
         roll(2.0, 1.0);
         assertEquals(4.0, drive.getPose().getX(), 0.02);
         assertEquals(0.0, drive.getPose().getY(), 0.02);
+    }
+
+    /** A late frame makes the drive give newer corrections again: none from before the reset. */
+    @Test
+    void aPoseResetForgetsEarlierVisionCorrections() {
+        start();
+        roll(0.0, 1.0);
+        Matrix<N3, N1> trusted = VecBuilder.fill(0.01, 0.01, Double.POSITIVE_INFINITY);
+        drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), clock - 0.02, trusted);
+        assertTrue(drive.getPose().getX() > 1.0, "vision reaches the pose: " + drive.getPose());
+
+        drive.setPose(Pose2d.ZERO);
+        roll(0.0, 0.1);
+        drive.addVisionMeasurement(Pose2d.ZERO, clock - 0.3, trusted);
+        assertEquals(0.0, drive.getPose().getX(), 1e-6);
+        assertEquals(0.0, drive.getPose().getY(), 1e-6);
     }
 
     @Test
