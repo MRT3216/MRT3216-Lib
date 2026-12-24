@@ -19,6 +19,7 @@ import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.networktables.NetworkTableInstance;
+import org.wpilib.util.Alert;
 
 /** What an aiming command sees of a Limelight, and one broken camera next to a good one. */
 class VisionTargetTest {
@@ -75,13 +76,24 @@ class VisionTargetTest {
     }
 
     @Test
+    void anUnpluggedCameraIsCalledDisconnected() {
+        VisionIO unplugged = new VisionIO() {}; // sends nothing, reports no error
+        Vision vision =
+                vision(List.of(new CameraConfig("target-test-unplugged", Transform3d.ZERO)), unplugged);
+        vision.periodic();
+        assertTrue(vision.disconnectedAlert(0).get());
+        assertFalse(vision.errorAlert(0).get());
+    }
+
+    @Test
     void aBrokenCameraIsNamedAndTheOtherKeepsWorking() {
+        String[] error = {"wrong version"};
         VisionIO broken =
                 new VisionIO() {
                     @Override
                     public void updateInputs(VisionIOInputs inputs) {
-                        inputs.connected = false;
-                        inputs.error = "wrong version";
+                        inputs.connected = error[0].isEmpty();
+                        inputs.error = error[0];
                     }
                 };
         VisionIO good =
@@ -106,8 +118,16 @@ class VisionTargetTest {
         assertFalse(vision.hasTarget(0));
         assertTrue(vision.hasTarget(1));
         assertEquals(4.0, vision.getTargetX(1).getDegrees(), 1e-9);
-        assertTrue(vision.cameraErrorText(0).contains("target-test-broken"));
-        assertTrue(vision.cameraErrorText(0).contains("wrong version"));
-        assertEquals("", vision.cameraErrorText(1));
+        Alert alert = vision.errorAlert(0);
+        assertTrue(alert.get());
+        assertEquals(Alert.Level.HIGH, alert.getLevel());
+        assertTrue(alert.getText().contains("target-test-broken"), alert.getText());
+        assertTrue(alert.getText().contains("wrong version"), alert.getText());
+        assertFalse(vision.disconnectedAlert(0).get(), "one fault, one alert");
+        assertFalse(vision.errorAlert(1).get());
+
+        error[0] = "";
+        vision.periodic();
+        assertFalse(alert.get(), "clears when the camera reads again");
     }
 }
