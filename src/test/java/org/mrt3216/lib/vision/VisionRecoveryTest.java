@@ -295,8 +295,12 @@ class VisionRecoveryTest {
 
         cameras.get(0).faults.setDropRate(1.0);
         cameras.get(1).faults.clear();
-        cameras.get(1).ageSecs = 0.24; // before every one of the fast camera's frames
+        cameras.get(1).ageSecs = 0.28; // before every one of the fast camera's frames
+        double oldestFast = fused.stream().mapToDouble(Double::doubleValue).min().orElseThrow();
+        fused.clear();
         ticks(1, 0.0);
+        assertEquals(1, fused.size(), "the older frame must reach the drive");
+        assertTrue(fused.get(0) < oldestFast, "it must be older than the fast camera's frames");
         assertTrue(
                 error() <= corrected + 0.01,
                 "an older frame took the error from " + corrected + " back to " + error());
@@ -341,6 +345,11 @@ class VisionRecoveryTest {
         ticks(60, 0.0);
         assertEquals(0, fused.size());
         assertFalse(vision.isHeadingMismatched());
+
+        // The same solve on the floor is evidence, so it was the height that kept it out.
+        cameras.get(0).wrongHeight = 0.0;
+        ticks(60, 0.0);
+        assertTrue(vision.isHeadingMismatched());
     }
 
     /** One tag cannot check the heading: the robot's heading is what chooses between its solves. */
@@ -366,6 +375,7 @@ class VisionRecoveryTest {
         CameraIO camera = cameras.get(0);
         camera.multiTag = false;
         ticks(75, 0.02);
+        assertFalse(fused.isEmpty(), "single tags are in range");
         fused.clear();
         camera.wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
         ticks(60, 0.0);
