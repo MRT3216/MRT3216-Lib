@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
@@ -463,11 +464,12 @@ public final class VisionProcessor {
 
     /** Checks that a robot pose is physically possible. */
     private RejectReason checkPose(Pose3d pose, VisionParams params) {
-        double margin = params.fieldMarginMeters();
-        if (pose.getX() < -margin
-                || pose.getX() > field.getFieldLength() + margin
-                || pose.getY() < -margin
-                || pose.getY() > field.getFieldWidth() + margin) {
+        if (!FieldFrame.CURRENT.contains(
+                pose.getX(),
+                pose.getY(),
+                field.getFieldLength(),
+                field.getFieldWidth(),
+                params.fieldMarginMeters())) {
             return RejectReason.OUTSIDE_FIELD;
         }
         if (Math.abs(pose.getZ()) > params.maxZMeters()) {
