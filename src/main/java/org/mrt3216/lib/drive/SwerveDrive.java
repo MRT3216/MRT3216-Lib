@@ -194,6 +194,11 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
     }
 
+    /** For tests. */
+    ImuMountCheck imuMountCheck() {
+        return imuMountCheck;
+    }
+
     /** Feeds the mount check from this loop's logged gyro inputs and the wheels' measured motion. */
     private void updateImuMountCheck() {
         double now = Timer.getTimestamp();

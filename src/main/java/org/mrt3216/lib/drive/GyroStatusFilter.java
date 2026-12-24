@@ -23,8 +23,8 @@ final class GyroStatusFilter {
      *
      * @param inputs the inputs to fill
      * @param allOk whether every connection signal (yaw and yaw velocity) refreshed this loop
-     * @param yawOk whether the yaw signal itself refreshed this loop
-     * @param yawVelocityOk whether the yaw velocity signal itself refreshed this loop
+     * @param yawOk whether the yaw signal itself is still arriving
+     * @param yawVelocityOk whether the yaw velocity signal itself is still arriving
      * @param timestamps queued sample times, seconds
      * @param yawDegrees queued yaw samples, degrees
      */
