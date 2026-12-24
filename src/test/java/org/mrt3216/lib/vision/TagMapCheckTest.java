@@ -1,0 +1,217 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.UnaryOperator;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.vision.VisionIO.FrameObservation;
+import org.mrt3216.lib.vision.VisionIO.TagObservation;
+import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
+import org.wpilib.fields.Field;
+import org.wpilib.fields.FieldTag;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation3d;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
+
+/** {@link TagMapCheck}: a coprocessor with another tag map shows itself in its multi-tag frames. */
+class TagMapCheckTest {
+    private static final double LENGTH = 16.0;
+    private static final double WIDTH = 8.0;
+    private static final Rotation3d FACING_BACK = new Rotation3d(0.0, 0.0, Math.PI);
+    private static final List<FieldTag> TAGS =
+            List.of(
+                    new FieldTag(1, new Pose3d(8.0, 3.5, 0.5, FACING_BACK)),
+                    new FieldTag(2, new Pose3d(8.0, 4.5, 0.5, FACING_BACK)));
+
+    private final Random random = new Random(3216);
+    private final TagMapCheck check = new TagMapCheck(field(TAGS));
+
+    private static Field field(List<FieldTag> tags) {
+        return new Field("Test", "2027", "Test", null, LENGTH, WIDTH, "FRC", tags);
+    }
+
+    /**
+     * One frame from a camera that really stands at {@code camera}, on a coprocessor whose map is the
+     * robot's with every tag moved by {@code theirMap}. A solve on that map moves the camera the same
+     * way. The tag solves get the noise of a real single-tag solve: mostly along the line of sight.
+     */
+    private VisionIOInputs frame(Pose3d camera, UnaryOperator<Pose3d> theirMap, int... ids) {
+        Pose3d solved = theirMap.apply(camera);
+        VisionIOInputs inputs = new VisionIOInputs();
+        inputs.frames =
+                new FrameObservation[] {
+                    new FrameObservation(
+                            1.0,
+                            true,
+                            new Transform3d(solved.getTranslation(), solved.getRotation()),
+                            0.3)
+                };
+        inputs.tags = new TagObservation[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            Transform3d exact = new Transform3d(camera, TAGS.get(i).getPose());
+            Transform3d seen =
+                    new Transform3d(
+                            exact.getTranslation().times(1.0 + 0.04 * random.nextGaussian()),
+                            exact.getRotation());
+            inputs.tags[i] = new TagObservation(0, ids[i], seen, seen, 0.1, true);
+        }
+        return inputs;
+    }
+
+    /** Drives the camera from 4.5 m to 1.5 m away, two tags a frame. */
+    private void drive(UnaryOperator<Pose3d> theirMap, int... ids) {
+        for (int i = 0; i < 60; i++) {
+            Pose3d camera = new Pose3d(3.5 + 0.05 * i, 3.7 + 0.01 * i, 0.4, Rotation3d.ZERO);
+            check.update(frame(camera, theirMap, ids));
+        }
+    }
+
+    private static UnaryOperator<Pose3d> shifted(double x, double y) {
+        return pose ->
+                new Pose3d(pose.getTranslation().plus(new Translation3d(x, y, 0.0)), pose.getRotation());
+    }
+
+    @Test
+    void theSameMapIsAccepted() {
+        drive(UnaryOperator.identity(), 1, 2);
+        assertEquals(TagMapCheck.WINDOW, check.sampleCount());
+        assertFalse(check.isMismatched());
+        assertTrue(check.medianErrorMeters() < 0.3, "off by " + check.medianErrorMeters());
+    }
+
+    @Test
+    void aMapWithTheOriginAtTheFieldCenterIsCaught() {
+        // The same field, X toward the blue wall: what WPILib's 2027 beta changes.
+        drive(
+                pose ->
+                        new Pose3d(
+                                LENGTH / 2 - pose.getX(),
+                                WIDTH / 2 - pose.getY(),
+                                pose.getZ(),
+                                pose.getRotation().rotateBy(FACING_BACK)),
+                1,
+                2);
+        assertTrue(check.isMismatched());
+        assertEquals(Set.of(1, 2), check.wrongTags());
+    }
+
+    @Test
+    void aPracticeMapAMeterOffIsCaught() {
+        drive(shifted(1.0, 0.0), 1, 2);
+        assertTrue(check.isMismatched());
+        assertEquals(1.0, check.medianErrorMeters(), 0.2);
+    }
+
+    /** The limit of this check, on purpose: noise at a few meters hides a few centimeters. */
+    @Test
+    void aFewCentimetersAreNotSeen() {
+        drive(shifted(0.03, 0.03), 1, 2);
+        assertFalse(check.isMismatched());
+    }
+
+    @Test
+    void aTagOnlyTheCameraKnowsCountsAsWrong() {
+        drive(UnaryOperator.identity(), 21, 22);
+        assertTrue(check.isMismatched());
+        assertEquals(Set.of(21, 22), check.wrongTags());
+        assertTrue(Double.isNaN(check.medianErrorMeters()));
+    }
+
+    @Test
+    void oneBadFrameIsNotEnough() {
+        drive(UnaryOperator.identity(), 1, 2);
+        check.update(frame(new Pose3d(5.0, 4.0, 0.4, Rotation3d.ZERO), shifted(3.0, 0.0), 1, 2));
+        assertFalse(check.isMismatched());
+    }
+
+    @Test
+    void theVerdictStaysWithNoTagsInViewAndClearsOnceTheMapIsFixed() {
+        drive(shifted(1.0, 0.0), 1, 2);
+        check.update(new VisionIOInputs());
+        assertTrue(check.isMismatched());
+        drive(UnaryOperator.identity(), 1, 2);
+        assertFalse(check.isMismatched());
+        assertTrue(check.wrongTags().isEmpty());
+    }
+
+    @Test
+    void visionNamesTheCameraWithTheWrongMapAndLeavesTheOtherAlone() {
+        Pose3d camera = new Pose3d(5.0, 4.0, 0.4, Rotation3d.ZERO);
+        VisionConsumer noDrive =
+                new VisionConsumer() {
+                    @Override
+                    public void addVisionMeasurement(
+                            Pose2d pose, double timestampSeconds, Matrix<N3, N1> stdDevs) {}
+
+                    @Override
+                    public Rotation2d getRotation() {
+                        return Rotation2d.ZERO;
+                    }
+                };
+        Vision vision =
+                new Vision(
+                        noDrive,
+                        field(TAGS),
+                        Set.of(),
+                        VisionParams.defaults(),
+                        List.of(
+                                new CameraConfig("tag-map-wrong", Transform3d.ZERO),
+                                new CameraConfig("tag-map-right", Transform3d.ZERO)),
+                        scripted(camera, shifted(1.0, 0.0)),
+                        scripted(camera, UnaryOperator.identity()));
+        for (int i = 0; i < 20; i++) {
+            vision.periodic();
+        }
+        assertTrue(vision.tagMapText(0).contains("tag-map-wrong"), vision.tagMapText(0));
+        assertTrue(vision.tagMapText(0).contains("[1, 2]"), vision.tagMapText(0));
+        assertEquals("", vision.tagMapText(1));
+    }
+
+    private VisionIO scripted(Pose3d camera, UnaryOperator<Pose3d> theirMap) {
+        return new VisionIO() {
+            @Override
+            public void updateInputs(VisionIOInputs inputs) {
+                VisionIOInputs next = frame(camera, theirMap, 1, 2);
+                inputs.connected = true;
+                inputs.frames = next.frames;
+                inputs.tags = next.tags;
+            }
+        };
+    }
+
+    @Test
+    void singleTagFramesAndBadNumbersSayNothing() {
+        VisionIOInputs inputs = new VisionIOInputs();
+        Transform3d seen = new Transform3d(new Translation3d(2.0, 0.0, 0.0), FACING_BACK);
+        Transform3d broken =
+                new Transform3d(new Translation3d(Double.NaN, 0.0, 0.0), Rotation3d.ZERO);
+        inputs.frames =
+                new FrameObservation[] {
+                    new FrameObservation(1.0, false, Transform3d.ZERO, 0.0),
+                    new FrameObservation(1.0, true, broken, 0.0)
+                };
+        inputs.tags =
+                new TagObservation[] {
+                    new TagObservation(0, 1, seen, seen, 0.1, false),
+                    new TagObservation(1, 1, seen, seen, 0.1, true),
+                    new TagObservation(1, 2, broken, broken, 0.1, true),
+                    new TagObservation(5, 2, seen, seen, 0.1, true)
+                };
+        check.update(inputs);
+        assertEquals(0, check.sampleCount());
+    }
+}

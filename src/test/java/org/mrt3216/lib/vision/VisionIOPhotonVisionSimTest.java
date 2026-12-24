@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.vision;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -50,6 +51,7 @@ class VisionIOPhotonVisionSimTest {
                     SimHooks.stepTiming(0.02);
                     camera.updateInputs(inputs);
                     if (Arrays.stream(inputs.frames).anyMatch(VisionIO.FrameObservation::hasMultitag)) {
+                        assertTagMapCheckReadsTheRealSolve(field, inputs);
                         return;
                     }
                     // Let the NetworkTables worker deliver results while robot time is paused.
@@ -62,5 +64,33 @@ class VisionIOPhotonVisionSimTest {
             SimHooks.resumeTiming();
         }
         fail("PhotonVision did not publish a multi-tag pose within 2 simulated seconds");
+    }
+
+    /** PhotonVision's own solver, not scripted transforms: same map agrees, a moved map does not. */
+    private static void assertTagMapCheckReadsTheRealSolve(Field cameraField, VisionIOInputs inputs) {
+        var moved =
+                new Field(
+                        "Moved",
+                        "2027",
+                        "Test",
+                        null,
+                        16.0,
+                        8.0,
+                        "FRC",
+                        List.of(
+                                new FieldTag(1, new Pose3d(5.0, 3.5, 0.0, new Rotation3d(0.0, 0.0, Math.PI))),
+                                new FieldTag(2, new Pose3d(5.0, 4.5, 0.0, new Rotation3d(0.0, 0.0, Math.PI)))));
+        int checked = 0;
+        for (var tag : inputs.tags) {
+            var frame = inputs.frames[tag.frameIndex()];
+            var same = TagMapCheck.sample(cameraField, frame, tag);
+            if (same.isEmpty()) {
+                continue;
+            }
+            checked++;
+            assertFalse(same.get().wrong(), "same map, off by " + same.get().errorMeters());
+            assertTrue(TagMapCheck.sample(moved, frame, tag).orElseThrow().wrong());
+        }
+        assertTrue(checked >= 2, "only " + checked + " tags checked");
     }
 }
