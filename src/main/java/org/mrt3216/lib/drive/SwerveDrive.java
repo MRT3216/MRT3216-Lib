@@ -194,13 +194,21 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
     }
 
+    /** For tests. */
+    ImuMountCheck imuMountCheck() {
+        return imuMountCheck;
+    }
+
     /** Feeds the mount check from this loop's logged gyro inputs and the wheels' measured motion. */
     private void updateImuMountCheck() {
         double now = Timer.getTimestamp();
         double dt = now - lastImuCheckTime;
         lastImuCheckTime = now;
-        if (!gyroInputs.connected || !gyroInputs.diagnosticsConnected || Double.isNaN(dt)) {
-            // Old or default pitch, roll and acceleration must not count as evidence.
+        if (!gyroInputs.connected
+                || !gyroInputs.yawVelocityValid
+                || !gyroInputs.diagnosticsConnected
+                || Double.isNaN(dt)) {
+            // Old or default yaw rate, pitch, roll and acceleration must not count as evidence.
             imuMountCheck.skipLoop();
             return;
         }
@@ -527,10 +535,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return poseEstimator.sampleAt(timestampSeconds).map(Pose2d::getRotation);
     }
 
-    /** Current yaw rate: the gyro's when connected, otherwise from the wheels. */
+    /** Current yaw rate: the gyro's when connected and fresh, otherwise from the wheels. */
     @Override
     public double yawRateRadPerSec() {
-        return gyroInputs.connected ? gyroInputs.yawVelocityRadPerSec : getChassisVelocities().omega;
+        return gyroInputs.connected && gyroInputs.yawVelocityValid
+                ? gyroInputs.yawVelocityRadPerSec
+                : getChassisVelocities().omega;
     }
 
     /** Largest |yaw rate| over a past span, from one sample per loop over the last second. */
