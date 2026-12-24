@@ -964,6 +964,20 @@ class BenchMechanismTest {
     }
 
     @Test
+    void drivingAHomedMechanismByVoltageKeepsItsPosition() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Command volts = mechanism.runVoltsCommand(6.0);
+        scheduler.schedule(volts);
+        runLoops(5);
+        assertEquals(6.0, io.lastAppliedVolts);
+        scheduler.cancel(volts);
+        assertFalse(mechanism.positionLost());
+        driveToAndFinish(mechanism, 2.0);
+    }
+
+    @Test
     void aHomePositionThatIsNotARealNumberIsRefused() {
         for (double bad : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
             SpyIO io = new SpyIO();
