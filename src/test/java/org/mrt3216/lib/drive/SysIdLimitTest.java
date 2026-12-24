@@ -52,6 +52,8 @@ class SysIdLimitTest {
                 inputs.drivePositionRad = meters / WHEEL_RADIUS;
                 inputs.driveVelocityRadPerSec = speed / WHEEL_RADIUS;
             }
+            inputs.driveConnected = true;
+            inputs.turnConnected = true;
             inputs.turnPosition = Rotation2d.ZERO;
         }
 
