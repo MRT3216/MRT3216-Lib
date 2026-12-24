@@ -14,8 +14,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -41,7 +39,12 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    # Publish only from main, also for manual runs (workflow_dispatch can pick any branch).
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
