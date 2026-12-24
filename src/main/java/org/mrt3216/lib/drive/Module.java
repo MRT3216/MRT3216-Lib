@@ -183,6 +183,14 @@ public class Module {
         return odometryPositions;
     }
 
+    /**
+     * Whether both motors' positions were arriving when an odometry sample of this cycle was taken
+     * (see {@link OdometryGuard}).
+     */
+    public boolean isOdometryValid(int sample) {
+        return sample >= inputs.odometryValid.length || inputs.odometryValid[sample];
+    }
+
     /** Timestamps of the odometry samples received this cycle. */
     public double[] getOdometryTimestamps() {
         return inputs.odometryTimestamps;
