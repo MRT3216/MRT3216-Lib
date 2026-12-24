@@ -3,8 +3,9 @@
 WPILib 2027 beta 1 moves the field origin from the blue corner to the center of the field and points
 X toward the blue wall ([coordinate system](https://docs.wpilib.org/en/2027/docs/software/basic-programming/coordinate-system.html),
 [allwpilib #9590](https://github.com/wpilibsuite/allwpilib/pull/9590)). Nothing fails to compile: a
-missed spot drives the wrong way. Robots stay on alpha 7 until PathPlanner, PhotonVision and YAMS
-support the beta.
+missed spot drives the wrong way. Robots stay on alpha 7 until BLine, PhotonVision and YAMS support
+the beta. The same move switches to commands v3 and replaces PathPlanner with BLine (Dan, December 24,
+2026; trial on `claude/project-thread-eyo993`).
 
 ## Handled by one line
 
@@ -26,15 +27,15 @@ their numbers, not the rules they check.
   that day publishes; until it has a center-origin topic, convert both ways.
 - **PhotonVision**: upload the new field layout to every coprocessor. A camera left on the old one
   reports blue-corner poses.
-- **PathPlanner** (`AutoSetup`): the lib only tells it when to flip. Confirm that its release flips
-  about the center and which side paths are drawn on.
+- **BLine** (`AutoSetup`, which uses PathPlanner until the move): the lib only tells it when to flip.
+  Confirm that its release flips about the center and which side paths are drawn on.
 - **Practice tag maps** (`TagMap`): files saved in the old frame must be saved again.
 - **Simulation**: `SwerveDrive` starts at (0, 0), which becomes the middle of the field.
 
 ## In each robot, in its own PR
 
-- Convert every field position in the constants, and open and save paths, autos and the navigation grid in
-  the matching PathPlanner.
+- Convert every field position in the constants, and make the PathPlanner paths and autos again in BLine,
+  in the new frame.
 - A heading reset uses `AllianceFlipUtil.awayFromDrivers()`, not `apply(Rotation2d.ZERO)`. This can
   change before the move: today both give the same answer.
 - AdvantageScope needs the matching field setting, and old logs keep the old one.
