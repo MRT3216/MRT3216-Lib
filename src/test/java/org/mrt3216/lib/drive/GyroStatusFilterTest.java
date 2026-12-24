@@ -100,6 +100,23 @@ class GyroStatusFilterTest {
         assertEquals(4, dropouts);
     }
 
+    /** The overall check, not the yaw's or the turn rate's own: each differs from it once here. */
+    @Test
+    void theRawLinkFollowsTheOverallCheckOnly() {
+        loop(0.0, true, true, true);
+        loop(0.02, false, true, true);
+        assertFalse(inputs.connectedRaw);
+        assertTrue(inputs.connected);
+        assertTrue(inputs.yawVelocityValid);
+        assertEquals(2, inputs.odometryYawPositions.length);
+
+        loop(0.04, true, false, false);
+        assertTrue(inputs.connectedRaw);
+        assertTrue(inputs.connected);
+        assertFalse(inputs.yawVelocityValid);
+        assertEquals(0, inputs.odometryYawPositions.length);
+    }
+
     @Test
     void sustainedFailureDisconnectsAfterHalfASecond() {
         loop(0.0, true, true);
