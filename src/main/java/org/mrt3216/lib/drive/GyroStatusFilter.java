@@ -18,7 +18,7 @@ final class GyroStatusFilter {
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
 
     /**
-     * Fills {@code connected}, {@code yawVelocityValid} and the odometry yaw samples, and empties
+     * Fills {@code connected}, {@code connectedRaw}, {@code yawVelocityValid} and the odometry yaw samples, and empties
      * both queues.
      *
      * @param inputs the inputs to fill
@@ -36,6 +36,7 @@ final class GyroStatusFilter {
             Queue<Double> timestamps,
             Queue<Double> yawDegrees) {
         inputs.connected = connectedDebounce.calculate(allOk);
+        inputs.connectedRaw = allOk;
         // Not debounced: vision rejects frames taken in a fast turn, so it must not see an old low
         // rate.
         inputs.yawVelocityValid = yawVelocityOk;
