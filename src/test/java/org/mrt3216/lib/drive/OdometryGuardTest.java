@@ -170,6 +170,26 @@ class OdometryGuardTest {
         assertEquals(4.0, drive.getPose().getX(), 0.02);
     }
 
+    /** With the gyro out the heading comes from the wheels: a real turn must show, and only that. */
+    @Test
+    void aTurnWithTheGyroOutAndAModuleDeadIsStillMeasured() {
+        for (int i = 0; i < io.length; i++) {
+            // Each wheel at right angles to its arm: positive speed turns the robot left in place.
+            io[i].turnRad = Math.atan2(MODULES[i].getX(), -MODULES[i].getY());
+        }
+        gyro.connected = false;
+        start();
+        io[1].answering = false;
+        double turnRadPerSec = 1.0;
+        roll(turnRadPerSec * MODULES[0].getNorm(), 1.5);
+        assertEquals(1.5, drive.getRotation().getRadians(), 0.01);
+        assertEquals(0.0, drive.getPose().getX(), 0.02);
+        assertEquals(0.0, drive.getPose().getY(), 0.02);
+
+        roll(-turnRadPerSec * MODULES[0].getNorm(), 1.0);
+        assertEquals(0.5, drive.getRotation().getRadians(), 0.01);
+    }
+
     @Test
     void aModuleThatComesBackIsUsedAgainWithNoJump() {
         start();
