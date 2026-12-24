@@ -56,6 +56,14 @@ public interface ModuleIO {
     /** Run the turn motor at the specified open loop value (volts or amps, per the constants). */
     default void setTurnOpenLoop(double output) {}
 
+    /**
+     * Let the wheel roll freely. An output of zero is not the same: the motor brakes at zero. An IO
+     * without this falls back to zero output.
+     */
+    default void coastDrive() {
+        setDriveOpenLoop(0.0);
+    }
+
     /** Run the drive motor at the specified velocity. */
     default void setDriveVelocity(double velocityRadPerSec) {}
 

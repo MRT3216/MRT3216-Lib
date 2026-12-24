@@ -11,6 +11,7 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.CoastOut;
 import com.ctre.phoenix6.controls.PositionTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.TorqueCurrentFOC;
@@ -60,6 +61,8 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final TalonFX driveTalon;
     private final TalonFX turnTalon;
     private final CANcoder cancoder;
+
+    private final CoastOut coastRequest = new CoastOut();
 
     // Voltage control requests
     private final VoltageOut voltageRequest = new VoltageOut(0);
@@ -405,6 +408,11 @@ public class ModuleIOTalonFX implements ModuleIO {
                     case Voltage -> voltageRequest.withOutput(output);
                     case TorqueCurrentFOC -> torqueCurrentRequest.withOutput(output);
                 });
+    }
+
+    @Override
+    public void coastDrive() {
+        driveTalon.setControl(coastRequest);
     }
 
     @Override
