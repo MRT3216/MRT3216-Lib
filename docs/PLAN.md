@@ -36,8 +36,9 @@ Findings such as `drive-1` are listed in [REVIEW-2026-12-23.md](REVIEW-2026-12-2
 - **CAN fault monitor** (Phases 13 and 22, [design](design/can-health.md)). In 2026 a damaged CAN
   wire that failed now and then was very hard to find. This turns 13 separate alerts into one sentence that says
   what stopped and what to check.
-- **Pit check** (Phases 19 and 23, [design](design/pit-check.md)). Hold two buttons with the robot on
-  blocks. It runs each swerve motor and names the one that works harder than normal.
+- **Pit check** (Phases 19, 23 and 29 to 32, [design](design/pit-check.md)). Hold two buttons with the
+  robot on blocks. It tests each swerve motor, and later each mechanism, and names the one that works
+  harder than normal.
 
 Dan approved the CAN fault monitor design on Dec 23, 2026, but it is not to be built until Dan says so.
 The pit check design still needs approval. The
@@ -50,7 +51,7 @@ code. Print it now.
   findings are only listed there. Fix each one, or say in the PR why you left it.
 - At most three code tasks at once. High-risk phases are done with Dan, grouped into sittings.
 - A standard phase can be built without Dan, but a PR that changes `drive/`, `VisionProcessor.java`,
-  `vendordeps/`, `build.gradle` or CI still waits for his yes before it merges.
+  `vendordeps/`, `build.gradle` or CI still waits for Dan's yes before it merges.
 - Phases 7, 12, 13 and 14 change the same files. Do them one after another.
 - **Must be done before kickoff (Saturday, Jan 9): 5 to 9.** Then 13 and 10. If time runs short, move the
   others to Stage 2 in this order: 16, 14, 17, 11, 12, 15. Nothing is lost by moving them.
@@ -89,18 +90,22 @@ code. Print it now.
 ### Stage 2: build season (Jan 9 to the first event)
 
 18. [ ] **Phase 18.** DriveToPose that stops where it should. Do this before anyone uses it at speed. Files: `auto/DriveToPose.java`, `vision/TagApproach.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
-19. [ ] **Phase 19.** Measure the drive (#128), and Step 0 of the pit check. **Dan approves the pit-check design first.** Files: `drive/ModuleIO*.java`, `drive/SwerveDrive.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
+19. [ ] **Phase 19.** Measure the drive (#128), and Step 0 of the pit check. **Dan approves the pit-check design first.** Files: `drive/ModuleIO*.java`, `drive/SwerveDrive.java`, new package `check/`, tests, then a PR in the robot repo used for Step 0. **Agent:** Claude with Dan. **Tier:** high-risk.
 20. [ ] **Phase 20.** Simple speed and acceleration limits. Needs the numbers from Phase 19. Files: `drive/SwerveDrive.java`, `drive/Module.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
 21. [ ] **Phase 21.** Set vision trust from our own logs (#112, #113, #151). Needs Phases 7, 9 and 10. Files: `vision/VisionProcessor.java`, `vision/Vision.java`, `drive/SwerveDrive.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
-22. [ ] **Phase 22.** CAN fault monitor, parts 2 and 3: bench faults, wiggle test and pre-match line. Needs Phase 13. Files: `drive/`, `robot/`, tests, then a PR in each robot repo that holds its mechanisms off. **Agent:** Claude with Dan. **Tier:** high-risk.
-23. [ ] **Phase 23.** Pit check, version 1, swerve only. Needs Phase 19's go-ahead. Files: new package `check/`, `drive/SwerveDrive.java`, `drive/ModuleIOSim.java`, tests, then a PR in each robot repo that holds its mechanisms off. **Agent:** Claude with Dan. **Tier:** high-risk.
+22. [ ] **Phase 22.** CAN fault monitor, parts 2 and 3: bench faults, wiggle test and pre-match line. Needs Phase 13. Files: `drive/`, `robot/`, tests, then a PR in each robot repo that sends zero to its mechanisms in Utility mode. **Agent:** Claude with Dan. **Tier:** high-risk.
+23. [ ] **Phase 23.** Pit check, version 1: the shared runner, and the swerve. Needs Phase 19's go-ahead. Files: `check/`, `drive/SwerveDrive.java`, `drive/ModuleIOSim.java`, tests, then a PR in each robot repo that sends zero to its mechanisms in Utility mode. **Agent:** Claude with Dan. **Tier:** high-risk.
 24. [ ] **Phase 24.** A mechanism base that students can copy (#36, #120, #125, #127). Files: `mechanisms/`, `docs/how-to-add-a-mechanism.md`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
 25. [ ] **Phase 25.** One "ready to play" list for the pit. Needs Phases 10, 15 and 22. Files: new class in `check/`, `robot/`, tests. **Agent:** Codex / Claude. **Tier:** standard.
 26. [ ] **Phase 26.** CI that builds the robots and tests the real hardware classes. Files: `.github/workflows/build.yml` (Dan approves CI changes), tests. **Agent:** Claude / Codex. **Tier:** standard.
 27. [ ] **Phase 27.** A report after every match. Try existing tools before writing one. Needs a log from Phase 6. Files: `docs/`. **Agent:** Claude / Codex. **Tier:** light.
 28. [ ] **Phase 28.** Features for the actual game (#126). Planned after Jan 9, not before. Split it into standard and high-risk phases once the game is known. Files: `shooting/`, `drive/DriveCommands.java`, `vision/`. **Agent:** Claude with Dan. **Tier:** high-risk.
+29. [ ] **Phase 29.** Pit check: the Look for mechanisms. The robot is disabled and nothing moves. Needs Phases 23 and 24. Files: `check/`, tests, then a PR in each robot repo with its list, rest angles and sensors. **Agent:** Claude / Codex. **Tier:** standard.
+30. [ ] **Phase 30.** Pit check: rollers and flywheels. A person judges at first. Needs Phase 29. **Dan reads FIRST's safety manual and the 2027 event rules first.** Files: `check/`, `mechanisms/MechanismIOSim.java`, tests, then a PR in each robot repo with its order. **Agent:** Claude with Dan. **Tier:** high-risk.
+31. [ ] **Phase 31.** Pit check: the first part that can fall. Needs Phase 30 and a real mechanism that homes itself. Files: `check/`, `mechanisms/MechanismIOSim.java`, `docs/how-to-add-a-mechanism.md`, tests, then a PR in that robot's repo with its nudge limit, drop test date and clear-to-move rule. **Agent:** Claude with Dan. **Tier:** high-risk.
+32. [ ] **Phase 32.** Pit check: pairs of motors, and the other mechanisms. Needs Phase 31. Files: `check/`, tests, then a PR in each robot repo. **Agent:** Claude with Dan. **Tier:** high-risk.
 
-**High-risk sittings with Dan:** A: 7 and 9. B: 10, 12 and the first two steps of 13. C: 15. D: 18 and 19. E: 20 and 21. F: 22 and 23. G: 24.
+**High-risk sittings with Dan:** A: 7 and 9. B: 10, 12 and the first two steps of 13. C: 15. D: 18 and 19. E: 20 and 21. F: 22 and 23. G: 24. H: 30 and 31. I: 32.
 
 ## Phase 5
 
@@ -254,7 +259,7 @@ Our 2026 robot used about 14 ms of each 20 ms loop while disabled. AdvantageKit'
 2. Give SysId a distance stop and a speed stop. Keep it out of the match auto chooser, with a small PR in each robot repo.
 3. Measure on carpet: wheel radius, slip current, and top speed. Repeat when the tread wears.
 4. Do not overwrite the Pigeon's mount calibration when no config is given (`drive-12`).
-5. **Pit check Step 0:** four sessions on blocks. The people rules in the [design](design/pit-check.md) and its safety rules 2, 6 and 7 apply here too. Letting go of the button leaves all motors at zero until the robot is disabled. If readings change by more than about 8% between visits, stop and decide again.
+5. **Pit check Step 0:** first build safety rules 1 to 7 of the [design](design/pit-check.md) as a small command in `check/`, with tests, and rule 5 in the robot repo. Merge and test rule 5 on that robot before the first session. Phase 23 extends this command. Then do four sessions on blocks, under the people rules. If readings change by more than about 8% between visits, stop and decide again.
 
 ## Phase 20
 
@@ -283,16 +288,18 @@ Follow parts 2 and 3 of the [design](design/can-health.md). The bench session co
 
 ## Phase 23
 
-Follow version 1 of the [design](design/pit-check.md). Every safety rule in it has a test before the first run on a robot.
+Follow version 1 of the [design](design/pit-check.md). Every safety rule that applies to the swerve has a test before the first run on a robot. Build the runner so that mechanisms can be added in Phases 29 to 32.
+
+In each robot repo, Utility mode sends **zero to every mechanism on every loop**, enabled or disabled. Sending nothing is not enough. **Test:** set a goal while disabled, switch to Utility mode, enable, and expect no movement.
 
 ## Phase 24
 
 1. A base class with the safe command shape of `BenchMechanism`.
-2. A connected flag and a reboot flag in every mechanism's inputs (#125, #120). A reboot marks the position as not trusted.
-3. A homing helper. Soft limits are off only while homing.
+2. A connected flag and a reboot flag in every mechanism's inputs (#125, #120). A reboot marks the position as not trusted. Also log torque current at 50 Hz or faster, motor turns, brake setting, soft limits and any absolute encoder. Log the same for each second motor, and give it the same stator limit as the first when the robot starts.
+3. A homing helper. Soft limits are ignored only while homing, with Phoenix's per-request `IgnoreSoftwareLimits` and not a configuration write. Log the old position just before it is reset. If homing is cut short, the position is not trusted, and no position goal moves that mechanism in any mode until it is homed, or put at rest and the code restarted. **Tests:** cut homing short, then command past the limit. Restart the code with the mechanism part way up.
 4. A velocity mechanism for rollers and a flywheel.
 5. State the unit of every gain, and read it back in a test. Make a supply current limit a required value.
-6. On enable the motor stays stopped until the first command, as `BenchMechanism` does now. The first motion starts from the measured position, so it does not jump. If an arm would fall, a robot may choose to hold its position on enable. That is off by default, needs a trusted position, and is never used in Utility mode.
+6. On enable the motor stays stopped until the first command, as `BenchMechanism` does now. The first motion starts from the measured position, so it does not jump. If an arm would fall, a robot may choose to hold its position on enable. That is off by default, needs a trusted position, and is never used in Utility mode. Phases 30 to 32 need this step.
 
 **Done when:** a student adds a new mechanism from the guide in under a day.
 
@@ -315,6 +322,33 @@ One list with GO or NO-GO: devices present, firmware, battery, tag maps, heading
 ## Phase 28
 
 Choose after the game is known. Ready to start: a correct "aimed" check and drag number in `ShotSolver`, then its heading rate, which is up to 38% off (`auto-mech-16`). After that comes an aim command that uses the rate (#126, `drive-9`), a shot map, and object detection. The aim command is drive control and is done with Dan.
+
+## Phase 29
+
+Build the Look in the [design](design/pit-check.md) as its own command that runs while disabled. It only reads. Aim to have this and Phase 30 before the first event.
+
+**Done when:** a missing second motor, a coast setting and a wrong rest angle are each named in a test, and no test sees any output.
+
+## Phase 30
+
+1. Rollers and flywheels only, because nothing can fall. Start by watching: the screen names the part and a person judges. Then add the fixed limits.
+2. Feeders stay at zero while a flywheel turns. A game piece seen by a sensor stops the run.
+
+**Done when:** a dead or jammed roller is named in a test, letting go stops everything, and one robot has done a healthy run with a mentor.
+
+## Phase 31
+
+1. Add friction, weight and signed current to `MechanismIOSim`.
+2. Build the nudge, homing, the drop test and one slow sweep, and first run them on the robot in that same order, with a mentor. No sweep until the drop test passes.
+3. Print and log friction and load, but do not judge them. Version 3 starts for each mechanism after five healthy runs on five different days.
+
+**Done when:** every case in the design's "Tests must show zero output" list passes, and a planted fault names only that part.
+
+## Phase 32
+
+Measure how two healthy motors share the work before judging it. In the drop test, try every combination of parked and moving parts together before the check uses it.
+
+**Done when:** a dead second motor is named in a test, and two healthy motors never give a FAIL.
 
 ## Later (after the season)
 
