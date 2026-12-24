@@ -42,7 +42,7 @@ the hold outlives the command, a mechanism that copies it needs all seven of the
 | Stop, while the command runs or after it finished | Goal cleared, motor at zero output. | `stopCommand()` (requires the subsystem, so it also interrupts a running command; use it from bindings and inside groups) or the public `stop()` (now; it cancels the command that owns the subsystem, the whole group if it runs in one, because a command left running would set its goal again next loop). |
 | Another command takes the subsystem | Goal cleared, motor at zero output, even if that command (a default command, say) sets no output itself. A group that ran the go-to command still owns the hold while it runs. | `goToCommand` notes the subsystem's owner when it starts and each time it sets the goal; `periodic` forgets the owner once no command owns the subsystem (so a reused command object counts as new) and calls `release()` when a held goal's owner is not the command that owns the subsystem now. |
 | The robot is disabled | Goal cleared every disabled loop. On re-enable the motor stays stopped until a new command sets a goal; it never jumps back to the old one. | `periodic` calls `release()` when `RobotState.isDisabled()`. |
-| The motor controller reboots | It forgot where the mechanism is. The command (and its group) ends, zero output, and no goal is accepted until `setHome(...)`. | `periodic` feeds `inputs.resetOccurred` to a `MotorResetMonitor` and calls `stop()`; `setGoal` returns early while `positionLost()`. End the homing routine with `setHome`. |
+| The motor controller reboots | It forgot where the mechanism is. The command (and its group) ends, zero output, and no goal is accepted until `setHome(...)` and the motor reports the new position. If it does not within half a second, the position stays lost and the alert stays on. | `periodic` feeds `inputs.resetOccurred` to a `MotorResetMonitor` and calls `stop()`; `setGoal` returns early while `positionLost()`. End the homing routine with `setHome`, with the mechanism at rest; `checkHoming` compares it with the logged position, because the write to the motor can fail. |
 | The motor stops answering | Goal cleared, never at the setpoint. A go-to command waits, and carries on if the motor returns without a reboot. | `periodic` calls `release()` when `inputs.connected` is false; `isAtSetpoint` needs it true. |
 
 The enabled state comes from the Driver Station, which AdvantageKit logs and replays, so the disable
@@ -94,7 +94,8 @@ nothing about what happens when power goes.
    `recordedInputsReplayToTheSameDecisionsAcrossADisableAndReEnable`. `MotorInputsReplayTest` checks every `MotorInputs`
    field survives the log round trip, including a NaN setpoint.
 5. **A reboot and a dropped motor**: set `resetOccurred` or `connected` in the test IO's inputs. A
-   reboot ends the command, leaves zero output and refuses goals until `setHome`; a disconnected
+   reboot ends the command, leaves zero output and refuses goals until `setHome` is confirmed; a home position the motor never takes on
+   leaves it locked; a disconnected
    motor is never at the setpoint.
 
 A real match log is the full proof: replay it through the robot code and compare the logged

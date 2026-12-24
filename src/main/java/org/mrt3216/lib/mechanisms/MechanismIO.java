@@ -37,7 +37,10 @@ public interface MechanismIO {
     /** Replaces the closed-loop PID gains, for live tuning. */
     default void setPid(double kP, double kI, double kD) {}
 
-    /** Tells the motor controller where the mechanism is, for example after homing. */
+    /**
+     * Tells the motor controller where the mechanism is, for example after homing. It may fail: trust
+     * the new position only once {@link #updateInputs} reports it (see {@link BenchMechanism#setHome}).
+     */
     default void resetPosition(double rotations) {}
 
     /** Called at the end of the subsystem's periodic: telemetry, and the physics sim in simulation. */

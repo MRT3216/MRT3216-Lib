@@ -41,9 +41,9 @@ import org.wpilib.util.Alert;
  *
  * <p>A motor controller that reboots forgets where the mechanism is, so every goal would then be
  * wrong. The mechanism stops, ends the running command, and takes no new goal until {@link
- * #setHome}; {@link #runVoltsCommand} still works, for a homing routine. A motor that stops
- * answering drops its goal and never counts as at the setpoint, but needs no new homing when it
- * comes back without a reboot. Both raise an alert.
+ * #setHome} is called and the motor reports that position; {@link #runVoltsCommand} still works, for
+ * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
+ * but needs no new homing when it comes back without a reboot. Both raise an alert.
  */
 public class BenchMechanism extends SubsystemBase {
     private final String logName;
@@ -59,6 +59,16 @@ public class BenchMechanism extends SubsystemBase {
     /** Homed from boot, as the bench fixture starts at its zero; a reboot loses that. */
     private final MotorResetMonitor resetMonitor = new MotorResetMonitor();
 
+    /**
+     * Loops a new home position has to show up in the logged position (0.5 s at 20 ms). Counted in
+     * loops, not seconds, so a replay decides the same.
+     */
+    static final int HOME_CONFIRM_LOOPS = 25;
+
+    /** Where {@link #setHome} said the mechanism is, until the motor reports it; NaN when not homing. */
+    private double pendingHomeRotations = Double.NaN;
+    private int homeLoopsLeft = 0;
+
     private double goalRotations = Double.NaN;
     private boolean atSetpoint = false;
     /**
@@ -73,10 +83,16 @@ public class BenchMechanism extends SubsystemBase {
      * @param ioFactory builds the IO for this subsystem. YAMS needs the subsystem to build its
      *     motor, which is why this takes a factory: {@code owner -> new MechanismIOSim(...)} in
      *     simulation, a YAMS-backed IO on the robot, {@code owner -> new MechanismIO() {}} in replay.
-     * @param toleranceRotations how close to the goal counts as at the setpoint
+     * @param toleranceRotations how close to the goal counts as at the setpoint, and to the home
+     *     position as homed; above zero
      */
     public BenchMechanism(
             String logName, Function<Subsystem, MechanismIO> ioFactory, double toleranceRotations) {
+        if (!Double.isFinite(toleranceRotations) || toleranceRotations <= 0.0) {
+            throw new IllegalArgumentException(
+                    logName + " needs a tolerance above zero, in rotations. Got " + toleranceRotations);
+        }
+        super(); // after the check: a refused mechanism must not stay registered with the scheduler
         this.logName = logName;
         this.io = ioFactory.apply(this);
         this.toleranceRotations = toleranceRotations;
@@ -84,7 +100,8 @@ public class BenchMechanism extends SubsystemBase {
         positionLostAlert =
                 alert(
                         logName + "/PositionLost",
-                        logName + " motor rebooted and lost its position. It stays stopped until it is homed.");
+                        logName + " lost its position (motor reboot or failed homing)."
+                                + " It stays stopped until homed.");
         disconnectedAlert = alert(logName + "/Disconnected", logName + " motor is disconnected.");
     }
 
@@ -104,7 +121,11 @@ public class BenchMechanism extends SubsystemBase {
         if (inputs.resetOccurred) {
             // Not only the goal: a group would go on to its next step without the mechanism.
             stop();
+            if (isHoming()) {
+                failHoming(); // the motor forgot the new position again, or never got it
+            }
         }
+        checkHoming();
         if (!inputs.connected && !Double.isNaN(goalRotations)) {
             // The motor would act on a goal left behind the moment it returns, before a reboot shows.
             release();
@@ -131,7 +152,7 @@ public class BenchMechanism extends SubsystemBase {
 
         Logger.recordOutput(logName + "/GoalRotations", goalRotations);
         Logger.recordOutput(logName + "/AtSetpoint", atSetpoint);
-        Logger.recordOutput(logName + "/PositionLost", resetMonitor.positionLost());
+        Logger.recordOutput(logName + "/PositionLost", positionLost());
         io.periodic();
     }
 
@@ -160,20 +181,56 @@ public class BenchMechanism extends SubsystemBase {
         return inputs.positionRotations;
     }
 
-    /** True from a motor reboot until {@link #setHome}: no goal is accepted. */
+    /**
+     * True when the position may be wrong, so no goal is accepted: from a motor reboot, and from
+     * {@link #setHome}, until the motor reports the position it was homed to.
+     */
     public boolean positionLost() {
-        return resetMonitor.positionLost();
+        return resetMonitor.positionLost() || isHoming();
     }
 
     /**
-     * Tells the motor where the mechanism is now, at the end of a homing routine, and accepts goals
-     * again. Drops any goal: it was measured from the old zero.
+     * Tells the motor where the mechanism is now, at the end of a homing routine with the mechanism
+     * at rest. Drops any goal: it was measured from the old zero.
+     *
+     * <p>Goals are accepted again once the motor's own logged position is within the tolerance of
+     * {@code rotations}, normally a few loops later; a {@link #goToCommand} started before that waits.
+     * The write can fail, so nothing is trusted on its word: if the position does not show up in
+     * {@link #HOME_CONFIRM_LOOPS} loops, or the mechanism is driven before it does, the position
+     * counts as lost, with the alert on, until it is homed again. So does a home position that is not
+     * a real number.
      */
     public void setHome(double rotations) {
         release();
+        if (!Double.isFinite(rotations)) {
+            failHoming();
+            return;
+        }
+        pendingHomeRotations = rotations;
+        homeLoopsLeft = HOME_CONFIRM_LOOPS;
         io.resetPosition(rotations);
-        resetMonitor.markHomed();
-        positionLostAlert.set(false);
+    }
+
+    private boolean isHoming() {
+        return !Double.isNaN(pendingHomeRotations);
+    }
+
+    private void failHoming() {
+        pendingHomeRotations = Double.NaN;
+        resetMonitor.markLost();
+    }
+
+    /** Ends a homing once the logged position shows it, or once it has had its time. */
+    private void checkHoming() {
+        if (!isHoming()) {
+            return;
+        }
+        if (isAtSetpoint(pendingHomeRotations, inputs, toleranceRotations)) {
+            pendingHomeRotations = Double.NaN;
+            resetMonitor.markHomed();
+        } else if (--homeLoopsLeft <= 0) {
+            failHoming();
+        }
     }
 
     /**
@@ -188,8 +245,8 @@ public class BenchMechanism extends SubsystemBase {
      * so a sequence waits here instead of going on without the mechanism.
      */
     public Command goToCommand(double rotations) {
-        if (Double.isNaN(rotations)) {
-            throw new IllegalArgumentException("goToCommand needs a real position, not NaN");
+        if (!Double.isFinite(rotations)) {
+            throw new IllegalArgumentException("goToCommand needs a real position. Got " + rotations);
         }
         return new FunctionalCommand(
                 // The scheduler already lists the command (or the group it runs in) as this
@@ -222,7 +279,7 @@ public class BenchMechanism extends SubsystemBase {
     }
 
     private void setGoal(double rotations) {
-        if (resetMonitor.positionLost() || !inputs.connected) {
+        if (positionLost() || !inputs.connected) {
             return;
         }
         if (rotations != goalRotations) {
@@ -235,6 +292,10 @@ public class BenchMechanism extends SubsystemBase {
     }
 
     private void setVoltage(double volts) {
+        if (isHoming()) {
+            // Moving, it could pass the home position in the old count and look confirmed.
+            failHoming();
+        }
         goalRotations = Double.NaN;
         atSetpoint = false;
         io.setVoltage(volts);

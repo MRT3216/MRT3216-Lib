@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.mechanisms;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +11,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.hardware.TalonFX;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
+import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose3d;
@@ -95,6 +97,25 @@ class MechanismIOYamsTest {
         Thread.sleep(600);
         io.updateInputs(inputs);
         assertFalse(inputs.connected);
+    }
+
+    /** The whole way to a TalonFX and back: homing is confirmed by what the motor itself reports. */
+    @Test
+    void homingIsConfirmedByTheTalonFX() throws InterruptedException {
+        MechanismIOYams io = new MechanismIOYams(mechanism(54), () -> true, () -> false);
+        BenchMechanism mechanism = new BenchMechanism("Test/YamsHoming", owner -> io, 0.02);
+        try {
+            mechanism.periodic();
+            mechanism.setHome(3.0);
+            for (int i = 0; i < BenchMechanism.HOME_CONFIRM_LOOPS && mechanism.positionLost(); i++) {
+                Thread.sleep(20);
+                mechanism.periodic();
+            }
+            assertFalse(mechanism.positionLost(), "still at " + mechanism.getPositionRotations());
+            assertEquals(3.0, mechanism.getPositionRotations(), 0.02);
+        } finally {
+            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+        }
     }
 
     /** Nothing is known about it, so it must not look unplugged or rebooted, or it could never move. */
