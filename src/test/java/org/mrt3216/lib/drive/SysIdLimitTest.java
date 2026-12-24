@@ -51,6 +51,8 @@ class SysIdLimitTest {
         private double lastSpeed = speed;
         private double lastMeters = meters;
         boolean reporting = true;
+        /** Gains speed as hard as the tires allow, 10 m/s^2, all the way up. */
+        boolean strong = false;
         /** Reported in place of the truth when set. */
         Double wrongSpeed = null;
 
@@ -61,6 +63,8 @@ class SysIdLimitTest {
             lastMeters = meters;
             if (appliedVolts == 0.0) {
                 speed -= Math.clamp(speed, -BRAKING_MPS2 * DT, BRAKING_MPS2 * DT);
+            } else if (strong) {
+                speed += Math.clamp(appliedVolts * MPS_PER_VOLT - speed, -10.0 * DT, 10.0 * DT);
             } else {
                 speed += (appliedVolts * MPS_PER_VOLT - speed) * DT / TIME_CONSTANT_SECS;
             }
@@ -206,6 +210,22 @@ class SysIdLimitTest {
         }
     }
 
+    /** The hardest case to stop: no reserve is left over for a braking distance set too short. */
+    @Test
+    void aRobotGainingSpeedAsFastAsItCanStaysInsideTheRoom() {
+        for (double room : new double[] {0.8, 1.2, 1.6}) {
+            for (Direction direction : Direction.values()) {
+                newRobot();
+                for (FakeModuleIO module : io) {
+                    module.strong = true;
+                }
+                double traveled = run(drive.sysIdDynamic(direction, room)) * sign(direction);
+                assertTrue(traveled <= room, "in " + room + " m used " + traveled + " m");
+                assertTrue(traveled > 0.8 * room, "in " + room + " m used only " + traveled + " m");
+            }
+        }
+    }
+
     @Test
     void theSecondTestMeasuresItsRoomFromWhereItStarts() {
         assertUsedMostOf(5.0, run(drive.sysIdDynamic(Direction.FORWARD)), "first");
@@ -317,29 +337,47 @@ class SysIdLimitTest {
         }
     }
 
-    @Test
-    void aReadingThatStopsBeingARealNumberEndsTheTestInTheSameLoop() {
-        for (double bad : NOT_REAL) {
-            for (boolean speed : new boolean[] {false, true}) {
-                for (Direction direction : Direction.values()) {
-                    for (int wheel : new int[] {0, 3}) {
-                        String when = (speed ? "speed " : "position ") + bad + " " + direction;
-                        newRobot();
-                        Command test = drive.sysIdDynamic(direction);
-                        CommandScheduler.getInstance().schedule(test);
-                        runSeconds(1.5);
-                        assertTrue(isRunning(test), when);
-                        assertEquals(7.0 * sign(direction), io[wheel].commandedVolts, 1e-9, when);
+    /**
+     * The voltage of that loop itself is checked: the command's end turns the motors off anyway, but
+     * only after one more loop of driving if the limit is not checked first.
+     */
+    private void assertStopsBeforeDrivingAgain(boolean speed, double reading) {
+        for (Direction direction : Direction.values()) {
+            for (int wheel : new int[] {0, 3}) {
+                String when = (speed ? "speed " : "position ") + reading + " " + direction;
+                newRobot();
+                Command test = drive.sysIdDynamic(direction);
+                CommandScheduler.getInstance().schedule(test);
+                runSeconds(1.5);
+                assertTrue(isRunning(test), when);
+                assertEquals(7.0 * sign(direction), io[wheel].commandedVolts, 1e-9, when);
 
-                        breakReading(io[wheel], speed, bad);
-                        step();
-                        assertFalse(isRunning(test), when);
-                        for (FakeModuleIO module : io) {
-                            assertEquals(0.0, module.commandedVolts, when);
-                        }
-                    }
+                breakReading(io[wheel], speed, reading);
+                for (FakeModuleIO module : io) {
+                    module.highestVolts = 0.0;
+                    module.lowestVolts = 0.0;
                 }
+                step();
+                assertFalse(isRunning(test), when);
+                assertNoVoltageWasSent(when);
+                assertEquals(0.0, io[wheel].commandedVolts, when);
             }
+        }
+    }
+
+    @Test
+    void aReadingThatStopsBeingARealNumberStopsTheTestBeforeItDrivesAgain() {
+        for (double bad : NOT_REAL) {
+            assertStopsBeforeDrivingAgain(false, bad);
+            assertStopsBeforeDrivingAgain(true, bad);
+        }
+    }
+
+    @Test
+    void reachingALimitStopsTheTestBeforeItDrivesAgain() {
+        for (int way : new int[] {-1, 1}) {
+            assertStopsBeforeDrivingAgain(true, 3.0 * way);
+            assertStopsBeforeDrivingAgain(false, 7.0 + DEFAULT_ROOM_METERS * way); // it began at 7
         }
     }
 
