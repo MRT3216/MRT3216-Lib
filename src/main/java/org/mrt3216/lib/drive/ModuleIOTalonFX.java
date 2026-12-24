@@ -100,6 +100,9 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** Update rate of the supply current, temperature and fault signals. */
     private static final double HEALTH_SIGNAL_HZ = 10.0;
 
+    /** A position older than this has stopped arriving: they come every 4 to 10 ms. */
+    private static final double MAX_POSITION_AGE_SECS = 0.04;
+
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
@@ -326,6 +329,8 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnTemperatureCelsius = turnTemperature.getValueAsDouble();
         inputs.turnFaultField = turnFaultField.getValue();
 
+        inputs.odometryValid = isArriving(drivePosition) && isArriving(turnPosition);
+
         // Odometry samples since last cycle. The thread fills all queues in one locked step, so
         // drive and turn sample i were read together.
         inputs.odometryTimestamps =
@@ -344,6 +349,12 @@ public class ModuleIOTalonFX implements ModuleIO {
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();
+    }
+
+    /** Whether a signal's last read worked and is recent. A dead device's value just freezes. */
+    static boolean isArriving(BaseStatusSignal signal) {
+        return signal.getStatus().isOK()
+                && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
     }
 
     /**
