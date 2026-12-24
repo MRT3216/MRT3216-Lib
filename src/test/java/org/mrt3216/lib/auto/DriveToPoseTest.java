@@ -751,49 +751,60 @@ class DriveToPoseTest {
     private static final double GRIP_MPS2 = 10.0;
 
     /**
-     * How far past the target the robot goes, meters, when the command starts {@code distance} away
-     * at {@code speed} straight toward it. Unlike {@link #step} this robot answers late and has
-     * limited grip, because one that does exactly as told hides the problem.
-     *
-     * @param jumpFrom if positive, the command first drives toward a target this much farther, which
-     *     then jumps to {@code distance} (the re-seed path instead of {@code initialize})
+     * A robot on a straight line that answers late and has limited grip, unlike {@link #step}: one
+     * that does exactly as told hides the problem.
      */
-    private static double overshoot(double distance, double speed, double jumpFrom) {
-        FakeDrive drive = FakeDrive.fresh();
-        drive.fieldVelocities = new ChassisVelocities(speed, 0.0, 0.0);
-        Pose2d[] target = {pose(distance + jumpFrom, 0.0, 0.0)};
-        DriveToPose command = command(drive, target, false);
-        command.initialize();
+    private static final class LateRobot {
+        final FakeDrive drive = FakeDrive.fresh();
+        final Pose2d[] target = new Pose2d[1];
+        final DriveToPose command = command(drive, target, false);
+        private final ArrayDeque<Double> sent = new ArrayDeque<>();
         double x = 0.0;
-        double velocity = speed;
+        double velocity;
         double farthest = 0.0;
-        ArrayDeque<Double> sent = new ArrayDeque<>();
-        for (int i = 0; i < Math.round(RESPONSE_DELAY_SECS / DT); i++) {
-            sent.add(speed);
-        }
-        if (jumpFrom > 0.0) {
-            command.execute();
+
+        /** Starts the command {@code distance} meters away, already moving toward it. */
+        LateRobot(double distance, double speed) {
+            velocity = speed;
+            drive.fieldVelocities = new ChassisVelocities(speed, 0.0, 0.0);
             target[0] = pose(distance, 0.0, 0.0);
+            for (int i = 0; i < Math.round(RESPONSE_DELAY_SECS / DT); i++) {
+                sent.add(speed);
+            }
+            command.initialize();
         }
-        for (int i = 0; i < 300; i++) {
-            command.execute();
-            sent.add(drive.lastCommand.vx);
-            double wanted = sent.remove();
-            velocity += Math.clamp(wanted - velocity, -GRIP_MPS2 * DT, GRIP_MPS2 * DT);
-            x += velocity * DT;
-            farthest = Math.max(farthest, x);
-            drive.pose = pose(x, 0.0, 0.0);
-            drive.fieldVelocities = new ChassisVelocities(velocity, 0.0, 0.0);
+
+        void drive(int loops) {
+            for (int i = 0; i < loops; i++) {
+                command.execute();
+                sent.add(drive.lastCommand.vx);
+                double wanted = sent.remove();
+                velocity += Math.clamp(wanted - velocity, -GRIP_MPS2 * DT, GRIP_MPS2 * DT);
+                x += velocity * DT;
+                farthest = Math.max(farthest, x);
+                drive.pose = pose(x, 0.0, 0.0);
+                drive.fieldVelocities = new ChassisVelocities(velocity, 0.0, 0.0);
+            }
         }
-        assertEquals(distance, x, CONFIG.positionToleranceMeters() + 0.005, "settles on the target");
-        return farthest - distance;
+
+        /** Drives until settled; how far past the target it went on the way, meters. */
+        double overshoot() {
+            drive(300);
+            double goal = target[0].getX();
+            assertEquals(goal, x, CONFIG.positionToleranceMeters() + 0.005, "settles on the target");
+            return farthest - goal;
+        }
+    }
+
+    private static double overshoot(double distance, double speed) {
+        return new LateRobot(distance, speed).overshoot();
     }
 
     @Test
     void aFastStartCloseToTheTargetStopsThere() {
         // At 3 m/s this robot needs 0.63 m to stop at full grip, so 0.7 m is close to the limit.
         for (double distance : new double[] {0.7, 1.0, 1.4, 2.0}) {
-            double overshoot = overshoot(distance, 3.0, 0.0);
+            double overshoot = overshoot(distance, 3.0);
             assertTrue(overshoot < 0.04, distance + " m away: overshoots " + overshoot + " m");
         }
     }
@@ -802,15 +813,26 @@ class DriveToPoseTest {
     void tooCloseToStopItOvershootsNoMoreThanItMust() {
         // Coasting through the delay, then full-grip braking: 0.18 m + 0.45 m, from 0.5 m away.
         double unavoidable = 3.0 * RESPONSE_DELAY_SECS + 3.0 * 3.0 / (2.0 * GRIP_MPS2) - 0.5;
-        double overshoot = overshoot(0.5, 3.0, 0.0);
+        double overshoot = overshoot(0.5, 3.0);
         assertTrue(overshoot < unavoidable + 0.02, "overshoots " + overshoot + " m");
     }
 
     @Test
     void aTargetThatJumpsTooCloseAlsoStopsThere() {
-        for (double distance : new double[] {0.8, 1.0, 1.4}) {
-            double overshoot = overshoot(distance, 3.0, 2.0);
-            assertTrue(overshoot < 0.04, distance + " m away: overshoots " + overshoot + " m");
+        // The robot is under way to a target 8 m off, with commands toward it still on their way to
+        // the wheels, when the target jumps to just ahead of where the robot is by then. After 10, 25
+        // and 50 loops from a standstill it does about 0.5, 1.5 and 3 m/s.
+        for (int loops : new int[] {10, 25, 50}) {
+            for (double distance : new double[] {0.7, 0.8, 1.0, 1.4}) {
+                LateRobot robot = new LateRobot(8.0, 0.0);
+                robot.drive(loops);
+                assertTrue(robot.velocity > 0.4, "under way at " + robot.velocity + " m/s");
+                robot.target[0] = pose(robot.x + distance, 0.0, 0.0);
+                double overshoot = robot.overshoot();
+                assertTrue(
+                        overshoot < 0.04,
+                        distance + " m away after " + loops + " loops: overshoots " + overshoot + " m");
+            }
         }
     }
 
