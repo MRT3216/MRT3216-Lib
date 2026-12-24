@@ -13,20 +13,24 @@ import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
 import org.wpilib.fields.Field;
 import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Transform3d;
 
 /**
  * Notices a PhotonVision camera whose own tag map is not the robot's, for one camera.
  *
  * <p>The coprocessor solves multi-tag poses with the map uploaded to it, and PhotonVision gives
  * robot code no way to read that map. But each multi-tag frame carries both the camera's place on
- * the field (from the coprocessor's map) and each tag's place from the camera (from the image
- * alone). Put together they say where the coprocessor believes the tag is, which must be where the
- * robot's map has it. Neither the gyro nor the camera mount matters here.
+ * the field and each used tag's place from the camera. Put together they say where the coprocessor
+ * believes the tag is, which must be where the robot's map has it. Neither the gyro nor the camera
+ * mount matters here.
  *
- * <p>It catches a map from another season, a practice map, or a different field origin: differences
- * of about half a meter and more. It <b>cannot</b> see the few centimeters between two versions of
- * the same field, and it says nothing until the camera has seen two or more tags. A Limelight sends
- * no camera-relative tag poses, so it is not checked.
+ * <p>How small a difference shows depends on a PhotonVision setting. By default a used tag's place is
+ * worked out from the coprocessor's map, so there is no noise and {@link #EXACT_LIMIT_METERS} is
+ * enough. With "Always Do Single-Target Estimation" on it is solved from the image alone, both of
+ * its solutions differ, and only differences of about half a meter and more can be told from noise.
+ *
+ * <p>It says nothing until the camera has seen two or more tags, and only knows the tags seen so far.
+ * A Limelight sends no camera-relative tag poses, so it is not checked.
  *
  * <p>Pure math on logged inputs, so it is unit tested and replays exactly.
  */
@@ -36,7 +40,12 @@ public final class TagMapCheck {
 
     static final int MIN_SAMPLES = 20;
 
-    /** Farther tags are too noisy to judge a map by, meters. */
+    /** Largest difference for a tag placed from the coprocessor's own map, meters and radians. */
+    static final double EXACT_LIMIT_METERS = 0.02;
+
+    static final double EXACT_LIMIT_RAD = Math.toRadians(1.0);
+
+    /** For tags solved from the image: farther ones are too noisy to judge a map by, meters. */
     private static final double MAX_DISTANCE_METERS = 5.0;
 
     /** Largest difference put down to a noisy solve: a fixed part plus a part of the distance. */
@@ -78,7 +87,13 @@ public final class TagMapCheck {
             return Optional.empty();
         }
         double distance = tag.bestCameraToTarget().getTranslation().getNorm();
-        if (!(distance > 0.0 && distance <= MAX_DISTANCE_METERS)) {
+        // Two equal solutions: not solved from the image, but placed from the coprocessor's map.
+        boolean exact =
+                tag.bestCameraToTarget()
+                                .getTranslation()
+                                .getDistance(tag.altCameraToTarget().getTranslation())
+                        < 1e-6;
+        if (!(distance > 0.0 && (exact || distance <= MAX_DISTANCE_METERS))) {
             return Optional.empty(); // also when it is not a number
         }
         Optional<Pose3d> ours = field.getTagPose(tag.id());
@@ -88,16 +103,18 @@ public final class TagMapCheck {
         }
         Pose3d camera =
                 new Pose3d(frame.fieldToCamera().getTranslation(), frame.fieldToCamera().getRotation());
-        double error =
-                camera
-                        .transformBy(tag.bestCameraToTarget())
-                        .getTranslation()
-                        .getDistance(ours.get().getTranslation());
+        Pose3d theirs = camera.transformBy(tag.bestCameraToTarget());
+        double error = theirs.getTranslation().getDistance(ours.get().getTranslation());
         if (!Double.isFinite(error)) {
             return Optional.empty();
         }
-        return Optional.of(
-                new Sample(tag.id(), error, error > BASE_LIMIT_METERS + LIMIT_PER_METER * distance));
+        boolean wrong =
+                exact
+                        ? error > EXACT_LIMIT_METERS
+                                || new Transform3d(ours.get(), theirs).getRotation().getAngle()
+                                        > EXACT_LIMIT_RAD
+                        : error > BASE_LIMIT_METERS + LIMIT_PER_METER * distance;
+        return Optional.of(new Sample(tag.id(), error, wrong));
     }
 
     /** Sightings the verdict is based on. */

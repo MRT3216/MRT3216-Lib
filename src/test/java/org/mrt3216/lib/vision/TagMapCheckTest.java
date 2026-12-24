@@ -38,6 +38,8 @@ class TagMapCheckTest {
                     new FieldTag(2, new Pose3d(8.0, 4.5, 0.5, FACING_BACK)));
 
     private final Random random = new Random(3216);
+    /** PhotonVision's "Always Do Single-Target Estimation": tags solved from the image. */
+    private boolean singleTarget = true;
     private final TagMapCheck check = new TagMapCheck(field(TAGS));
 
     private static Field field(List<FieldTag> tags) {
@@ -67,7 +69,14 @@ class TagMapCheckTest {
                     new Transform3d(
                             exact.getTranslation().times(1.0 + 0.04 * random.nextGaussian()),
                             exact.getRotation());
-            inputs.tags[i] = new TagObservation(0, ids[i], seen, seen, 0.1, true);
+            Transform3d mirrored =
+                    new Transform3d(seen.getTranslation().times(1.01), new Rotation3d(0.0, 0.0, 2.6));
+            // By default the coprocessor places a used tag from its own map: no noise, one answer.
+            Transform3d placed = new Transform3d(solved, theirMap.apply(TAGS.get(i).getPose()));
+            inputs.tags[i] =
+                    singleTarget
+                            ? new TagObservation(0, ids[i], seen, mirrored, 0.1, true)
+                            : new TagObservation(0, ids[i], placed, placed, 0.0, true);
         }
         return inputs;
     }
@@ -116,9 +125,33 @@ class TagMapCheckTest {
         assertEquals(1.0, check.medianErrorMeters(), 0.2);
     }
 
-    /** The limit of this check, on purpose: noise at a few meters hides a few centimeters. */
     @Test
-    void aFewCentimetersAreNotSeen() {
+    void aFewCentimetersAreCaughtWithTheDefaultSetting() {
+        singleTarget = false;
+        drive(UnaryOperator.identity(), 1, 2);
+        assertFalse(check.isMismatched());
+        assertEquals(0.0, check.medianErrorMeters(), 1e-9);
+        drive(shifted(0.03, 0.03), 1, 2);
+        assertTrue(check.isMismatched());
+    }
+
+    /** Same place, turned: a tag on the wrong face of a hub. */
+    @Test
+    void aTurnedTagIsCaughtWithTheDefaultSetting() {
+        Transform3d turn = new Transform3d(Translation3d.ZERO, new Rotation3d(0.0, 0.0, Math.toRadians(3)));
+        Pose3d camera = new Pose3d(5.0, 4.0, 0.4, Rotation3d.ZERO);
+        Pose3d theirs = TAGS.get(0).getPose().transformBy(turn);
+        Transform3d placed = new Transform3d(camera, theirs);
+        var frame =
+                new FrameObservation(
+                        1.0, true, new Transform3d(camera.getTranslation(), camera.getRotation()), 0.3);
+        var tag = new TagObservation(0, 1, placed, placed, 0.0, true);
+        assertTrue(TagMapCheck.sample(field(TAGS), frame, tag).orElseThrow().wrong());
+    }
+
+    /** With tags solved from the image, noise at a few meters hides a few centimeters. */
+    @Test
+    void aFewCentimetersAreNotSeenInSingleTargetMode() {
         drive(shifted(0.03, 0.03), 1, 2);
         assertFalse(check.isMismatched());
     }
