@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -37,6 +38,7 @@ class VisionIOPhotonVisionTest {
         List<PhotonPipelineResult> frames = List.of();
         RuntimeException error = null;
         int reads = 0;
+        final List<String> reports = new ArrayList<>();
 
         ScriptedCamera(String name) {
             super(new CameraConfig(name, Transform3d.ZERO));
@@ -49,6 +51,11 @@ class VisionIOPhotonVisionTest {
                 throw error;
             }
             return frames;
+        }
+
+        @Override
+        void reportError(String text, StackTraceElement[] stackTrace) {
+            reports.add(text);
         }
 
         @Override
@@ -112,8 +119,13 @@ class VisionIOPhotonVisionTest {
                 assertDoesNotThrow(() -> update(io));
                 assertFalse(inputs.connected);
                 assertTrue(inputs.error.contains("does not match coprocessor version"), inputs.error);
-                assertDoesNotThrow(() -> update(io)); // the next loop, inside PhotonLib's 5 s
+                // The next loops, inside PhotonLib's 5 s: it decodes messages it cannot read.
+                for (int length = 1; length < 6; length++) {
+                    results.set(new byte[length]);
+                    assertDoesNotThrow(() -> update(io));
+                }
                 assertFalse(inputs.connected);
+                assertTrue(inputs.error.contains("does not match coprocessor version"), inputs.error);
                 assertEquals(0, inputs.frames.length);
             } finally {
                 io.camera.close();
@@ -145,6 +157,58 @@ class VisionIOPhotonVisionTest {
         assertTrue(inputs.connected);
         assertEquals(1, inputs.frames.length);
         assertTrue(inputs.hasTarget);
+        io.camera.close();
+    }
+
+    /** Between PhotonLib's version checks each message can fail to decode in its own way. */
+    @Test
+    void decodeErrorsNeitherHideTheVersionErrorNorFloodTheDriverStation() {
+        var io = new ScriptedCamera(name);
+        io.error = new UnsupportedOperationException("wrong version");
+        update(io);
+        for (int i = 0; i < 100; i++) {
+            io.now += 0.02;
+            io.error = new IndexOutOfBoundsException("index " + i);
+            update(io);
+            assertEquals("wrong version", inputs.error);
+        }
+        assertEquals(1, io.reports.size(), io.reports.toString());
+
+        // After it read cleanly again, a new error counts as new.
+        io.error = null;
+        io.now += 6.1;
+        update(io);
+        assertEquals("", inputs.error);
+        io.error = new IndexOutOfBoundsException("something else");
+        update(io);
+        assertEquals("something else", inputs.error);
+        assertEquals(2, io.reports.size());
+        io.camera.close();
+    }
+
+    /** A coprocessor that starts after the robot can send unreadable messages before the check. */
+    @Test
+    void theVersionErrorReplacesADecodeErrorThatCameFirst() {
+        var io = new ScriptedCamera(name);
+        for (int i = 0; i < 10; i++) {
+            io.error = new IndexOutOfBoundsException("index " + i);
+            update(io);
+        }
+        assertEquals("index 0", inputs.error);
+        io.error = new UnsupportedOperationException("wrong version");
+        update(io);
+        assertEquals("wrong version", inputs.error);
+        assertEquals(2, io.reports.size(), io.reports.toString());
+        io.camera.close();
+    }
+
+    @Test
+    void anErrorWithABlankMessageStillShows() {
+        var io = new ScriptedCamera(name);
+        io.error = new IllegalStateException(" ");
+        update(io);
+        assertTrue(inputs.error.contains("IllegalStateException"), inputs.error);
+        assertEquals(1, io.reports.size());
         io.camera.close();
     }
 

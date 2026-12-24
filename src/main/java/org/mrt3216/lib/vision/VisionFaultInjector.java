@@ -25,7 +25,16 @@ import org.wpilib.math.geometry.Translation3d;
  * fault injection (MIT); this is our own code.
  */
 public final class VisionFaultInjector {
+    private static final VisionIO.TargetObservation NO_TARGET =
+            new VisionIO.TargetObservation(Rotation2d.ZERO, Rotation2d.ZERO);
+
     private final Random random;
+
+    /** The target in the last frame that got through, and that frame's time (NaN before the first). */
+    private boolean keptHasTarget = false;
+
+    private VisionIO.TargetObservation keptTarget = NO_TARGET;
+    private double keptFrameTimestamp = Double.NaN;
 
     private boolean disconnected = false;
     private double dropRate = 0.0;
@@ -108,13 +117,16 @@ public final class VisionFaultInjector {
     /** Applies the faults to this loop's inputs, in place. */
     public void apply(VisionIOInputs inputs) {
         if (!isActive()) {
+            if (inputs.frames.length > 0) {
+                keepTarget(inputs, inputs.frames[inputs.frames.length - 1].timestamp());
+            }
             return;
         }
         if (disconnected) {
             inputs.connected = false;
-            inputs.hasTarget = false;
-            inputs.latestTargetObservation =
-                    new VisionIO.TargetObservation(Rotation2d.ZERO, Rotation2d.ZERO);
+            clearKeptTarget();
+            inputs.hasTarget = keptHasTarget;
+            inputs.latestTargetObservation = keptTarget;
             inputs.frames = new FrameObservation[0];
             inputs.tags = new TagObservation[0];
             inputs.robotPoses = new VisionIO.RobotPoseObservation[0];
@@ -154,10 +166,48 @@ public final class VisionFaultInjector {
                             tag.ambiguity(),
                             tag.usedInMultitag()));
         }
+        dropTarget(inputs, newIndex);
         inputs.frames = keptFrames.toArray(new FrameObservation[0]);
         inputs.tags = keptTags.toArray(new TagObservation[0]);
         // A real camera's solved robot poses (Limelight) don't exist on the PhotonVision sim path,
         // so they are left alone.
+    }
+
+    /**
+     * The camera IO took the target from the newest frame. If that frame is dropped, put back the
+     * target of the last frame that got through, until it is too old to aim with.
+     */
+    private void dropTarget(VisionIOInputs inputs, int[] newIndex) {
+        if (inputs.frames.length == 0) {
+            return; // no new frame, so the target is still what the last loop left
+        }
+        int newest = inputs.frames.length - 1;
+        double newestTimestamp = inputs.frames[newest].timestamp();
+        if (newIndex[newest] >= 0) {
+            keepTarget(inputs, newestTimestamp);
+            return;
+        }
+        for (int i = 0; i < newest; i++) {
+            if (newIndex[i] >= 0) {
+                keptFrameTimestamp = inputs.frames[i].timestamp();
+            }
+        }
+        if (!(newestTimestamp - keptFrameTimestamp <= VisionIOPhotonVision.TARGET_TIMEOUT_SECS)) {
+            clearKeptTarget(); // also when no frame ever got through
+        }
+        inputs.hasTarget = keptHasTarget;
+        inputs.latestTargetObservation = keptTarget;
+    }
+
+    private void keepTarget(VisionIOInputs inputs, double timestamp) {
+        keptHasTarget = inputs.hasTarget;
+        keptTarget = inputs.latestTargetObservation;
+        keptFrameTimestamp = timestamp;
+    }
+
+    private void clearKeptTarget() {
+        keptHasTarget = false;
+        keptTarget = NO_TARGET;
     }
 
     private boolean isDropped(double timestamp) {
