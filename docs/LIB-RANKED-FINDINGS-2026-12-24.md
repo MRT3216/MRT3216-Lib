@@ -42,8 +42,8 @@ cost in a match. Heads are left out because they move: the branch or its pull re
 | `claude/lib-center-origin` | base-4 (preparation) | WPILib's new field origin would silently turn the controls around | One line to switch. No change on alpha 7 | high-risk |
 | `claude/lib-gyro-raw-link` | Phase 7, step 7 | The gyro's short dropouts are not in the log | `connectedRaw` beside `connected` | standard |
 
-They merge without conflicts in this order, and the combined build passes with 403 tests: #149,
-gyro-raw-link, camera-fault, odometry-guard, odometry-sample-age, tag-map-check, vision-order,
+They merge without conflicts in this order, and the combined build passes with 416 tests: #149,
+gyro-raw-link, camera-fault, odometry-sample-age, odometry-guard (which contains the one before it), tag-map-check, vision-order,
 vision-finite, robot-clock, drivetopose-stop, sysid-stop, motor-reboot, robot-build, dead-steering,
 center-origin.
 
@@ -98,7 +98,7 @@ Only the phases that a branch touches. Every other phase is untouched.
 | Phase | On a branch | Still open |
 |---|---|---|
 | 5 | Steps 1 and 2 (robot-clock) | Step 3: raise the CPU alert only when loops are late too |
-| 7 | Steps 1, 2 and 5, step 7, and the error half of step 9 (#159, #157, dead-steering, gyro-raw-link) | Step 1: "good sample" is logged for each module, not for each signal. Step 3 and #118, after #149. Step 4, after the Phase 6 check. Step 6, after Phase 9. Step 8, after Phase 6. Step 9: an alert if the thread stops |
+| 7 | Steps 1, 2 and 5, step 7, and the error half of step 9 (#159, #157, dead-steering, gyro-raw-link) | Step 1: "good sample" is logged for each module and sample, not for each signal. Step 3 and #118, after #149. Step 4, after the Phase 6 check. Step 6, after Phase 9. Step 8, after Phase 6. Step 9: an alert if the thread stops |
 | 8 | Steps 1, 2 and 4 (#156) | Step 3: a camera that sees several tags but never sends a multi-tag result |
 | 9 | Steps 1 and 2 (vision-finite) | Step 1: the heading trust value is not checked. Step 3: a reject reason for "no 3D solve" |
 | 15 | Steps 2 and 5, and the origin part of step 1 (center-origin, tag-map-check) | Step 1: length, width and symmetry in the same class, and PathPlanner's `FlippingUtil`. Step 4: the frame's name in every log. Steps 3 and 6 at the move, by [the checklist](https://github.com/MRT3216/MRT3216-Lib/blob/claude/lib-center-origin/docs/plans/center-origin.md) |
