@@ -38,6 +38,12 @@ public final class PhoenixOdometryThread extends Thread {
      */
     static final double MAX_SIGNAL_AGE_SECS = 0.02;
 
+    /**
+     * A position older than this is too old for odometry. Looser than {@link #MAX_SIGNAL_AGE_SECS},
+     * so a short hiccup of the whole bus does not throw away the distance driven during it.
+     */
+    static final double MAX_POSITION_AGE_SECS = 0.04;
+
     private final Lock signalsLock = new ReentrantLock();
     private BaseStatusSignal[] phoenixSignals = new BaseStatusSignal[0];
     private final List<DoubleSupplier> genericSignals = new ArrayList<>();
@@ -48,9 +54,12 @@ public final class PhoenixOdometryThread extends Thread {
     private double frequencyHz = 250.0;
     private boolean canFd = true;
 
+    private final List<BaseStatusSignal[]> arrivingSignals = new ArrayList<>();
+    private final List<Queue<Boolean>> arrivingQueues = new ArrayList<>();
+
     private static PhoenixOdometryThread instance = null;
 
-    private final Alert errorAlert =
+    private static final Alert errorAlert =
             new Alert("Drive/OdometryThreadError", "Odometry thread error.", Alert.Level.HIGH);
     private boolean errorReported = false;
 
@@ -62,7 +71,8 @@ public final class PhoenixOdometryThread extends Thread {
         return instance;
     }
 
-    private PhoenixOdometryThread() {
+    /** For tests. A robot uses {@link #getInstance()}. */
+    PhoenixOdometryThread() {
         setName("PhoenixOdometryThread");
         setDaemon(true);
     }
@@ -132,6 +142,38 @@ public final class PhoenixOdometryThread extends Thread {
     }
 
     /**
+     * Returns a new queue that receives, for each sample, whether all of these signals were still
+     * arriving. Pass the same objects given to {@link #registerSignal(StatusSignal)}: the thread
+     * refreshes those.
+     */
+    public Queue<Boolean> makeArrivingQueue(BaseStatusSignal... signals) {
+        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
+        ODOMETRY_LOCK.lock();
+        try {
+            arrivingSignals.add(signals.clone());
+            arrivingQueues.add(queue);
+        } finally {
+            ODOMETRY_LOCK.unlock();
+        }
+        return queue;
+    }
+
+    /** Whether a signal's last read worked and is recent. A dead device's value just freezes. */
+    static boolean isArriving(BaseStatusSignal signal) {
+        return signal.getStatus().isOK()
+                && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
+    }
+
+    private static boolean allArriving(BaseStatusSignal[] signals) {
+        for (BaseStatusSignal signal : signals) {
+            if (!isArriving(signal)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Mean age of the signals that are still arriving, seconds. A device that dropped off the bus
      * keeps its last timestamp, so its age grows without limit: counting it would push the time of
      * every sample further into the past, and vision would then be fused at the wrong place.
@@ -175,7 +217,7 @@ public final class PhoenixOdometryThread extends Thread {
     }
 
     /** Waits for the next set of signals and queues one sample of each. */
-    private void sampleOnce() throws InterruptedException {
+    void sampleOnce() throws InterruptedException {
         // Wait for updates from all signals
         signalsLock.lock();
         try {
@@ -208,12 +250,19 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < genericValues.length; i++) {
                 genericValues[i] = genericSignals.get(i).getAsDouble();
             }
+            boolean[] arriving = new boolean[arrivingSignals.size()];
+            for (int i = 0; i < arriving.length; i++) {
+                arriving[i] = allArriving(arrivingSignals.get(i));
+            }
 
             for (int i = 0; i < phoenixValues.length; i++) {
                 phoenixQueues.get(i).offer(phoenixValues[i]);
             }
             for (int i = 0; i < genericValues.length; i++) {
                 genericQueues.get(i).offer(genericValues[i]);
+            }
+            for (int i = 0; i < arriving.length; i++) {
+                arrivingQueues.get(i).offer(arriving[i]);
             }
             for (Queue<Double> timestampQueue : timestampQueues) {
                 timestampQueue.offer(timestamp);

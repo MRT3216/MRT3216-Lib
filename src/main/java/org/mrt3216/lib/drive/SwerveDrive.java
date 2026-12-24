@@ -264,13 +264,13 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         long[] odometryRejectCounts = new long[4];
         boolean odometryHeld = false;
         for (int i = 0; i < 4; i++) {
-            modulesAnswering[i] = modules[i].isOdometryValid();
             odometryRejects[i] = "";
         }
         for (int i = 0; i < sampleCount; i++) {
             SwerveModulePosition[] modulePositions = new SwerveModulePosition[4];
             for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
                 modulePositions[moduleIndex] = modules[moduleIndex].getOdometryPositions()[i];
+                modulesAnswering[moduleIndex] = modules[moduleIndex].isOdometryValid(i);
             }
             // A module with bad readings must not move the pose: the others stand in for it.
             odometryGuard.update(sampleTimestamps[i], modulesAnswering, modulePositions);

@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.drive;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +12,7 @@ import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,6 +20,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.system.Timer;
+import org.wpilib.units.measure.Angle;
 
 /**
  * {@link PhoenixOdometryThread} when something breaks: a device that stops sending, and a read that
@@ -67,6 +71,73 @@ class PhoenixOdometryThreadTest {
                 }
             }
         }
+    }
+
+    /**
+     * What the thread hands the drive when one motor goes quiet: its own samples are marked bad, the
+     * other motor's stay good, and the sample times stay current. When it answers again, only the
+     * samples taken from then on are good.
+     */
+    @Test
+    void eachSampleSaysWhetherItsMotorWasAnswering() throws InterruptedException {
+        CANBus bus = new CANBus("");
+        try (TalonFX live = new TalonFX(50, bus);
+                TalonFX faulty = new TalonFX(51, bus)) {
+            StatusSignal<Angle> livePosition = SimulatedMotors.awaitAnswer(live).getPosition();
+            StatusSignal<Angle> faultyPosition = SimulatedMotors.awaitAnswer(faulty).getPosition();
+            assertTrue(livePosition.setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+            assertTrue(faultyPosition.setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+            assertTrue(
+                    BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, livePosition, faultyPosition).isOK());
+
+            PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
+            thread.configure(RATE_HZ, true);
+            thread.registerSignal(livePosition);
+            thread.registerSignal(faultyPosition);
+            Queue<Boolean> liveGood = thread.makeArrivingQueue(livePosition);
+            Queue<Boolean> bothGood = thread.makeArrivingQueue(livePosition, faultyPosition);
+            Queue<Double> timestamps = thread.makeTimestampQueue();
+
+            sampleUntil(thread, bothGood, true, liveGood, timestamps);
+
+            assertTrue(faulty.getPosition(false).setUpdateFrequency(0.0, CALL_TIMEOUT_SECS).isOK());
+            sampleUntil(thread, bothGood, false, liveGood, timestamps);
+            int samples = 0;
+            int liveSamples = 0;
+            for (long end = System.nanoTime() + 1_000_000_000L; System.nanoTime() < end; ) {
+                thread.sampleOnce();
+                assertFalse(bothGood.remove(), "a quiet motor counted as answering");
+                samples++;
+                liveSamples += liveGood.remove() ? 1 : 0;
+                double age = Timer.getMonotonicTimestamp() - timestamps.remove();
+                assertTrue(age < 0.1, "a sample was stamped " + age + " s in the past");
+            }
+            assertTrue(
+                    liveSamples > samples / 2,
+                    "the quiet motor spoiled the other: " + liveSamples + " good of " + samples);
+
+            // Back in the middle of a robot loop: the queue holds bad samples, then good ones.
+            thread.sampleOnce();
+            assertTrue(faulty.getPosition(false).setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+            assertFalse(bothGood.remove(), "the sample taken before the motor was back");
+            sampleUntil(thread, bothGood, true, liveGood, timestamps);
+        }
+    }
+
+    /** Takes samples until {@code queue} gives {@code wanted}; empties the other queues. */
+    private static void sampleUntil(
+            PhoenixOdometryThread thread, Queue<Boolean> queue, boolean wanted, Queue<?>... others)
+            throws InterruptedException {
+        long end = System.nanoTime() + 5_000_000_000L;
+        boolean got;
+        do {
+            thread.sampleOnce();
+            got = queue.remove();
+            for (Queue<?> other : others) {
+                other.clear();
+            }
+        } while (got != wanted && System.nanoTime() < end);
+        assertEquals(wanted, got);
     }
 
     /** Reads the signals the way the thread does. */

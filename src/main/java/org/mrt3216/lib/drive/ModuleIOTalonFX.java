@@ -75,6 +75,7 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     // Timestamp inputs from the odometry thread
     private final Queue<Double> timestampQueue;
+    private final Queue<Boolean> odometryValidQueue;
 
     // Inputs from drive motor
     private final StatusSignal<Angle> drivePosition;
@@ -99,9 +100,6 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     /** Update rate of the supply current, temperature and fault signals. */
     private static final double HEALTH_SIGNAL_HZ = 10.0;
-
-    /** A position older than this has stopped arriving: they come every 4 to 10 ms. */
-    private static final double MAX_POSITION_AGE_SECS = 0.04;
 
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
@@ -208,7 +206,8 @@ public class ModuleIOTalonFX implements ModuleIO {
 
         // Drive status signals
         drivePosition = driveTalon.getPosition();
-        drivePositionQueue = odometryThread.registerSignal(drivePosition.clone());
+        StatusSignal<Angle> odometryDrivePosition = drivePosition.clone();
+        drivePositionQueue = odometryThread.registerSignal(odometryDrivePosition);
         driveVelocity = driveTalon.getVelocity();
         driveAppliedVolts = driveTalon.getMotorVoltage();
         driveCurrent = driveTalon.getStatorCurrent();
@@ -219,7 +218,10 @@ public class ModuleIOTalonFX implements ModuleIO {
         // Turn status signals
         turnAbsolutePosition = cancoder.getAbsolutePosition();
         turnPosition = turnTalon.getPosition();
-        turnPositionQueue = odometryThread.registerSignal(turnPosition.clone());
+        StatusSignal<Angle> odometryTurnPosition = turnPosition.clone();
+        turnPositionQueue = odometryThread.registerSignal(odometryTurnPosition);
+        odometryValidQueue =
+                odometryThread.makeArrivingQueue(odometryDrivePosition, odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
@@ -329,8 +331,6 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnTemperatureCelsius = turnTemperature.getValueAsDouble();
         inputs.turnFaultField = turnFaultField.getValue();
 
-        inputs.odometryValid = isArriving(drivePosition) && isArriving(turnPosition);
-
         // Odometry samples since last cycle. The thread fills all queues in one locked step, so
         // drive and turn sample i were read together.
         inputs.odometryTimestamps =
@@ -346,15 +346,13 @@ public class ModuleIOTalonFX implements ModuleIO {
                     Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
         }
+        inputs.odometryValid = new boolean[odometryValidQueue.size()];
+        for (int i = 0; i < inputs.odometryValid.length; i++) {
+            inputs.odometryValid[i] = odometryValidQueue.remove();
+        }
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();
-    }
-
-    /** Whether a signal's last read worked and is recent. A dead device's value just freezes. */
-    static boolean isArriving(BaseStatusSignal signal) {
-        return signal.getStatus().isOK()
-                && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
     }
 
     /**

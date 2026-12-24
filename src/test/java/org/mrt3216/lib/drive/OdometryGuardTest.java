@@ -7,19 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Arrays;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.OdometryGuard.Reject;
-import org.wpilib.hardware.hal.HAL;
+import org.wpilib.command2.CommandScheduler;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.simulation.AlertSim;
 
 /**
  * {@link OdometryGuard}, alone and inside {@link SwerveDrive}: modules that freeze, drop to zero,
@@ -44,14 +45,17 @@ class OdometryGuardTest {
         double reportOffsetMeters = 0.0;
         double turnRad = 0.0;
         boolean answering = true;
+        /** The first sample of a loop that has data again, for a motor that comes back mid-loop. */
+        int firstGoodSample = 0;
         /** What a module that does not answer reports: its last value, or zero. */
         boolean reportZero = false;
         double frozenMeters = 0.0;
         double[] timestamps = {};
         double[] positions = {};
+        boolean[] valid = {};
 
-        double reported() {
-            if (!answering) {
+        double reported(boolean answered) {
+            if (!answered) {
                 return reportZero ? 0.0 : frozenMeters;
             }
             frozenMeters = trueMeters + reportOffsetMeters;
@@ -63,7 +67,7 @@ class OdometryGuardTest {
             inputs.driveConnected = true; // debounced, so still true early in an outage
             inputs.turnConnected = true;
             inputs.turnEncoderConnected = true;
-            inputs.odometryValid = answering;
+            inputs.odometryValid = valid;
             inputs.odometryTimestamps = timestamps;
             inputs.odometryDrivePositionsRad =
                     Arrays.stream(positions).map(meters -> meters / WHEEL_RADIUS).toArray();
@@ -93,6 +97,12 @@ class OdometryGuardTest {
     private final SwerveDrive drive = new SwerveDrive(config(), gyro, io[0], io[1], io[2], io[3]);
     private double clock = 0.0;
 
+    /** Leaves no drive behind for the next test class to run. */
+    @AfterEach
+    void unregisterTheDrive() {
+        CommandScheduler.getInstance().unregisterSubsystem(drive);
+    }
+
     /** Rolls every wheel at {@code metersPerSec} for {@code seconds}, five samples a loop. */
     private void roll(double metersPerSec, double seconds) {
         int loops = (int) Math.round(seconds / (SAMPLE_SECS * SAMPLES_PER_LOOP));
@@ -100,13 +110,15 @@ class OdometryGuardTest {
             double[] timestamps = new double[SAMPLES_PER_LOOP];
             for (FakeModuleIO module : io) {
                 module.positions = new double[SAMPLES_PER_LOOP];
+                module.valid = new boolean[SAMPLES_PER_LOOP];
             }
             for (int i = 0; i < SAMPLES_PER_LOOP; i++) {
                 clock += SAMPLE_SECS;
                 timestamps[i] = clock;
                 for (FakeModuleIO module : io) {
                     module.trueMeters += metersPerSec * SAMPLE_SECS;
-                    module.positions[i] = module.reported();
+                    module.valid[i] = module.answering && i >= module.firstGoodSample;
+                    module.positions[i] = module.reported(module.valid[i]);
                 }
             }
             for (FakeModuleIO module : io) {
@@ -203,11 +215,61 @@ class OdometryGuardTest {
             module.reportOffsetMeters = -module.trueMeters;
         }
         roll(0.0, 1.3);
+        assertEquals(6.0, drive.getPose().getX(), 0.05, "the jump to zero moved the robot");
         for (FakeModuleIO module : io) {
             module.reportOffsetMeters = 0.0;
         }
         roll(3.0, 1.0);
         assertEquals(9.0, drive.getPose().getX(), 0.05);
+    }
+
+    /**
+     * The motors come back in the middle of a loop. Its first samples are still zeros: were they
+     * taken as good, the step from zero to the real 0.1 m would count as travel.
+     */
+    @Test
+    void motorsThatComeBackMidLoopDoNotMoveTheRobot() {
+        start();
+        roll(1.0, 0.1);
+        for (FakeModuleIO module : io) {
+            module.answering = false;
+            module.reportZero = true;
+        }
+        roll(0.0, 0.1);
+        for (FakeModuleIO module : io) {
+            module.answering = true;
+            module.firstGoodSample = 3;
+        }
+        roll(0.0, 0.02);
+        for (FakeModuleIO module : io) {
+            module.firstGoodSample = 0;
+        }
+        roll(0.0, 0.1);
+        assertEquals(0.1, drive.getPose().getX(), 0.005);
+    }
+
+    @Test
+    void theAlertIsOnOnlyWhileThePositionHolds() {
+        assertFalse(isHeldAlertOn());
+        start(); // the first sample only sets the baselines
+        assertFalse(isHeldAlertOn(), "no alert from starting up");
+        io[0].answering = false;
+        io[1].answering = false;
+        roll(1.0, 0.1);
+        assertFalse(isHeldAlertOn(), "two good modules are enough");
+        io[2].answering = false;
+        roll(1.0, 0.1);
+        assertTrue(isHeldAlertOn());
+        for (FakeModuleIO module : io) {
+            module.answering = true;
+        }
+        roll(1.0, 0.1);
+        assertFalse(isHeldAlertOn(), "clears when the modules are back");
+    }
+
+    private static boolean isHeldAlertOn() {
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(alert -> alert.text.startsWith("Too few swerve modules"));
     }
 
     @Test
@@ -288,6 +350,58 @@ class OdometryGuardTest {
     }
 
     @Test
+    void aBadAngleIsLeftOutToo() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        SwerveModulePosition[] raw = positions(0.01);
+        raw[1] = new SwerveModulePosition(0.01, new Rotation2d(Double.NaN));
+        guard.update(0.02, ALL, raw);
+        assertEquals(Reject.NOT_FINITE, guard.reject(1));
+        assertEquals(0.01, guard.positions()[1].distance, 1e-9);
+    }
+
+    @Test
+    void aJumpIsCountedOnceAndABaselineIsNot() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        assertEquals(Reject.NEW_BASELINE, guard.reject(3));
+        assertEquals(0, guard.rejectCount(3), "a first reading is not a bad one");
+        SwerveModulePosition[] raw = positions(0.01);
+        raw[3] = new SwerveModulePosition(-5.0, Rotation2d.ZERO);
+        guard.update(0.02, ALL, raw);
+        assertEquals(Reject.JUMP, guard.reject(3));
+        assertEquals(1, guard.rejectCount(3));
+        assertEquals(0.01, guard.positions()[3].distance, 1e-9);
+        raw = positions(0.02);
+        raw[3] = new SwerveModulePosition(-4.99, Rotation2d.ZERO);
+        guard.update(0.04, ALL, raw);
+        assertEquals(Reject.NONE, guard.reject(3));
+        assertEquals(1, guard.rejectCount(3));
+    }
+
+    /** The fewest modules that can do it, on a robot that turns in place. */
+    @Test
+    void twoGoodModulesGiveTheTurn() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        double dTheta = 0.02;
+        SwerveModulePosition[] raw = positions(0.0);
+        for (int i = 0; i < 2; i++) {
+            Translation2d arm = MODULES[i];
+            raw[i] =
+                    new SwerveModulePosition(
+                            dTheta * arm.getNorm(),
+                            new Rotation2d(Math.atan2(arm.getX(), -arm.getY())));
+        }
+        guard.update(0.02, new boolean[] {true, true, false, false}, raw);
+        assertFalse(guard.isHolding());
+        assertEquals(dTheta, guard.headingChangeRad(), 1e-9);
+        for (int i = 2; i < 4; i++) {
+            assertEquals(dTheta * MODULES[i].getNorm(), guard.positions()[i].distance, 1e-9);
+        }
+    }
+
+    @Test
     void aLongGapBetweenSamplesAllowsTheTravelThatFitsIt() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
         guard.update(0.0, ALL, positions(0.0));
@@ -303,23 +417,6 @@ class OdometryGuardTest {
         assertTrue(guard.isHolding());
         assertEquals(0.0, guard.positions()[0].distance, 1e-9);
         assertEquals(0.0, guard.headingChangeRad(), 0.0);
-    }
-
-    /** The flag the guard works from, on Phoenix's simulated motors: false soon after one goes quiet. */
-    @Test
-    void aSilentMotorStopsArriving() throws InterruptedException {
-        assertTrue(HAL.initialize());
-        try (TalonFX talon = new TalonFX(60, new CANBus(""))) {
-            var position = talon.getPosition();
-            assertTrue(position.setUpdateFrequency(250.0).isOK());
-            assertTrue(position.waitForUpdate(1.0).getStatus().isOK());
-            assertTrue(ModuleIOTalonFX.isArriving(position));
-
-            assertTrue(talon.getPosition(false).setUpdateFrequency(0.0).isOK());
-            Thread.sleep(150);
-            position.refresh();
-            assertFalse(ModuleIOTalonFX.isArriving(position));
-        }
     }
 
     private static SwerveConfig config() {
