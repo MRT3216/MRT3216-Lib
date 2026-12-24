@@ -7,11 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
@@ -26,6 +30,7 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
+import org.wpilib.simulation.AlertSim;
 
 /** {@link TagMapCheck}: a coprocessor with another tag map shows itself in its multi-tag frames. */
 class TagMapCheckTest {
@@ -195,6 +200,7 @@ class TagMapCheckTest {
                         return Rotation2d.ZERO;
                     }
                 };
+        AtomicReference<UnaryOperator<Pose3d>> firstMap = new AtomicReference<>(shifted(1.0, 0.0));
         Vision vision =
                 new Vision(
                         noDrive,
@@ -204,14 +210,74 @@ class TagMapCheckTest {
                         List.of(
                                 new CameraConfig("tag-map-wrong", Transform3d.ZERO),
                                 new CameraConfig("tag-map-right", Transform3d.ZERO)),
-                        scripted(camera, shifted(1.0, 0.0)),
+                        scripted(camera, pose -> firstMap.get().apply(pose)),
                         scripted(camera, UnaryOperator.identity()));
+        assertEquals("", vision.tagMapText(0));
         for (int i = 0; i < 20; i++) {
             vision.periodic();
         }
         assertTrue(vision.tagMapText(0).contains("tag-map-wrong"), vision.tagMapText(0));
         assertTrue(vision.tagMapText(0).contains("[1, 2]"), vision.tagMapText(0));
         assertEquals("", vision.tagMapText(1));
+
+        // What people see: the alert, with that text, and the count in the match summary.
+        String text = vision.tagMapText(0);
+        assertTrue(isAlertOn(text));
+        assertTrue(Arrays.stream(AlertSim.getActive()).noneMatch(alert -> alert.text.isEmpty()));
+        String summary = MatchSummary.shared().toJson();
+        assertTrue(summary.contains("\"Vision/Camera0/TagMap\":"), summary);
+        assertFalse(summary.contains("\"Vision/Camera1/TagMap\":"), summary);
+
+        // The right map is uploaded: the alert goes away.
+        firstMap.set(UnaryOperator.identity());
+        for (int i = 0; i < 40; i++) {
+            vision.periodic();
+        }
+        assertEquals("", vision.tagMapText(0));
+        assertFalse(isAlertOn(text));
+    }
+
+    /** One tag straight ahead, {@code meters} away and {@code offBy} meters from where the map has it. */
+    private static Optional<TagMapCheck.Sample> tagSeen(
+            double meters, double offBy, boolean fromImage, boolean multitag, boolean used) {
+        Pose3d camera = new Pose3d(8.0 - meters - offBy, 3.5, 0.5, Rotation3d.ZERO);
+        Transform3d seen = new Transform3d(new Translation3d(meters, 0.0, 0.0), FACING_BACK);
+        Transform3d other =
+                new Transform3d(new Translation3d(meters + 0.1, 0.0, 0.0), new Rotation3d(0.0, 0.0, 2.6));
+        var frame =
+                new FrameObservation(
+                        1.0, multitag, new Transform3d(camera.getTranslation(), camera.getRotation()), 0.3);
+        return TagMapCheck.sample(
+                field(TAGS), frame, new TagObservation(0, 1, seen, fromImage ? other : seen, 0.1, used));
+    }
+
+    @Test
+    void onlyATagTheMultiTagSolveUsedIsJudged() {
+        assertTrue(tagSeen(2.0, 0.0, false, true, true).isPresent());
+        assertTrue(tagSeen(2.0, 0.0, false, true, false).isEmpty());
+        assertTrue(tagSeen(2.0, 0.0, false, false, true).isEmpty());
+        assertTrue(tagSeen(0.0, 0.0, false, true, true).isEmpty(), "no distance: an empty reading");
+    }
+
+    /** Far tags solved from the image are too noisy to judge; placed from the map they are exact. */
+    @Test
+    void aFarTagIsJudgedOnlyWhenItWasPlacedFromTheMap() {
+        assertTrue(tagSeen(4.9, 0.0, true, true, true).isPresent());
+        assertTrue(tagSeen(5.1, 0.0, true, true, true).isEmpty());
+        assertFalse(tagSeen(7.0, 0.0, false, true, true).orElseThrow().wrong());
+    }
+
+    /** 0.3 m plus a tenth of the distance. */
+    @Test
+    void theLimitForATagSolvedFromTheImageGrowsWithDistance() {
+        assertFalse(tagSeen(1.0, 0.35, true, true, true).orElseThrow().wrong());
+        assertTrue(tagSeen(1.0, 0.45, true, true, true).orElseThrow().wrong());
+        assertFalse(tagSeen(4.0, 0.65, true, true, true).orElseThrow().wrong());
+        assertTrue(tagSeen(4.0, 0.75, true, true, true).orElseThrow().wrong());
+    }
+
+    private static boolean isAlertOn(String text) {
+        return Arrays.stream(AlertSim.getActive()).anyMatch(alert -> alert.text.equals(text));
     }
 
     private VisionIO scripted(Pose3d camera, UnaryOperator<Pose3d> theirMap) {
