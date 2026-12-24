@@ -44,12 +44,20 @@ public final class PhoenixOdometryThread extends Thread {
      */
     static final double MAX_POSITION_AGE_SECS = 0.04;
 
+    /** Each sample is stamped at least this long after the one before it, seconds. */
+    private static final double MIN_SAMPLE_STEP_SECS = 1e-6;
+
     private final Lock signalsLock = new ReentrantLock();
     private BaseStatusSignal[] phoenixSignals = new BaseStatusSignal[0];
     private final List<DoubleSupplier> genericSignals = new ArrayList<>();
     private final List<Queue<Double>> phoenixQueues = new ArrayList<>();
     private final List<Queue<Double>> genericQueues = new ArrayList<>();
     private final List<Queue<Double>> timestampQueues = new ArrayList<>();
+
+    /** Delay of the last sample that had a fresh signal, seconds. */
+    private double lastLatencySecs = 0.0;
+
+    private double lastSampleTime = Double.NEGATIVE_INFINITY;
 
     private double frequencyHz = 250.0;
     private boolean canFd = true;
@@ -59,7 +67,8 @@ public final class PhoenixOdometryThread extends Thread {
 
     private static PhoenixOdometryThread instance = null;
 
-    private static final Alert errorAlert =
+    /** Static because an alert name can be used once per program, and tests build several threads. */
+    static final Alert ERROR_ALERT =
             new Alert("Drive/OdometryThreadError", "Odometry thread error.", Alert.Level.HIGH);
     private boolean errorReported = false;
 
@@ -174,23 +183,38 @@ public final class PhoenixOdometryThread extends Thread {
     }
 
     /**
-     * Mean age of the signals that are still arriving, seconds. A device that dropped off the bus
-     * keeps its last timestamp, so its age grows without limit: counting it would push the time of
-     * every sample further into the past, and vision would then be fused at the wrong place.
-     *
-     * @return 0 when no signal is fresh
+     * When a sample was taken: now minus the average delay of the signals. While nothing arrives the
+     * last known delay stays, so the times run on evenly. The result is always after the previous
+     * sample: the pose estimator needs samples in order, or it puts vision at the wrong place.
      */
-    static double averageFreshLatency(BaseStatusSignal... signals) {
+    double sampleTime(double now, boolean[] statusOk, double[] latencySecs) {
+        double latency = averageFreshLatency(statusOk, latencySecs);
+        if (!Double.isNaN(latency)) {
+            lastLatencySecs = latency;
+        }
+        lastSampleTime = Math.max(now - lastLatencySecs, lastSampleTime + MIN_SAMPLE_STEP_SECS);
+        return lastSampleTime;
+    }
+
+    private double sampleTime(double now, BaseStatusSignal[] signals) {
         boolean[] statusOk = new boolean[signals.length];
         double[] latencySecs = new double[signals.length];
         for (int i = 0; i < signals.length; i++) {
             statusOk[i] = signals[i].getStatus().isOK();
             latencySecs[i] = signals[i].getTimestamp().getLatency();
         }
-        return averageFreshLatency(statusOk, latencySecs);
+        return sampleTime(now, statusOk, latencySecs);
     }
 
-    /** The same from plain numbers: for each signal, whether its last read worked, and its age. */
+    /**
+     * Mean age of the signals that are still arriving, seconds. A device that dropped off the bus
+     * keeps its last timestamp, so its age grows without limit: counting it would push the time of
+     * every sample further into the past, and vision would then be fused at the wrong place.
+     *
+     * @param statusOk for each signal, whether its last read worked
+     * @param latencySecs for each signal, its age
+     * @return NaN when no signal is fresh
+     */
     static double averageFreshLatency(boolean[] statusOk, double[] latencySecs) {
         double total = 0.0;
         int fresh = 0;
@@ -200,7 +224,7 @@ public final class PhoenixOdometryThread extends Thread {
                 fresh++;
             }
         }
-        return fresh > 0 ? total / fresh : 0.0;
+        return fresh > 0 ? total / fresh : Double.NaN;
     }
 
     /** Whether a signal's age may count: its last read worked and it is not older than the limit. */
@@ -249,7 +273,7 @@ public final class PhoenixOdometryThread extends Thread {
         try {
             // Sample time is now minus the average CAN latency. Phoenix timestamps use a
             // different clock from the robot's, so this is close but not exact.
-            double timestamp = Timer.getMonotonicTimestamp() - averageFreshLatency(phoenixSignals);
+            double timestamp = sampleTime(Timer.getMonotonicTimestamp(), phoenixSignals);
 
             // Read everything before queueing anything, so an error cannot leave the queues uneven.
             double[] phoenixValues = new double[phoenixSignals.length];
@@ -284,8 +308,8 @@ public final class PhoenixOdometryThread extends Thread {
 
     /** Raises a sticky alert, and prints the first error to the Driver Station. */
     private void reportError(RuntimeException e) {
-        errorAlert.setText("Odometry thread error, samples were lost: " + e);
-        errorAlert.set(true);
+        ERROR_ALERT.setText("Odometry thread error, samples were lost: " + e);
+        ERROR_ALERT.set(true);
         if (!errorReported) {
             errorReported = true;
             DriverStationErrors.reportError("Odometry thread error: " + e, e.getStackTrace());

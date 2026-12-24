@@ -60,13 +60,13 @@ class PhoenixOdometryThreadTest {
 
             double silentAge = silent.getTimestamp().getLatency();
             assertTrue(silentAge > 1.0, "the last device really went silent, age " + silentAge);
-            // 0 means that no signal was fresh, which a busy machine can cause for a moment.
-            double age = 0.0;
-            for (long end = System.nanoTime() + 2_000_000_000L; age == 0.0 && System.nanoTime() < end; ) {
+            // NaN means that no signal was fresh, which a busy machine can cause for a moment.
+            double age = Double.NaN;
+            for (long end = System.nanoTime() + 2_000_000_000L; Double.isNaN(age) && System.nanoTime() < end; ) {
                 BaseStatusSignal.waitForAll(2.0 / RATE_HZ, signals);
-                age = PhoenixOdometryThread.averageFreshLatency(signals);
+                age = averageLatency(signals);
             }
-            assertTrue(age > 0.0, "the devices that still send did not count");
+            assertFalse(Double.isNaN(age), "the devices that still send did not count");
             assertTrue(
                     age <= PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS,
                     "samples were stamped " + age + " s in the past");
@@ -146,6 +146,49 @@ class PhoenixOdometryThreadTest {
         assertEquals(wanted, got);
     }
 
+    /**
+     * The whole bus drops out and comes back, on simulated motors. The estimator puts vision at the
+     * wrong place when a sample is stamped before the one it follows.
+     */
+    @Test
+    void sampleTimesNeverGoBackWhenEverythingDropsOutAndReturns() throws InterruptedException {
+        CANBus bus = new CANBus("");
+        try (TalonFX first = new TalonFX(52, bus);
+                TalonFX second = new TalonFX(53, bus)) {
+            PhoenixOdometryThread thread = new PhoenixOdometryThread(); // not started: read by hand
+            thread.configure(RATE_HZ, true);
+            for (TalonFX talon : List.of(first, second)) {
+                var position = SimulatedMotors.awaitAnswer(talon).getPosition();
+                assertTrue(position.setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+                thread.registerSignal(position);
+            }
+            Queue<Double> timestamps = thread.makeTimestampQueue();
+            double last = Double.NEGATIVE_INFINITY;
+            for (int round = 0; round < 6; round++) {
+                double rateHz = round % 2 == 0 ? RATE_HZ : 0.0; // 0 stops the frames
+                for (TalonFX talon : List.of(first, second)) {
+                    assertTrue(talon.getPosition(false).setUpdateFrequency(rateHz, CALL_TIMEOUT_SECS).isOK());
+                }
+                for (long end = System.nanoTime() + 200_000_000L; System.nanoTime() < end; ) {
+                    thread.sampleOnce();
+                    double timestamp = timestamps.remove();
+                    assertTrue(timestamp > last, "went back " + (last - timestamp) + " s, round " + round);
+                    last = timestamp;
+                }
+            }
+        }
+    }
+
+    private static double averageLatency(BaseStatusSignal[] signals) {
+        boolean[] statusOk = new boolean[signals.length];
+        double[] ages = new double[signals.length];
+        for (int i = 0; i < signals.length; i++) {
+            statusOk[i] = signals[i].getStatus().isOK();
+            ages[i] = signals[i].getTimestamp().getLatency();
+        }
+        return PhoenixOdometryThread.averageFreshLatency(statusOk, ages);
+    }
+
     /** Reads the signals the way the thread does. */
     private static void waitSeconds(double seconds, BaseStatusSignal[] signals) {
         long end = System.nanoTime() + (long) (seconds * 1e9);
@@ -170,11 +213,44 @@ class PhoenixOdometryThreadTest {
     }
 
     @Test
-    void theAverageIsZeroWhenNothingIsFresh() {
+    void thereIsNoAverageWhenNothingIsFresh() {
         boolean[] statusOk = {true, false};
         double[] ages = {0.5, 0.004};
-        assertEquals(0.0, PhoenixOdometryThread.averageFreshLatency(statusOk, ages));
-        assertEquals(0.0, PhoenixOdometryThread.averageFreshLatency(new boolean[0], new double[0]));
+        assertEquals(Double.NaN, PhoenixOdometryThread.averageFreshLatency(statusOk, ages));
+        assertEquals(
+                Double.NaN, PhoenixOdometryThread.averageFreshLatency(new boolean[0], new double[0]));
+    }
+
+    /** The same in plain numbers, with a delay the simulated bus does not have. */
+    @Test
+    void losingAndRegainingEverySignalKeepsTheSampleTimesInOrder() {
+        PhoenixOdometryThread thread = new PhoenixOdometryThread();
+        boolean[] ok = {true, true};
+        double[] fresh = {0.010, 0.010};
+        double[] stale = {0.5, 0.5};
+
+        assertEquals(0.990, thread.sampleTime(1.000, ok, fresh), 1e-9);
+        // Everything is silent: the last known delay still applies, so the times run on evenly.
+        assertEquals(0.994, thread.sampleTime(1.004, ok, stale), 1e-9);
+        assertEquals(0.998, thread.sampleTime(1.008, ok, stale), 1e-9);
+        assertEquals(1.002, thread.sampleTime(1.012, ok, fresh), 1e-9);
+    }
+
+    @Test
+    void aSampleIsNeverStampedBeforeTheOneItFollows() {
+        PhoenixOdometryThread thread = new PhoenixOdometryThread();
+        boolean[] ok = {true};
+        double first = thread.sampleTime(1.000, ok, new double[] {0.001});
+        double second = thread.sampleTime(1.004, ok, new double[] {0.015}); // would be 10 ms earlier
+        assertTrue(second > first);
+        assertEquals(first, second, 1e-5);
+        assertEquals(1.018, thread.sampleTime(1.020, ok, new double[] {0.002}), 1e-9, "and recovers");
+    }
+
+    @Test
+    void withNoSignalEverFreshTheSampleTimeIsNow() {
+        PhoenixOdometryThread thread = new PhoenixOdometryThread();
+        assertEquals(1.0, thread.sampleTime(1.0, new boolean[0], new double[0]));
     }
 
     /**
@@ -183,7 +259,7 @@ class PhoenixOdometryThreadTest {
      */
     @Test
     void aReadThatThrowsSkipsOneSampleAndTheThreadGoesOn() throws InterruptedException {
-        PhoenixOdometryThread thread = PhoenixOdometryThread.getInstance();
+        PhoenixOdometryThread thread = new PhoenixOdometryThread();
         AtomicInteger goodReads = new AtomicInteger();
         AtomicInteger faultyReads = new AtomicInteger();
         // Both return the number of the read, so values of one sample are equal.
@@ -199,12 +275,19 @@ class PhoenixOdometryThreadTest {
                         });
         Queue<Double> timestamps = thread.makeTimestampQueue();
         thread.start();
-
-        long deadline = System.nanoTime() + 3_000_000_000L;
-        while (faultyReads.get() < 5 && System.nanoTime() < deadline) {
-            Thread.sleep(5);
+        try {
+            long deadline = System.nanoTime() + 3_000_000_000L;
+            while (faultyReads.get() < 5 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertTrue(thread.isAlive());
+            assertTrue(PhoenixOdometryThread.ERROR_ALERT.get());
+        } finally {
+            thread.interrupt();
+            thread.join(3000);
+            PhoenixOdometryThread.ERROR_ALERT.set(false);
         }
-        assertTrue(thread.isAlive());
+        assertFalse(thread.isAlive(), "left running for the tests after this one");
         PhoenixOdometryThread.ODOMETRY_LOCK.lock();
         try {
             assertFalse(timestamps.isEmpty(), "no sample after the error");
