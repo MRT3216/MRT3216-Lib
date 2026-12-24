@@ -73,13 +73,11 @@ class SwerveDrivePeriodicTest {
     /** Scripted gyro. */
     private static final class FakeGyroIO implements GyroIO {
         boolean connected = true;
-        double yawRateRadPerSec = 0.0;
         Rotation2d[] yawPositions = new Rotation2d[] {Rotation2d.ZERO, Rotation2d.ZERO};
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = connected;
-            inputs.yawVelocityRadPerSec = yawRateRadPerSec;
             inputs.yawPosition =
                     yawPositions.length > 0 ? yawPositions[yawPositions.length - 1] : Rotation2d.ZERO;
             inputs.odometryYawTimestamps = new double[yawPositions.length];
@@ -275,25 +273,51 @@ class SwerveDrivePeriodicTest {
     }
 
     /**
-     * Logs from before {@code yawVelocityValid} replay as recorded: the missing field reads as true,
-     * so the gyro's rate is used while connected and the wheels' while not.
+     * Gyro inputs read back from a log, as in replay. A log from before {@code yawVelocityValid}
+     * replays as recorded: the missing field reads as true, so the gyro's rate is used while connected
+     * and the wheels' while not. A recorded flag decides in the same way as it did on the robot.
      */
     @Test
-    void oldLogsWithoutTheRateFlagReplayAsRecorded() {
-        LogTable log = new LogTable(0);
-        log.put("Connected", true);
-        log.put("YawVelocityRadPerSec", 1.0);
-        GyroIOInputsAutoLogged replayed = new GyroIOInputsAutoLogged();
-        replayed.fromLog(log);
-        assertTrue(replayed.yawVelocityValid);
-
-        gyro.yawRateRadPerSec = replayed.yawVelocityRadPerSec;
+    void replayedGyroInputsChooseTheRecordedYawRateSource() {
         spinWheels(3.0);
-        flush();
-        assertEquals(1.0, drive.yawRateRadPerSec(), EPS);
-        gyro.connected = false;
-        flush();
-        assertEquals(3.0, drive.yawRateRadPerSec(), 1e-3);
+
+        LogGyroIO oldLog = new LogGyroIO();
+        SwerveDrive oldLogDrive = replayDrive(oldLog);
+        oldLog.table.put("YawVelocityRadPerSec", 1.0);
+        oldLog.table.put("Connected", true);
+        straightLoop(oldLogDrive);
+        assertEquals(1.0, oldLogDrive.yawRateRadPerSec(), EPS);
+        oldLog.table.put("Connected", false);
+        straightLoop(oldLogDrive);
+        assertEquals(3.0, oldLogDrive.yawRateRadPerSec(), 1e-3);
+
+        LogGyroIO newLog = new LogGyroIO();
+        SwerveDrive newLogDrive = replayDrive(newLog);
+        GyroIOInputsAutoLogged recorded = new GyroIOInputsAutoLogged();
+        recorded.connected = true;
+        recorded.yawVelocityRadPerSec = 1.0;
+        recorded.yawVelocityValid = false;
+        recorded.toLog(newLog.table);
+        straightLoop(newLogDrive);
+        assertEquals(3.0, newLogDrive.yawRateRadPerSec(), 1e-3);
+        recorded.yawVelocityValid = true;
+        recorded.toLog(newLog.table);
+        straightLoop(newLogDrive);
+        assertEquals(1.0, newLogDrive.yawRateRadPerSec(), EPS);
+    }
+
+    private SwerveDrive replayDrive(GyroIO log) {
+        return new SwerveDrive(config(), log, modules[0], modules[1], modules[2], modules[3]);
+    }
+
+    /** Fills the drive's own inputs from a log table, as AdvantageKit does in replay. */
+    private static final class LogGyroIO implements GyroIO {
+        final LogTable table = new LogTable(0);
+
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            ((GyroIOInputsAutoLogged) inputs).fromLog(table);
+        }
     }
 
     /** A dead gyro sends no samples, so heading comes from the wheels even before the debounce ends. */

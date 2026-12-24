@@ -13,66 +13,169 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.Pigeon2;
+import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.GyroIO.GyroIOInputs;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 
 /** {@link GyroIOPigeon2} when the Pigeon goes silent. Phoenix simulates the Pigeon. */
 class GyroIOPigeon2Test {
     private static final int PIGEON_ID = 30;
+    private static final int RATE_SOURCE_ID = 31;
     private static final double RATE_HZ = 250.0;
     private static final double LIMIT_SECS = 10.0;
 
     /**
      * Phoenix keeps a silent signal's status OK for some tenths of a second. The yaw rate and the yaw
-     * samples must stop counting before that, on age, and count again when the Pigeon is back.
+     * samples must each stop counting before that, on their own age, and count again when the signal
+     * is back. Each goes silent while the other goes on, then both together.
+     *
+     * <p>One simulated Pigeon sends yaw and yaw rate in the same frame, so neither can stop alone. The
+     * yaw rate here comes from a second Pigeon.
      */
     @Test
-    void aSilentPigeonsOldReadingsStopCountingOnAge() throws InterruptedException {
+    void silentSignalsStopCountingOnTheirOwnAge() throws Exception {
         assertTrue(HAL.initialize());
         CANBus bus = new CANBus("");
-        try (Pigeon2 pigeon = new Pigeon2(PIGEON_ID, bus)) {
-            awaitAnswer(pigeon);
+        try (Pigeon2 yawSource = new Pigeon2(PIGEON_ID, bus);
+                Pigeon2 rateSource = new Pigeon2(RATE_SOURCE_ID, bus)) {
+            awaitAnswer(yawSource);
+            awaitAnswer(rateSource);
+            setRates(rateSource, RATE_HZ);
             PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
-            GyroIOPigeon2 io = new GyroIOPigeon2(config(bus), pigeon, thread);
-            GyroIOInputs inputs = new GyroIOInputs();
-            loopUntilFresh(io, thread, inputs);
-            assertTrue(inputs.connected);
+            GyroIOPigeon2 io = new GyroIOPigeon2(config(bus), yawSource, thread);
+            Field rateField = GyroIOPigeon2.class.getDeclaredField("yawVelocity");
+            rateField.setAccessible(true);
+            rateField.set(io, rateSource.getAngularVelocityZWorld());
 
-            setRates(pigeon, 0.0); // 0 stops the frames
-            StatusSignal<AngularVelocity> rate = pigeon.getAngularVelocityZWorld();
-            double age;
-            long end = System.nanoTime() + (long) (LIMIT_SECS * 1e9);
-            do {
-                thread.sampleOnce();
-                // Read first: the age only grows, so the inputs below are at least this old.
-                age = rate.refresh(false).getTimestamp().getLatency();
-                io.updateInputs(inputs);
-                if (age > GyroIOPigeon2.MAX_YAW_RATE_AGE_SECS) {
-                    assertFalse(inputs.yawVelocityValid, "used a yaw rate " + age + " s old");
-                    assertEquals(
-                            0, inputs.odometryYawPositions.length, "used yaw samples " + age + " s old");
-                }
-            } while (age < 0.25 && System.nanoTime() < end);
-            assertTrue(age >= 0.25, "the Pigeon never went silent");
-
-            setRates(pigeon, RATE_HZ);
-            loopUntilFresh(io, thread, inputs);
+            Bench bench = new Bench(io, thread, yawSource, rateSource);
+            bench.loopUntilFresh();
+            assertTrue(bench.inputs.connected);
+            bench.silence(false, true);
+            bench.silence(true, false);
+            bench.silence(true, true);
         }
     }
 
-    private static void loopUntilFresh(
-            GyroIOPigeon2 io, PhoenixOdometryThread thread, GyroIOInputs inputs)
-            throws InterruptedException {
-        long end = System.nanoTime() + (long) (LIMIT_SECS * 1e9);
-        do {
+    /** Runs the IO, and judges each loop against each signal's own age and limit. */
+    private static final class Bench {
+        final GyroIOInputs inputs = new GyroIOInputs();
+        private final GyroIOPigeon2 io;
+        private final PhoenixOdometryThread thread;
+        private final Pigeon2 yawSource;
+        private final Pigeon2 rateSource;
+        // Clones, so reading them does not refresh the IO's own signals.
+        private final StatusSignal<Angle> yaw;
+        private final StatusSignal<AngularVelocity> rate;
+
+        Bench(
+                GyroIOPigeon2 io,
+                PhoenixOdometryThread thread,
+                Pigeon2 yawSource,
+                Pigeon2 rateSource) {
+            this.io = io;
+            this.thread = thread;
+            this.yawSource = yawSource;
+            this.rateSource = rateSource;
+            yaw = yawSource.getYaw().clone();
+            rate = rateSource.getAngularVelocityZWorld().clone();
+        }
+
+        /** What a loop proved about one signal. */
+        private enum Seen {
+            /** Fresh, and used. */
+            FRESH,
+            /** Too old and not used, although its status was still OK. */
+            OLD_BUT_OK,
+            /** Too old and not used, and its status said so too. */
+            OLD,
+            /** Nothing: a frame came in, or the age passed the limit, while the IO was reading. */
+            UNCLEAR
+        }
+
+        private Seen yawSeen = Seen.UNCLEAR;
+        private Seen rateSeen = Seen.UNCLEAR;
+
+        /** One robot loop with one odometry sample. */
+        private void loop() throws InterruptedException {
             thread.sampleOnce();
+            double yawBefore = age(yaw);
+            double rateBefore = age(rate);
             io.updateInputs(inputs);
-        } while (!(inputs.yawVelocityValid && inputs.odometryYawPositions.length > 0)
-                && System.nanoTime() < end);
-        assertTrue(inputs.yawVelocityValid, "the yaw rate never counted");
-        assertTrue(inputs.odometryYawPositions.length > 0, "the yaw samples never counted");
+            yawSeen =
+                    judge(
+                            yaw,
+                            inputs.odometryYawPositions.length > 0,
+                            yawBefore,
+                            PhoenixOdometryThread.MAX_POSITION_AGE_SECS);
+            rateSeen =
+                    judge(
+                            rate,
+                            inputs.yawVelocityValid,
+                            rateBefore,
+                            GyroIOPigeon2.MAX_YAW_RATE_AGE_SECS);
+        }
+
+        /** The IO read the signal after {@code before} and before now, so its age was in between. */
+        private static Seen judge(
+                StatusSignal<?> signal, boolean used, double before, double limit) {
+            double after = age(signal);
+            if (after < before) {
+                return Seen.UNCLEAR;
+            }
+            if (before > limit) {
+                assertFalse(used, signal.getName() + " used at " + before + " s old");
+                return signal.getStatus().isOK() ? Seen.OLD_BUT_OK : Seen.OLD;
+            }
+            if (after <= limit) {
+                assertTrue(used, signal.getName() + " not used at " + after + " s old");
+                return Seen.FRESH;
+            }
+            return Seen.UNCLEAR;
+        }
+
+        private static double age(StatusSignal<?> signal) {
+            return signal.refresh(false).getTimestamp().getLatency();
+        }
+
+        void loopUntilFresh() throws InterruptedException {
+            long end = System.nanoTime() + (long) (LIMIT_SECS * 1e9);
+            do {
+                loop();
+            } while (!(yawSeen == Seen.FRESH && rateSeen == Seen.FRESH) && System.nanoTime() < end);
+            assertEquals(Seen.FRESH, yawSeen, "the yaw samples never counted");
+            assertEquals(Seen.FRESH, rateSeen, "the yaw rate never counted");
+        }
+
+        /**
+         * Stops one signal or both until a loop shows it too old with its status still OK, and the
+         * other one fresh. Then starts it again. A pause of the machine can skip that moment, so this
+         * tries a few times.
+         */
+        void silence(boolean stopYaw, boolean stopRate) throws InterruptedException {
+            Seen wantedYaw = stopYaw ? Seen.OLD_BUT_OK : Seen.FRESH;
+            Seen wantedRate = stopRate ? Seen.OLD_BUT_OK : Seen.FRESH;
+            boolean shown = false;
+            for (int attempt = 0; attempt < 5 && !shown; attempt++) {
+                if (stopYaw) {
+                    setRates(yawSource, 0.0); // 0 stops the frames
+                }
+                if (stopRate) {
+                    setRates(rateSource, 0.0);
+                }
+                long end = System.nanoTime() + 1_000_000_000L;
+                do {
+                    loop();
+                    shown = yawSeen == wantedYaw && rateSeen == wantedRate;
+                } while (!shown && System.nanoTime() < end);
+                setRates(yawSource, RATE_HZ);
+                setRates(rateSource, RATE_HZ);
+                loopUntilFresh();
+            }
+            assertTrue(shown, "never saw yaw " + wantedYaw + " with yaw rate " + wantedRate);
+        }
     }
 
     /**
