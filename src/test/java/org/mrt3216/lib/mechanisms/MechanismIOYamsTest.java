@@ -48,10 +48,21 @@ class MechanismIOYamsTest {
     }
 
     private static SmartMechanism mechanism(int canId) {
+        return mechanism(canId, null);
+    }
+
+    /** With {@code vendorMotor}, YAMS says that this is the motor controller, not the TalonFX. */
+    private static SmartMechanism mechanism(int canId, Object vendorMotor) {
         assertTrue(HAL.initialize());
         var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
         TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
-        return new BareMechanism(new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config));
+        return new BareMechanism(
+                new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
+                    @Override
+                    public Object getMotorController() {
+                        return vendorMotor != null ? vendorMotor : super.getMotorController();
+                    }
+                });
     }
 
     @Test
@@ -84,6 +95,19 @@ class MechanismIOYamsTest {
         Thread.sleep(600);
         io.updateInputs(inputs);
         assertFalse(inputs.connected);
+    }
+
+    /** Nothing is known about it, so it must not look unplugged or rebooted, or it could never move. */
+    @Test
+    void aMotorThatIsNotATalonFXCountsAsConnected() throws InterruptedException {
+        MechanismIOYams io = new MechanismIOYams(mechanism(53, new Object()));
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        for (int i = 0; i < 3; i++) {
+            io.updateInputs(inputs);
+            assertTrue(inputs.connected);
+            assertFalse(inputs.resetOccurred);
+            Thread.sleep(300); // three loops outlast the half second that hides a hiccup
+        }
     }
 
     /** With no suppliers, the connection comes from the TalonFX inside the YAMS mechanism. */

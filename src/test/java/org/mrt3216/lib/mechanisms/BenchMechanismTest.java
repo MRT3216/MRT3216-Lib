@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -16,11 +17,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.Commands;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.system.DCMotor;
+import org.wpilib.simulation.AlertSim;
 import org.wpilib.simulation.DriverStationSim;
 
 /**
@@ -797,10 +800,14 @@ class BenchMechanismTest {
         scheduler.schedule(goTo);
         runUntil(() -> !scheduler.isScheduled(goTo));
         assertFalse(mechanism.positionLost());
+        assertFalse(isAlertOn(LOST));
 
         io.rebootNow = true;
         scheduler.run();
         assertTrue(mechanism.positionLost());
+        assertTrue(isAlertOn(LOST));
+        runLoops(5);
+        assertTrue(isAlertOn(LOST), "it stays on until homing, not for one loop");
         assertStaysStopped(mechanism, io, "after the reboot");
 
         // A new goal is measured from the wrong zero: nothing may move, and it may not finish.
@@ -818,9 +825,52 @@ class BenchMechanismTest {
         scheduler.cancel(homing);
         mechanism.setHome(0.5);
         assertFalse(mechanism.positionLost());
+        assertFalse(isAlertOn(LOST), "homing clears it at once");
         scheduler.schedule(goTo);
         runUntil(() -> !scheduler.isScheduled(goTo));
         assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
+    }
+
+    /** Homing tells the motor its new count, and drops a goal measured from the old one. */
+    @Test
+    void homingSetsTheMotorsCountAndDropsTheGoal() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+
+        mechanism.setHome(0.5);
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()));
+        assertFalse(mechanism.atSetpoint());
+        mechanism.periodic();
+        assertEquals(0.5, mechanism.getPositionRotations(), TOLERANCE);
+        assertStaysStopped(mechanism, io, "after homing");
+        assertEquals(0.5, mechanism.getPositionRotations(), 0.05);
+    }
+
+    @Test
+    void aDisconnectedMotorRaisesAnAlertAndCountsInTheMatchSummary() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = track(new BenchMechanism("Test/Unplugged", owner -> io, TOLERANCE));
+        String alert = "Test/Unplugged motor is disconnected.";
+        mechanism.periodic();
+        assertFalse(isAlertOn(alert));
+
+        io.connected = false;
+        mechanism.periodic();
+        assertTrue(isAlertOn(alert));
+        String summary = MatchSummary.shared().toJson();
+        assertTrue(summary.contains("\"Test/Unplugged\":1"), summary);
+
+        io.connected = true;
+        mechanism.periodic();
+        assertFalse(isAlertOn(alert));
+    }
+
+    private static final String LOST =
+            "Test/Bench motor rebooted and lost its position. It stays stopped until it is homed.";
+
+    private static boolean isAlertOn(String text) {
+        return Arrays.stream(AlertSim.getActive()).anyMatch(alert -> alert.text.equals(text));
     }
 
     @Test
