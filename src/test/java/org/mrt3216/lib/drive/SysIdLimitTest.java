@@ -23,6 +23,8 @@ import org.wpilib.simulation.SimHooks;
 class SysIdLimitTest {
     private static final double WHEEL_RADIUS = 0.05;
     private static final double DT = 0.02;
+    /** Written out, not read from the code: a bigger default must fail here before it meets a wall. */
+    private static final double DEFAULT_ROOM_METERS = 5.0;
     /** Speed per volt and how fast the speed gets there: a robot that tops out at 4.5 m/s. */
     private static final double MPS_PER_VOLT = 4.5 / 12.0;
 
@@ -115,14 +117,14 @@ class SysIdLimitTest {
     @Test
     void theStepTestStaysInsideTheDefaultRoom() {
         double traveled = run(drive.sysIdDynamic(Direction.FORWARD));
-        assertTrue(traveled < SwerveDrive.SYSID_ROOM_METERS + 0.1, "used " + traveled + " m");
+        assertTrue(traveled < DEFAULT_ROOM_METERS + 0.1, "used " + traveled + " m");
         assertTrue(traveled > 3.0, "still long enough to be useful, used " + traveled + " m");
     }
 
     @Test
     void theRampTestStaysInsideTheDefaultRoomInReverse() {
         double traveled = run(drive.sysIdQuasistatic(Direction.REVERSE));
-        assertTrue(traveled > -SwerveDrive.SYSID_ROOM_METERS - 0.1, "used " + traveled + " m");
+        assertTrue(traveled > -DEFAULT_ROOM_METERS - 0.1, "used " + traveled + " m");
         assertTrue(traveled < -3.0, "still long enough to be useful, used " + traveled + " m");
     }
 
@@ -144,7 +146,7 @@ class SysIdLimitTest {
         step();
         io[0].reporting = false;
         double traveled = run(drive.sysIdDynamic(Direction.FORWARD));
-        assertTrue(traveled < SwerveDrive.SYSID_ROOM_METERS + 0.1, "used " + traveled + " m");
+        assertTrue(traveled < DEFAULT_ROOM_METERS + 0.1, "used " + traveled + " m");
     }
 
     private static SwerveConfig config() {
