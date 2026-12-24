@@ -63,6 +63,39 @@ public record SwerveConfig(
         PIDConstants pathTranslationPid,
         PIDConstants pathRotationPid) {
 
+    /**
+     * Refuses numbers the drive cannot work with, when the robot program starts. Later they fail
+     * quietly: a top speed that is not a real number, for example, turns off {@link OdometryGuard}'s
+     * check for wheels that jump.
+     *
+     * @throws IllegalArgumentException if a number is not finite and above zero
+     */
+    public SwerveConfig {
+        requirePositive("maxLinearSpeedMetersPerSec", maxLinearSpeedMetersPerSec);
+        requirePositive("odometryFrequencyHz", odometryFrequencyHz);
+        requirePositive("robotMassKg", robotMassKg);
+        requirePositive("robotMoiKgMetersSq", robotMoiKgMetersSq);
+        requirePositive("wheelCof", wheelCof);
+        requireWheelRadius("frontLeft", frontLeft);
+        requireWheelRadius("frontRight", frontRight);
+        requireWheelRadius("backLeft", backLeft);
+        requireWheelRadius("backRight", backRight);
+    }
+
+    private static void requirePositive(String name, double value) {
+        if (!Double.isFinite(value) || value <= 0.0) {
+            throw new IllegalArgumentException(
+                    "SwerveConfig needs " + name + " above zero. Got " + value);
+        }
+    }
+
+    /** A config without modules is allowed: the gyro alone needs none. */
+    private static void requireWheelRadius(String name, SwerveModuleConstants<?, ?, ?> module) {
+        if (module != null) {
+            requirePositive(name + ".WheelRadius", module.WheelRadius);
+        }
+    }
+
     /** Module constants in the order FL, FR, BL, BR. */
     public List<
                     SwerveModuleConstants<
