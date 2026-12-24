@@ -22,8 +22,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.simulation.DriverStationSim;
@@ -57,7 +57,7 @@ class DriveCharacterizationTest {
 
     @AfterEach
     void tearDown() {
-        CommandScheduler.getInstance().cancelAll();
+        Scheduler.getDefault().cancelAll();
         DriverStationSim.setEnabled(false);
         DriverStationSim.notifyNewData();
         SimHooks.resumeTiming();
@@ -271,20 +271,20 @@ class DriveCharacterizationTest {
     }
 
     private static void schedule(Command command) {
-        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Scheduler scheduler = Scheduler.getDefault();
         scheduler.schedule(command);
         scheduler.run();
-        assertTrue(scheduler.isScheduled(command), "command should be running");
+        assertTrue(scheduler.isRunning(command), "command should be running");
     }
 
     /** Advances simulated time, then runs one scheduler loop. */
     private static void step(double seconds) {
         SimHooks.stepTiming(seconds);
-        CommandScheduler.getInstance().run();
+        Scheduler.getDefault().run();
     }
 
     private static void cancel(Command command) {
-        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Scheduler scheduler = Scheduler.getDefault();
         scheduler.cancel(command);
         scheduler.run();
     }

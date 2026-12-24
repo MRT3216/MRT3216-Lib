@@ -5,8 +5,6 @@
 
 package org.mrt3216.lib.drive;
 
-import static org.wpilib.units.Units.Volts;
-
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.CollisionDetector;
@@ -16,9 +14,8 @@ import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.SubsystemBase;
-import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
@@ -44,7 +41,7 @@ import org.wpilib.util.Alert;
  * through this code and give the same answers. Robot code builds one with the IO implementations
  * for real, sim or replay, then wires PathPlanner with {@code AutoSetup.configurePathPlanner}.
  */
-public class SwerveDrive extends SubsystemBase implements VisionConsumer {
+public class SwerveDrive implements Mechanism, VisionConsumer {
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
@@ -55,7 +52,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** Log-only: counts hits from the gyro's acceleration. Nothing reads it for control. */
     private final CollisionDetector collisionDetector = new CollisionDetector();
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
-    private final SysIdRoutine sysId;
     /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
     private static final Alert gyroDisconnectedAlert =
             new Alert(
@@ -142,15 +138,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         // Start odometry thread (does nothing if no real hardware registered)
         PhoenixOdometryThread.getInstance().start();
 
-        sysId =
-                new SysIdRoutine(
-                        new SysIdRoutine.Config(
-                                null,
-                                null,
-                                null,
-                                (state) -> Logger.recordOutput("Drive/SysIdState", state.toString())),
-                        new SysIdRoutine.Mechanism(
-                                (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
+        Scheduler.getDefault().addPeriodic(this::periodic);
     }
 
     /**
@@ -224,7 +212,10 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         Logger.recordOutput("Drive/ImuMount/AccelDirection", imuMountCheck.accelDirection());
     }
 
-    @Override
+    /**
+     * Reads the hardware and updates odometry. Commands v3 has no {@code periodic()} on a mechanism,
+     * so the constructor registers this with the scheduler, which runs it before buttons and commands.
+     */
     public void periodic() {
         // Outside the odometry lock: a slow CAN status read must not delay odometry sampling.
         canBusIO.updateInputs(canBusInputs);
@@ -315,6 +306,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
      * @param velocities robot-relative velocities in meters/sec and radians/sec
      */
     public void runVelocity(ChassisVelocities velocities) {
+        if (stoppedWhileDisabled()) {
+            return;
+        }
         ChassisVelocities discrete = velocities.discretize(0.02);
         SwerveModuleVelocity[] setpoints =
                 SwerveDriveKinematics.desaturateWheelVelocities(
@@ -334,10 +328,28 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Runs the drive in a straight line with the given open-loop output. */
     public void runCharacterization(double output) {
+        if (stoppedWhileDisabled()) {
+            return;
+        }
         commandedRobotVelocities = null;
         for (Module module : modules) {
             module.runCharacterization(output);
         }
+    }
+
+    /**
+     * TRIAL, alpha 7 only: v3 commands keep running while the robot is disabled there
+     * (allwpilib#9481), so the drive itself refuses to move. Alpha 8's scheduler does this.
+     */
+    private boolean stoppedWhileDisabled() {
+        if (!RobotState.isDisabled()) {
+            return false;
+        }
+        commandedRobotVelocities = null;
+        for (Module module : modules) {
+            module.stop();
+        }
+        return true;
     }
 
     /** Stops the drive. */
@@ -357,16 +369,6 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         }
         kinematics.resetHeadings(headings);
         stop();
-    }
-
-    /** Quasistatic SysId test in the given direction. */
-    public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.quasistatic(direction));
-    }
-
-    /** Dynamic SysId test in the given direction. */
-    public Command sysIdDynamic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.dynamic(direction));
     }
 
     /** Measured module velocities (angle and wheel speed). */

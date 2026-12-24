@@ -10,9 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.wpilib.command2.Command;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.system.DCMotor;
 
@@ -36,10 +38,18 @@ class BenchMechanismTest {
                 TOLERANCE);
     }
 
-    /** One robot loop: subsystem periodic first, then the command. */
-    private static void loop(BenchMechanism mechanism, Command command) {
-        mechanism.periodic();
-        command.execute();
+    /** One robot loop: every mechanism's periodic first, then the commands. */
+    private static void loop() {
+        Scheduler.getDefault().run();
+    }
+
+    private static boolean isRunning(Command command) {
+        return Scheduler.getDefault().isScheduledOrRunning(command);
+    }
+
+    @AfterEach
+    void cancelAll() {
+        Scheduler.getDefault().cancelAll();
     }
 
     @Test
@@ -54,21 +64,18 @@ class BenchMechanismTest {
     void goToCommandDrivesToTheSetpointAndFinishes() {
         BenchMechanism mechanism = simMechanism();
         Command command = mechanism.goToCommand(2.0);
-        command.initialize();
+        Scheduler.getDefault().schedule(command);
         int loops = 0;
         while (loops < LOOPS) {
-            loop(mechanism, command);
+            loop();
             loops++;
-            if (command.isFinished()) {
+            if (!isRunning(command)) {
                 break;
             }
         }
 
-        assertTrue(command.isFinished(), "did not reach the setpoint in " + LOOPS + " loops");
+        assertFalse(isRunning(command), "did not reach the setpoint in " + LOOPS + " loops");
         assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
-        assertTrue(mechanism.atSetpoint());
-
-        command.end(false);
         assertTrue(Double.isNaN(mechanism.getGoalRotations()));
     }
 
@@ -76,14 +83,14 @@ class BenchMechanismTest {
     void interruptedCommandStopsTheMotor() {
         BenchMechanism mechanism = simMechanism();
         Command command = mechanism.runVoltsCommand(6.0);
-        command.initialize();
+        Scheduler.getDefault().schedule(command);
         for (int i = 0; i < 10; i++) {
-            loop(mechanism, command);
+            loop();
         }
         double spinning = mechanism.getPositionRotations();
         assertTrue(spinning > 0.0);
 
-        command.end(true);
+        Scheduler.getDefault().cancel(command);
         // Coasting stops at 0 V; after a few loops the position barely changes.
         for (int i = 0; i < 100; i++) {
             mechanism.periodic();
@@ -105,12 +112,11 @@ class BenchMechanismTest {
     void stoppingClearsAtSetpointImmediately() {
         BenchMechanism mechanism = simMechanism();
         Command command = mechanism.goToCommand(0.0);
-        command.initialize();
+        Scheduler.getDefault().schedule(command);
         for (int i = 0; i < 5; i++) {
-            loop(mechanism, command);
+            loop();
         }
-        assertTrue(mechanism.atSetpoint(), "already at zero");
-        command.end(true);
+        assertFalse(isRunning(command), "already at zero, so it finishes by itself");
         assertFalse(mechanism.atSetpoint());
     }
 
@@ -165,7 +171,8 @@ class BenchMechanismTest {
 
         @Override
         public void updateInputs(MotorInputs inputs) {
-            MotorInputsAutoLogged source = recorded.get(index++);
+            // v3 cannot unregister a mechanism, so later tests' loops still poll this one.
+            MotorInputsAutoLogged source = recorded.get(Math.min(index++, recorded.size() - 1));
             inputs.positionRotations = source.positionRotations;
             inputs.velocityRotationsPerSec = source.velocityRotationsPerSec;
             inputs.setpointRotations = source.setpointRotations;
@@ -181,12 +188,12 @@ class BenchMechanismTest {
         // Record: a sim run to a setpoint. Capture each loop's inputs and decisions.
         BenchMechanism live = simMechanism();
         Command command = live.goToCommand(2.0);
-        command.initialize();
+        Scheduler.getDefault().schedule(command);
         List<MotorInputsAutoLogged> recordedInputs = new ArrayList<>();
         List<Boolean> recordedAtSetpoint = new ArrayList<>();
         List<Double> recordedGoal = new ArrayList<>();
         for (int i = 0; i < 100; i++) {
-            loop(live, command);
+            loop();
             // BenchMechanism keeps its inputs private; the sim position is its public view of them.
             MotorInputsAutoLogged snapshot = new MotorInputsAutoLogged();
             snapshot.positionRotations = live.getPositionRotations();
@@ -194,15 +201,15 @@ class BenchMechanismTest {
             recordedAtSetpoint.add(live.atSetpoint());
             recordedGoal.add(live.getGoalRotations());
         }
-        assertTrue(recordedAtSetpoint.contains(true), "the recording should reach the setpoint");
+        assertFalse(isRunning(command), "the recording should reach the setpoint and finish");
 
         // Replay: a mechanism with no hardware, the same commands, only the recorded inputs.
         BenchMechanism replayed =
                 new BenchMechanism("Test/BenchReplay", owner -> new ReplayIO(recordedInputs), TOLERANCE);
         Command replayCommand = replayed.goToCommand(2.0);
-        replayCommand.initialize();
+        Scheduler.getDefault().schedule(replayCommand);
         for (int i = 0; i < 100; i++) {
-            loop(replayed, replayCommand);
+            loop();
             assertEquals(recordedAtSetpoint.get(i), replayed.atSetpoint(), "atSetpoint, loop " + i);
             assertEquals(recordedGoal.get(i), replayed.getGoalRotations(), "goal, loop " + i);
             assertEquals(

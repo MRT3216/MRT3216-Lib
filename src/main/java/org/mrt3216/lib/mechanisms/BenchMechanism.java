@@ -6,10 +6,9 @@ package org.mrt3216.lib.mechanisms;
 import java.util.function.Function;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.MatchSummary;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.Subsystem;
-import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
 
 /**
  * The reference mechanism: one motor behind a {@link MechanismIO}, used to bench-test the pattern
@@ -23,7 +22,7 @@ import org.wpilib.command2.SubsystemBase;
  *   <li>Outputs (what was asked for, the decision) are logged with {@code recordOutput}.
  * </ol>
  */
-public class BenchMechanism extends SubsystemBase {
+public class BenchMechanism implements Mechanism {
     private final String logName;
     private final MechanismIO io;
     private final double toleranceRotations;
@@ -40,13 +39,13 @@ public class BenchMechanism extends SubsystemBase {
      * @param toleranceRotations how close to the goal counts as at the setpoint
      */
     public BenchMechanism(
-            String logName, Function<Subsystem, MechanismIO> ioFactory, double toleranceRotations) {
+            String logName, Function<Mechanism, MechanismIO> ioFactory, double toleranceRotations) {
         this.logName = logName;
         this.io = ioFactory.apply(this);
         this.toleranceRotations = toleranceRotations;
+        Scheduler.getDefault().addPeriodic(this::periodic);
     }
 
-    @Override
     public void periodic() {
         io.updateInputs(inputs);
         Logger.processInputs(logName, inputs);
@@ -88,14 +87,22 @@ public class BenchMechanism extends SubsystemBase {
         if (Double.isNaN(rotations)) {
             throw new IllegalArgumentException("goToCommand needs a real position, not NaN");
         }
-        return Commands.run(() -> setGoal(rotations), this)
-                .until(() -> atSetpoint && goalRotations == rotations)
-                .finallyDo(interrupted -> stop());
+        return run(co -> {
+                    do {
+                        setGoal(rotations);
+                        co.yield();
+                    } while (!atSetpoint);
+                    stop();
+                })
+                .whenCanceled(this::stop)
+                .named(logName + " Go To " + rotations);
     }
 
     /** Runs open loop at a voltage until interrupted, then stops. */
     public Command runVoltsCommand(double volts) {
-        return Commands.run(() -> setVoltage(volts), this).finallyDo(interrupted -> stop());
+        return runRepeatedly(() -> setVoltage(volts))
+                .whenCanceled(this::stop)
+                .named(logName + " Run " + volts + " V");
     }
 
     private void setGoal(double rotations) {

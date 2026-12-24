@@ -20,8 +20,9 @@ import org.mrt3216.lib.util.LoggedTunableNumber;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.MatchSummaryWriter;
 import org.mrt3216.lib.util.SystemLoadMonitor;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.SchedulerEvent;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.AllianceStationID;
@@ -145,7 +146,7 @@ public abstract class MrtRobot extends LoggedRobot {
         Map<String, Integer> commandCounts = new HashMap<>();
         BiConsumer<Command, Boolean> logCommand =
                 (Command command, Boolean active) -> {
-                    String name = command.getName();
+                    String name = command.name();
                     int count = commandCounts.getOrDefault(name, 0) + (active ? 1 : -1);
                     commandCounts.put(name, count);
                     Logger.recordOutput(
@@ -153,10 +154,20 @@ public abstract class MrtRobot extends LoggedRobot {
                             active);
                     Logger.recordOutput("CommandsAll/" + name, count > 0);
                 };
-        CommandScheduler.getInstance().onCommandInitialize(command -> logCommand.accept(command, true));
-        CommandScheduler.getInstance().onCommandFinish(command -> logCommand.accept(command, false));
-        CommandScheduler.getInstance()
-                .onCommandInterrupt(command -> logCommand.accept(command, false));
+        Scheduler.getDefault()
+                .addEventListener(
+                        event -> {
+                            switch (event) {
+                                case SchedulerEvent.Scheduled e -> logCommand.accept(e.command(), true);
+                                case SchedulerEvent.Completed e -> logCommand.accept(e.command(), false);
+                                case SchedulerEvent.CompletedWithError e -> logCommand.accept(e.command(), false);
+                                case SchedulerEvent.Canceled e -> logCommand.accept(e.command(), false);
+                                // An interrupted command is also canceled; mounted and yielded are every loop.
+                                case SchedulerEvent.Interrupted e -> {}
+                                case SchedulerEvent.Mounted e -> {}
+                                case SchedulerEvent.Yielded e -> {}
+                            }
+                        });
     }
 
     @Override
@@ -165,8 +176,8 @@ public abstract class MrtRobot extends LoggedRobot {
         LoggedTracer.reset();
         // Before any subsystem reports, so a new match's first sample is not cleared by the reset.
         readSummaryInputs();
-        // Runs the scheduler: polls buttons, runs commands and calls every subsystem's periodic().
-        CommandScheduler.getInstance().run();
+        // Runs the scheduler: polls buttons, runs commands and calls every mechanism's periodic().
+        Scheduler.getDefault().run();
         LoggedTracer.record("Commands");
         body.periodic();
         LoggedTracer.record("RobotContainer");
@@ -237,11 +248,26 @@ public abstract class MrtRobot extends LoggedRobot {
         lowBatteryAlert.set(lowBattery.update(enabled, voltage, disabledTimer.get()));
     }
 
+    /**
+     * TRIAL, alpha 7 only: v3 does not cancel commands when the robot is disabled there
+     * (allwpilib#9481). Cancel on the way in, and again on the way out so nothing that started while
+     * disabled is still running at enable.
+     */
+    @Override
+    public void disabledInit() {
+        Scheduler.getDefault().cancelAll();
+    }
+
+    @Override
+    public void disabledExit() {
+        Scheduler.getDefault().cancelAll();
+    }
+
     @Override
     public void autonomousInit() {
         autonomousCommand = body.getAutonomousCommand();
         if (autonomousCommand != null) {
-            CommandScheduler.getInstance().schedule(autonomousCommand);
+            Scheduler.getDefault().schedule(autonomousCommand);
         }
     }
 
@@ -249,14 +275,14 @@ public abstract class MrtRobot extends LoggedRobot {
     public void teleopInit() {
         // Stop the auto when teleop starts.
         if (autonomousCommand != null) {
-            autonomousCommand.cancel();
+            Scheduler.getDefault().cancel(autonomousCommand);
         }
     }
 
     /** Utility mode (was Test mode before 2027). */
     @Override
     public void utilityInit() {
-        CommandScheduler.getInstance().cancelAll();
+        Scheduler.getDefault().cancelAll();
     }
 
     @Override

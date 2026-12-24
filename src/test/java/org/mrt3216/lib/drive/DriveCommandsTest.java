@@ -11,8 +11,8 @@ import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.junit.jupiter.api.Test;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
@@ -74,7 +74,7 @@ class DriveCommandsTest {
 
     /** Runs two scheduler cycles of the command with the robot enabled, then cancels it. */
     private static void runOnce(Command command) {
-        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Scheduler scheduler = Scheduler.getDefault();
         DriverStationSim.setEnabled(true);
         DriverStationSim.notifyNewData();
         scheduler.schedule(command);

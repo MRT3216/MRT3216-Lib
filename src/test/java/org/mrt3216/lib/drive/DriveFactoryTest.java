@@ -18,10 +18,10 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.robot.RobotMode;
-import org.wpilib.command2.CommandScheduler;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.system.DCMotor;
+import org.wpilib.simulation.DriverStationSim;
 
 /**
  * Which IO the factory picks per mode, and that {@code create} builds a drive in sim and replay. The
@@ -102,20 +102,16 @@ class DriveFactoryTest {
         SwerveConfig config = config();
         RecordingParts parts = new RecordingParts();
         SwerveDrive drive = DriveFactory.build(config, parts);
-        try {
-            assertEquals(1, parts.gyroConfigs.size());
-            assertSame(config, parts.gyroConfigs.get(0));
-            assertEquals(1, parts.canBusConfigs.size());
-            assertSame(config, parts.canBusConfigs.get(0));
-            assertEquals(4, parts.moduleConstants.size());
-            assertSame(config.frontLeft(), parts.moduleConstants.get(0));
-            assertSame(config.frontRight(), parts.moduleConstants.get(1));
-            assertSame(config.backLeft(), parts.moduleConstants.get(2));
-            assertSame(config.backRight(), parts.moduleConstants.get(3));
-            parts.moduleConfigs.forEach(c -> assertSame(config, c));
-        } finally {
-            CommandScheduler.getInstance().unregisterSubsystem(drive);
-        }
+        assertEquals(1, parts.gyroConfigs.size());
+        assertSame(config, parts.gyroConfigs.get(0));
+        assertEquals(1, parts.canBusConfigs.size());
+        assertSame(config, parts.canBusConfigs.get(0));
+        assertEquals(4, parts.moduleConstants.size());
+        assertSame(config.frontLeft(), parts.moduleConstants.get(0));
+        assertSame(config.frontRight(), parts.moduleConstants.get(1));
+        assertSame(config.backLeft(), parts.moduleConstants.get(2));
+        assertSame(config.backRight(), parts.moduleConstants.get(3));
+        parts.moduleConfigs.forEach(c -> assertSame(config, c));
     }
 
     @Test
@@ -168,6 +164,9 @@ class DriveFactoryTest {
             // Replay needs no steer motor model: it is ignored outside sim.
             SwerveDrive drive =
                     DriveFactory.create(mode, config(), mode == RobotMode.SIM ? MOTOR : null);
+            // The drive refuses to move while disabled (see SwerveDrive.stoppedWhileDisabled).
+            DriverStationSim.setEnabled(true);
+            DriverStationSim.notifyNewData();
             try {
                 for (int i = 0; i < 25; i++) {
                     drive.runVelocity(new ChassisVelocities(1.0, 0.0, 0.0));
@@ -180,7 +179,8 @@ class DriveFactoryTest {
                     assertEquals(0.0, travelled, 1e-9);
                 }
             } finally {
-                CommandScheduler.getInstance().unregisterSubsystem(drive);
+                DriverStationSim.setEnabled(false);
+                DriverStationSim.notifyNewData();
             }
         }
     }

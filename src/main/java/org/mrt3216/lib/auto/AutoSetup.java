@@ -3,57 +3,48 @@
 
 package org.mrt3216.lib.auto;
 
-import com.pathplanner.lib.auto.AutoBuilder;
-import com.pathplanner.lib.commands.FollowPathCommand;
-import com.pathplanner.lib.commands.PathfindingCommand;
-import com.pathplanner.lib.controllers.PPHolonomicDriveController;
-import com.pathplanner.lib.pathfinding.Pathfinding;
-import com.pathplanner.lib.util.PathPlannerLogging;
+import bline.commands.FollowPath;
+import bline.following.DriveType;
 import org.littletonrobotics.junction.Logger;
-import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
-import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.mrt3216.lib.util.AllianceFlipUtil;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.controller.PIDController;
 
-/** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
+/**
+ * One-call BLine setup for a {@link SwerveDrive}. TRIAL: replaces the PathPlanner setup, because
+ * official PathPlannerLib only supports Commands v2.
+ */
 public final class AutoSetup {
     private AutoSetup() {}
 
     /**
-     * Configures PathPlanner's AutoBuilder, the logged pathfinder, path logging, and schedules the
-     * warmup commands so the first auto does not stall on class loading. Call once, after the drive
-     * is built and before any {@code NamedCommands} are used.
+     * Builds the path follower factory for this drive and sends BLine's signals to the log. Call
+     * once, then {@code paths.build(new Path("name"))} for each {@code deploy/autos/paths} file.
+     *
+     * @param translationKp distance left to go (m) to speed (m/s)
+     * @param rotationKp heading error (rad) to turn rate (rad/s)
+     * @param crossTrackKp distance off the line (m) to speed back toward it (m/s)
      */
-    public static void configurePathPlanner(SwerveDrive drive) {
-        SwerveConfig config = drive.getConfig();
-        AutoBuilder.configure(
-                drive::getPose,
-                drive::setPose,
-                drive::getChassisVelocities,
-                drive::runVelocity,
-                new PPHolonomicDriveController(
-                        config.pathTranslationPid(), config.pathRotationPid()),
-                config.pathPlannerConfig(),
-                AllianceFlipUtil::shouldFlip,
-                drive);
-        Pathfinding.setPathfinder(new LocalADStarAK());
-        PathPlannerLogging.setLogActivePathCallback(
-                activePath -> Logger.recordOutput("Odometry/Trajectory", activePath.toArray(new Pose2d[0])));
-        PathPlannerLogging.setLogTargetPoseCallback(
-                targetPose -> Logger.recordOutput("Odometry/TrajectorySetpoint", targetPose));
-
-        CommandScheduler.getInstance()
-                .schedule(FollowPathCommand.warmupCommand(), PathfindingCommand.warmupCommand());
-    }
-
-    /**
-     * Builds the auto chooser from every PathPlanner auto in {@code deploy/pathplanner/autos},
-     * published and logged under {@code key}. Add test routines with {@code chooser.add(...)}.
-     */
-    public static LoggedNetworkChooser<Command> buildAutoChooser(String key) {
-        return new LoggedNetworkChooser<>(key, AutoBuilder.buildAutoChooser());
+    public static FollowPath.Builder configureBLine(
+            SwerveDrive drive, double translationKp, double rotationKp, double crossTrackKp) {
+        FollowPath.setPoseLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        FollowPath.setTranslationListLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        FollowPath.setBooleanLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        FollowPath.setDoubleLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        return new FollowPath.Builder(
+                        DriveType.SWERVE,
+                        drive,
+                        drive::getPose,
+                        drive::setPose,
+                        drive::getChassisVelocities,
+                        drive::runVelocity,
+                        new PIDController(translationKp, 0.0, 0.0),
+                        new PIDController(rotationKp, 0.0, 0.0),
+                        new PIDController(crossTrackKp, 0.0, 0.0))
+                .withShouldFlip(AllianceFlipUtil::shouldFlip);
     }
 }
