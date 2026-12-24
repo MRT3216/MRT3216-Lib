@@ -169,8 +169,15 @@ public final class PhoenixOdometryThread extends Thread {
 
     /** Whether a signal's last read worked and is recent. A dead device's value just freezes. */
     static boolean isArriving(BaseStatusSignal signal) {
-        return signal.getStatus().isOK()
-                && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
+        return isArriving(signal, MAX_POSITION_AGE_SECS);
+    }
+
+    /**
+     * The same with another age limit. The status alone is not enough: Phoenix keeps it OK for some
+     * tenths of a second after the last frame.
+     */
+    static boolean isArriving(BaseStatusSignal signal, double maxAgeSecs) {
+        return signal.getStatus().isOK() && signal.getTimestamp().getLatency() <= maxAgeSecs;
     }
 
     private static boolean allArriving(BaseStatusSignal[] signals) {

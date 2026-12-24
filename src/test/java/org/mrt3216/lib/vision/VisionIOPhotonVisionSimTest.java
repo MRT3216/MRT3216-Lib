@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.vision;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -19,6 +20,7 @@ import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.simulation.SimHooks;
 
 class VisionIOPhotonVisionSimTest {
@@ -39,7 +41,10 @@ class VisionIOPhotonVisionSimTest {
                                 new FieldTag(1, new Pose3d(4.0, 3.5, 0.0, tagFacingCamera)),
                                 new FieldTag(2, new Pose3d(4.0, 4.5, 0.0, tagFacingCamera))));
         var robotPose = new Pose2d(2.0, 4.0, Rotation2d.ZERO);
-        var config = new CameraConfig("mrt-photon-smoke-test", Transform3d.ZERO);
+        var config = new CameraConfig(
+                        "mrt-photon-smoke-test",
+                        // Above the tags, so their pitch is not zero.
+                        new Transform3d(new Translation3d(0.0, 0.0, 0.4), Rotation3d.ZERO));
         var inputs = new VisionIOInputs();
 
         SimHooks.pauseTiming();
@@ -52,6 +57,7 @@ class VisionIOPhotonVisionSimTest {
                     camera.updateInputs(inputs);
                     if (Arrays.stream(inputs.frames).anyMatch(VisionIO.FrameObservation::hasMultitag)) {
                         assertTagMapCheckReadsTheRealSolve(field, inputs);
+                        assertInjectorReadsTargetsLikePhotonVision(inputs);
                         return;
                     }
                     // Let the NetworkTables worker deliver results while robot time is paused.
@@ -92,5 +98,19 @@ class VisionIOPhotonVisionSimTest {
             assertTrue(TagMapCheck.sample(moved, frame, tag).orElseThrow().wrong());
         }
         assertTrue(checked >= 2, "only " + checked + " tags checked");
+    }
+
+    /** The injector works out an older frame's target from its first tag: same tag, same angles. */
+    private static void assertInjectorReadsTargetsLikePhotonVision(VisionIOInputs inputs) {
+        int newest = inputs.frames.length - 1;
+        var best =
+                Arrays.stream(inputs.tags).filter(tag -> tag.frameIndex() == newest).findFirst().orElseThrow();
+        var expected = inputs.latestTargetObservation;
+        var actual = VisionFaultInjector.targetAt(best.bestCameraToTarget().getTranslation());
+        assertTrue(inputs.hasTarget);
+        assertTrue(Math.abs(expected.tx().getDegrees()) > 5.0, "to one side: " + expected);
+        assertTrue(expected.ty().getDegrees() < -5.0, "below the camera: " + expected);
+        assertEquals(expected.tx().getDegrees(), actual.tx().getDegrees(), 1.0);
+        assertEquals(expected.ty().getDegrees(), actual.ty().getDegrees(), 1.0);
     }
 }
