@@ -931,6 +931,7 @@ class BenchMechanismTest {
         mechanism.setHome(0.5);
         io.connected = false; // the position it shows is its last known one
         mechanism.periodic();
+        assertEquals(0.5, mechanism.getPositionRotations(), TOLERANCE, "it does show the home position");
         assertTrue(mechanism.positionLost());
     }
 

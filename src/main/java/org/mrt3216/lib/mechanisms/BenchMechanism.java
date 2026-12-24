@@ -121,9 +121,7 @@ public class BenchMechanism extends SubsystemBase {
         if (inputs.resetOccurred) {
             // Not only the goal: a group would go on to its next step without the mechanism.
             stop();
-            if (isHoming()) {
-                failHoming(); // the motor forgot the new position again, or never got it
-            }
+            failHoming(); // a home position on its way is forgotten again, or never arrived
         }
         checkHoming();
         if (!inputs.connected && !Double.isNaN(goalRotations)) {
