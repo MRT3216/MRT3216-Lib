@@ -130,13 +130,54 @@ class VisionFaultInjectorTest {
     @Test
     void disconnectedCameraSendsNothingAndReportsNotConnected() {
         VisionFaultInjector faults = new VisionFaultInjector().setDisconnected(true);
-        VisionIOInputs in = inputs(1.0);
+        VisionIOInputs in = withTarget(inputs(1.0), 12.0);
         faults.apply(in);
         assertFalse(in.connected);
+        assertFalse(in.hasTarget);
+        assertEquals(0.0, in.latestTargetObservation.tx().getDegrees(), 0.0);
         assertEquals(0, in.frames.length);
         assertEquals(0, in.tags.length);
         faults.clear();
         assertFalse(faults.isActive());
+    }
+
+    private static VisionIOInputs withTarget(VisionIOInputs in, double yawDeg) {
+        in.hasTarget = true;
+        in.latestTargetObservation =
+                new VisionIO.TargetObservation(Rotation2d.fromDegrees(yawDeg), Rotation2d.ZERO);
+        return in;
+    }
+
+    /** As with a real camera that stalls: the last target seen, until it is too old to aim with. */
+    @Test
+    void aDropoutKeepsTheLastTargetBrieflyThenClearsIt() {
+        VisionFaultInjector faults = new VisionFaultInjector();
+        faults.apply(withTarget(inputs(1.0), 5.0));
+        faults.setDropRate(1.0);
+
+        VisionIOInputs in = withTarget(inputs(1.1), 9.0); // the 9 degrees are in the dropped frame
+        faults.apply(in);
+        assertTrue(in.hasTarget);
+        assertEquals(5.0, in.latestTargetObservation.tx().getDegrees(), 1e-9);
+
+        in = withTarget(inputs(1.3), 9.0);
+        faults.apply(in);
+        assertTrue(in.connected);
+        assertFalse(in.hasTarget);
+        assertEquals(0.0, in.latestTargetObservation.tx().getDegrees(), 0.0);
+
+        faults.clear();
+        in = withTarget(inputs(1.4), 7.0);
+        faults.apply(in);
+        assertTrue(in.hasTarget);
+        assertEquals(7.0, in.latestTargetObservation.tx().getDegrees(), 1e-9);
+    }
+
+    @Test
+    void aCameraWhoseFramesNeverArrivedHasNoTarget() {
+        VisionIOInputs in = withTarget(inputs(1.0), 9.0);
+        new VisionFaultInjector().setDropRate(1.0).apply(in);
+        assertFalse(in.hasTarget);
     }
 
     @Test

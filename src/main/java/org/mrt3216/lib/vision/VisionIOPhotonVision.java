@@ -70,12 +70,7 @@ public class VisionIOPhotonVision implements VisionIO {
             }
         } catch (RuntimeException e) {
             lastErrorTime = now;
-            String error = e.getMessage() == null ? e.toString() : e.getMessage();
-            if (!error.equals(lastError)) {
-                DriverStationErrors.reportError(
-                        "Camera " + camera.getName() + " is off: " + error, e.getStackTrace());
-            }
-            lastError = error;
+            keepError(e);
         }
         inputs.connected = false;
         inputs.error = lastError;
@@ -83,6 +78,27 @@ public class VisionIOPhotonVision implements VisionIO {
         inputs.frames = new FrameObservation[0];
         inputs.tags = new TagObservation[0];
         inputs.robotPoses = new RobotPoseObservation[0];
+    }
+
+    /**
+     * Keeps the error that says what is wrong, and reports it once. A coprocessor on another version
+     * also causes decode errors between PhotonLib's version checks. Their text can change with every
+     * message, so the first error stays until the camera is back, and only a version error replaces
+     * it.
+     */
+    private void keepError(RuntimeException e) {
+        String error = e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage();
+        boolean isVersionError = e instanceof UnsupportedOperationException;
+        if (error.equals(lastError) || !(lastError.isEmpty() || isVersionError)) {
+            return;
+        }
+        lastError = error;
+        reportError("Camera " + camera.getName() + " is off: " + error, e.getStackTrace());
+    }
+
+    /** Sends an error to the Driver Station; a test can override it. */
+    void reportError(String text, StackTraceElement[] stackTrace) {
+        DriverStationErrors.reportError(text, stackTrace);
     }
 
     private static void clearTarget(VisionIOInputs inputs) {

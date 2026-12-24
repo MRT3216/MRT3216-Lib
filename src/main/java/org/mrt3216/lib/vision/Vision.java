@@ -87,7 +87,6 @@ public class Vision extends SubsystemBase {
     private static final Alert HEADING_MISMATCH_ALERT =
             new Alert("Vision/HeadingMismatch", "", Alert.Level.HIGH);
 
-
     private final LoggedTunableNumber kMultiTag;
     private final LoggedTunableNumber kSingleTag;
     private final LoggedTunableNumber kPrecise;
@@ -219,9 +218,19 @@ public class Vision extends SubsystemBase {
     /** The dashboard text for a camera that cannot be read, or empty when it can. */
     String cameraErrorText(int cameraIndex) {
         String error = inputs[cameraIndex].error;
-        return error.isEmpty()
+        return error == null || error.isEmpty()
                 ? ""
                 : "Vision camera " + cameras.get(cameraIndex).name() + " is off: " + error;
+    }
+
+    /** For tests. */
+    Alert errorAlert(int cameraIndex) {
+        return errorAlerts[cameraIndex];
+    }
+
+    /** For tests. */
+    Alert disconnectedAlert(int cameraIndex) {
+        return disconnectedAlerts[cameraIndex];
     }
 
     /** Whether a camera saw a tag in the latest loop. */
@@ -277,10 +286,12 @@ public class Vision extends SubsystemBase {
         for (int i = 0; i < io.length; i++) {
             CameraConfig camera = cameras.get(i);
             VisionIOInputsAutoLogged cameraInputs = inputs[i];
-            disconnectedAlerts[i].set(!cameraInputs.connected);
-            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Disconnected", !cameraInputs.connected);
             String errorText = cameraErrorText(i);
             boolean hasError = !errorText.isEmpty();
+            // One fault, one alert: a camera that is off because of an error is not unplugged.
+            boolean disconnected = !cameraInputs.connected && !hasError;
+            disconnectedAlerts[i].set(disconnected);
+            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Disconnected", disconnected);
             if (hasError) {
                 errorAlerts[i].setText(errorText);
             }
