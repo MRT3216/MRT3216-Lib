@@ -26,7 +26,10 @@ class SwerveDriveLoggingTest {
         "/RealOutputs/SwerveStates/Measured",
         "/RealOutputs/SwerveChassisVelocities/Measured",
         "/RealOutputs/SwerveChassisVelocities/CommandedField",
-        "/RealOutputs/Odometry/Robot"
+        "/RealOutputs/Odometry/Robot",
+        "/RealOutputs/Drive/OdometryGuard/Rejects",
+        "/RealOutputs/Drive/OdometryGuard/RejectCounts",
+        "/RealOutputs/Drive/OdometryGuard/Held"
     };
 
     /** Drive health inputs added for issue 34: supply current, temperature, faults, CAN bus. */
@@ -34,6 +37,7 @@ class SwerveDriveLoggingTest {
         "/Drive/Module0/DriveSupplyCurrentAmps",
         "/Drive/Module0/DriveTemperatureCelsius",
         "/Drive/Module0/DriveFaultField",
+        "/Drive/Module0/OdometryValid",
         "/Drive/Module3/TurnSupplyCurrentAmps",
         "/Drive/Module3/TurnTemperatureCelsius",
         "/Drive/Module3/TurnFaultField",
