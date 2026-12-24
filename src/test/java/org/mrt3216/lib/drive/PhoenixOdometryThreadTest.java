@@ -5,7 +5,6 @@ package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 
@@ -14,6 +13,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.TalonFX;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
@@ -60,7 +60,13 @@ class PhoenixOdometryThreadTest {
 
             double silentAge = silent.getTimestamp().getLatency();
             assertTrue(silentAge > 1.0, "the last device really went silent, age " + silentAge);
-            double age = PhoenixOdometryThread.averageFreshLatency(signals);
+            // 0 means that no signal was fresh, which a busy machine can cause for a moment.
+            double age = 0.0;
+            for (long end = System.nanoTime() + 2_000_000_000L; age == 0.0 && System.nanoTime() < end; ) {
+                BaseStatusSignal.waitForAll(2.0 / RATE_HZ, signals);
+                age = PhoenixOdometryThread.averageFreshLatency(signals);
+            }
+            assertTrue(age > 0.0, "the devices that still send did not count");
             assertTrue(
                     age <= PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS,
                     "samples were stamped " + age + " s in the past");
@@ -157,26 +163,56 @@ class PhoenixOdometryThreadTest {
     }
 
     @Test
+    void theAverageLeavesOutOldAndFailedReads() {
+        boolean[] statusOk = {true, true, false, true, true};
+        double[] ages = {0.004, 0.5, 0.012, 0.010, Double.NaN};
+        assertEquals(0.007, PhoenixOdometryThread.averageFreshLatency(statusOk, ages), 1e-12);
+    }
+
+    @Test
+    void theAverageIsZeroWhenNothingIsFresh() {
+        boolean[] statusOk = {true, false};
+        double[] ages = {0.5, 0.004};
+        assertEquals(0.0, PhoenixOdometryThread.averageFreshLatency(statusOk, ages));
+        assertEquals(0.0, PhoenixOdometryThread.averageFreshLatency(new boolean[0], new double[0]));
+    }
+
+    /**
+     * The first signal reads fine and the second one throws. The good value of that sample must go
+     * too: kept, it would pair every later reading with one from another moment.
+     */
+    @Test
     void aReadThatThrowsSkipsOneSampleAndTheThreadGoesOn() throws InterruptedException {
         PhoenixOdometryThread thread = PhoenixOdometryThread.getInstance();
-        AtomicInteger reads = new AtomicInteger();
-        Queue<Double> values =
+        AtomicInteger goodReads = new AtomicInteger();
+        AtomicInteger faultyReads = new AtomicInteger();
+        // Both return the number of the read, so values of one sample are equal.
+        Queue<Double> goodValues = thread.registerSignal(() -> goodReads.getAndIncrement());
+        Queue<Double> faultyValues =
                 thread.registerSignal(
                         () -> {
-                            if (reads.getAndIncrement() == 0) {
+                            int read = faultyReads.getAndIncrement();
+                            if (read == 0) {
                                 throw new IllegalStateException("simulated read error");
                             }
-                            return 1.0;
+                            return read;
                         });
         Queue<Double> timestamps = thread.makeTimestampQueue();
         thread.start();
 
         long deadline = System.nanoTime() + 3_000_000_000L;
-        while (timestamps.isEmpty() && System.nanoTime() < deadline) {
+        while (faultyReads.get() < 5 && System.nanoTime() < deadline) {
             Thread.sleep(5);
         }
-        assertNotNull(timestamps.peek(), "no sample after the error");
-        assertNotNull(values.peek());
         assertTrue(thread.isAlive());
+        PhoenixOdometryThread.ODOMETRY_LOCK.lock();
+        try {
+            assertFalse(timestamps.isEmpty(), "no sample after the error");
+            assertEquals(List.copyOf(faultyValues), List.copyOf(goodValues), "samples do not match");
+            assertEquals(timestamps.size(), goodValues.size());
+            assertEquals(1.0, goodValues.peek(), "the sample with the error was kept");
+        } finally {
+            PhoenixOdometryThread.ODOMETRY_LOCK.unlock();
+        }
     }
 }

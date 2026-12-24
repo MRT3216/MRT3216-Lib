@@ -181,12 +181,22 @@ public final class PhoenixOdometryThread extends Thread {
      * @return 0 when no signal is fresh
      */
     static double averageFreshLatency(BaseStatusSignal... signals) {
+        boolean[] statusOk = new boolean[signals.length];
+        double[] latencySecs = new double[signals.length];
+        for (int i = 0; i < signals.length; i++) {
+            statusOk[i] = signals[i].getStatus().isOK();
+            latencySecs[i] = signals[i].getTimestamp().getLatency();
+        }
+        return averageFreshLatency(statusOk, latencySecs);
+    }
+
+    /** The same from plain numbers: for each signal, whether its last read worked, and its age. */
+    static double averageFreshLatency(boolean[] statusOk, double[] latencySecs) {
         double total = 0.0;
         int fresh = 0;
-        for (BaseStatusSignal signal : signals) {
-            double latency = signal.getTimestamp().getLatency();
-            if (isFresh(signal.getStatus().isOK(), latency)) {
-                total += latency;
+        for (int i = 0; i < latencySecs.length; i++) {
+            if (isFresh(statusOk[i], latencySecs[i])) {
+                total += latencySecs[i];
                 fresh++;
             }
         }
