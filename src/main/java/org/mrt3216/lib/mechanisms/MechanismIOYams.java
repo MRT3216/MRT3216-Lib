@@ -7,11 +7,16 @@ import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.RotationsPerSecond;
 import static org.wpilib.units.Units.Volts;
 
+import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
+import java.util.function.DoublePredicate;
+import java.util.function.DoubleSupplier;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.filter.Debouncer;
+import org.wpilib.units.measure.Angle;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
 
@@ -27,17 +32,21 @@ public class MechanismIOYams implements MechanismIO {
     private final SmartMotorController motor;
     private final BooleanSupplier connected;
     private final BooleanSupplier resetOccurred;
+    private final DoublePredicate writePosition;
+    private final DoubleSupplier positionTime;
 
     /** Rides out a short CAN hiccup, like the drive modules. */
     private final Debouncer connectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
 
     private boolean resetBaselineTaken = false;
+    private double confirmedResetRotations = Double.NaN;
+    private double lastPositionTime = Double.NaN;
 
     /**
-     * For a TalonFX, the motor's connection and reboots are read too. For any other motor controller
-     * they are not known: it always counts as connected and never as rebooted. Use the other
-     * constructor to supply them.
+     * For a TalonFX, the motor's connection, reboots and position resets are read too. For any other
+     * motor controller they are not known: it always counts as connected and never as rebooted, and
+     * {@link BenchMechanism#setHome} is never confirmed. Use the full constructor to supply them.
      *
      * @param mechanism the YAMS mechanism to drive; its motor controller is read for the logged inputs
      */
@@ -49,7 +58,10 @@ public class MechanismIOYams implements MechanismIO {
         this(
                 mechanism,
                 () -> talon.map(TalonFX::isConnected).orElse(true),
-                () -> talon.map(TalonFX::hasResetOccurred).orElse(false));
+                () -> talon.map(TalonFX::hasResetOccurred).orElse(false),
+                // YAMS makes the TalonFX count in mechanism rotations, so they need no conversion.
+                rotations -> talon.map(motor -> tookIt(motor.setPosition(rotations))).orElse(false),
+                talon.map(MechanismIOYams::positionTime).orElse(() -> Double.NaN));
     }
 
     /**
@@ -57,13 +69,33 @@ public class MechanismIOYams implements MechanismIO {
      * @param connected whether the motor controller answers right now
      * @param resetOccurred whether the motor controller rebooted since the last call; the first
      *     answer is ignored, because it reports the boot itself
+     * @param writePosition writes a mechanism position, in rotations, to the motor controller and
+     *     says whether it answered that it took it. False when that cannot be known
+     * @param positionTime when the newest position arrived from the motor controller, seconds on any
+     *     clock that only goes up; NaN when that cannot be known
      */
     public MechanismIOYams(
-            SmartMechanism mechanism, BooleanSupplier connected, BooleanSupplier resetOccurred) {
+            SmartMechanism mechanism,
+            BooleanSupplier connected,
+            BooleanSupplier resetOccurred,
+            DoublePredicate writePosition,
+            DoubleSupplier positionTime) {
         this.mechanism = mechanism;
         this.motor = mechanism.getMotorController();
         this.connected = connected;
         this.resetOccurred = resetOccurred;
+        this.writePosition = writePosition;
+        this.positionTime = positionTime;
+    }
+
+    /** Phoenix waits for the motor's answer; no answer in time is an error too. */
+    static boolean tookIt(StatusCode answer) {
+        return answer.isOK();
+    }
+
+    private static DoubleSupplier positionTime(TalonFX talon) {
+        StatusSignal<Angle> position = talon.getPosition(false).clone();
+        return () -> position.refresh(false).getTimestamp().getTime();
     }
 
     private static Optional<TalonFX> talonFX(SmartMechanism mechanism) {
@@ -76,6 +108,14 @@ public class MechanismIOYams implements MechanismIO {
     public void updateInputs(MotorInputs inputs) {
         boolean reset = resetOccurred.getAsBoolean() && resetBaselineTaken;
         resetBaselineTaken = true;
+        if (reset) {
+            confirmedResetRotations = Double.NaN; // whatever it took, it has forgotten
+        }
+        inputs.confirmedResetRotations = confirmedResetRotations;
+        // Read before the position itself, which is then at least this new.
+        double time = positionTime.getAsDouble();
+        inputs.positionFresh = time > lastPositionTime;
+        lastPositionTime = time;
         MotorInputs.update(inputs, motor, reset);
         inputs.connected = connectedDebounce.calculate(connected.getAsBoolean());
     }
@@ -107,7 +147,12 @@ public class MechanismIOYams implements MechanismIO {
 
     @Override
     public void resetPosition(double rotations) {
+        confirmedResetRotations = Double.NaN;
+        // YAMS also moves its simulation and a CANcoder, but does not say whether the motor took it.
         motor.setEncoderPosition(Rotations.of(rotations));
+        if (writePosition.test(rotations)) {
+            confirmedResetRotations = rotations;
+        }
     }
 
     @Override

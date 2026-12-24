@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.hardware.TalonFX;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
@@ -21,7 +22,7 @@ import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
 import yams.core.motorcontrollers.remote.TalonFXWrapper;
 
-/** {@link MechanismIOYams} passes on whether the motor answers and when it rebooted (issue #120). */
+/** {@link MechanismIOYams} passes on what the motor itself says about its state (issue #120). */
 class MechanismIOYamsTest {
     /** The least a YAMS mechanism can be: a motor controller. */
     private static final class BareMechanism extends SmartMechanism {
@@ -70,7 +71,7 @@ class MechanismIOYamsTest {
     @Test
     void aRebootIsReportedOnceAndTheBootItselfIsNot() {
         boolean[] reset = {true};
-        MechanismIOYams io = new MechanismIOYams(mechanism(50), () -> true, () -> reset[0]);
+        MechanismIOYams io = new MechanismIOYams(mechanism(50), () -> true, () -> reset[0], r -> true, () -> 0.0);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         io.updateInputs(inputs);
         assertFalse(inputs.resetOccurred, "the first answer is the boot");
@@ -86,7 +87,7 @@ class MechanismIOYamsTest {
     @Test
     void aMotorThatStaysSilentIsDisconnectedAndAShortHiccupIsNot() throws InterruptedException {
         boolean[] answers = {true};
-        MechanismIOYams io = new MechanismIOYams(mechanism(51), () -> answers[0], () -> false);
+        MechanismIOYams io = new MechanismIOYams(mechanism(51), () -> answers[0], () -> false, r -> true, () -> 0.0);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         io.updateInputs(inputs);
         assertTrue(inputs.connected);
@@ -102,7 +103,7 @@ class MechanismIOYamsTest {
     /** The whole way to a TalonFX and back: homing is confirmed by what the motor itself reports. */
     @Test
     void homingIsConfirmedByTheTalonFX() throws InterruptedException {
-        MechanismIOYams io = new MechanismIOYams(mechanism(54), () -> true, () -> false);
+        MechanismIOYams io = new MechanismIOYams(mechanism(54));
         BenchMechanism mechanism = new BenchMechanism("Test/YamsHoming", owner -> io, 0.02);
         try {
             mechanism.periodic();
@@ -118,6 +119,101 @@ class MechanismIOYamsTest {
         }
     }
 
+    @Test
+    void aResetCountsOnlyOnceTheMotorSaysItTookThatOne() {
+        boolean[] reset = {false};
+        boolean[] takes = {true};
+        double[] written = {Double.NaN};
+        MechanismIOYams io =
+                new MechanismIOYams(
+                        mechanism(55),
+                        () -> true,
+                        () -> reset[0],
+                        rotations -> {
+                            written[0] = rotations;
+                            return takes[0];
+                        },
+                        () -> 0.0);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        assertTrue(Double.isNaN(inputs.confirmedResetRotations), "nothing was reset yet");
+
+        for (double home : new double[] {3.0, -1.5}) {
+            takes[0] = true;
+            io.resetPosition(home);
+            assertEquals(home, written[0]);
+            io.updateInputs(inputs);
+            assertEquals(home, inputs.confirmedResetRotations);
+
+            // The same position again, refused: the yes to the earlier one is not a yes to this one.
+            takes[0] = false;
+            io.resetPosition(home);
+            io.updateInputs(inputs);
+            assertTrue(Double.isNaN(inputs.confirmedResetRotations));
+        }
+
+        takes[0] = true;
+        io.resetPosition(3.0);
+        reset[0] = true;
+        io.updateInputs(inputs);
+        assertTrue(inputs.resetOccurred);
+        assertTrue(Double.isNaN(inputs.confirmedResetRotations), "a rebooted motor has forgotten it");
+        reset[0] = false;
+        io.updateInputs(inputs);
+        assertTrue(Double.isNaN(inputs.confirmedResetRotations));
+    }
+
+    @Test
+    void aPositionIsNewOnlyWhenOneArrivedSinceTheLastLoop() {
+        double[] time = {5.0};
+        MechanismIOYams io =
+                new MechanismIOYams(mechanism(56), () -> true, () -> false, r -> true, () -> time[0]);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh, "the first one could be of any age");
+        double[] times = {5.02, 5.02, 5.0, 5.01, Double.NaN, 5.04, 5.06};
+        boolean[] fresh = {true, false, false, true, false, false, true};
+        for (int i = 0; i < times.length; i++) {
+            time[0] = times[i];
+            io.updateInputs(inputs);
+            assertEquals(fresh[i], inputs.positionFresh, "loop " + i);
+        }
+    }
+
+    /** A TalonFX that no longer sends its position: the last one is still there to read. */
+    @Test
+    void aTalonFXsPositionIsNewOnlyWhileItSendsIt() throws InterruptedException {
+        SmartMechanism mechanism = mechanism(57);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        for (int i = 0; i < 5; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionFresh, "loop " + i);
+        }
+
+        SimulatedMotors.setRate(talon.getPosition(), 0.0);
+        Thread.sleep(200);
+        io.updateInputs(inputs); // what was still on its way
+        for (int i = 0; i < 5; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+            assertFalse(inputs.positionFresh, "loop " + i);
+        }
+    }
+
+    /** The simulated TalonFX always answers, so what counts as a yes is checked by itself. */
+    @Test
+    void onlyAnAnswerWithoutAnErrorMeansTheTalonFXTookTheReset() {
+        assertTrue(MechanismIOYams.tookIt(StatusCode.OK));
+        for (StatusCode bad :
+                new StatusCode[] {StatusCode.RxTimeout, StatusCode.TxFailed, StatusCode.StatusCodeNotInitialized}) {
+            assertFalse(MechanismIOYams.tookIt(bad), bad.toString());
+        }
+    }
+
     /** Nothing is known about it, so it must not look unplugged or rebooted, or it could never move. */
     @Test
     void aMotorThatIsNotATalonFXCountsAsConnected() throws InterruptedException {
@@ -127,6 +223,9 @@ class MechanismIOYamsTest {
             io.updateInputs(inputs);
             assertTrue(inputs.connected);
             assertFalse(inputs.resetOccurred);
+            assertFalse(inputs.positionFresh);
+            io.resetPosition(3.0); // nobody can say whether it took this
+            assertTrue(Double.isNaN(inputs.confirmedResetRotations));
             Thread.sleep(300); // three loops outlast the half second that hides a hiccup
         }
     }

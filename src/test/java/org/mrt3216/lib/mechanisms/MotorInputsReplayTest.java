@@ -25,6 +25,8 @@ class MotorInputsReplayTest {
 
         recorded.resetOccurred = true;
         recorded.connected = false;
+        recorded.confirmedResetRotations = 0.75;
+        recorded.positionFresh = true;
 
         LogTable table = new LogTable(0);
         recorded.toLog(table);
@@ -40,6 +42,15 @@ class MotorInputsReplayTest {
         assertEquals(recorded.temperatureCelsius, replayed.temperatureCelsius);
         assertTrue(replayed.resetOccurred);
         assertFalse(replayed.connected);
+        assertEquals(0.75, replayed.confirmedResetRotations);
+        assertTrue(replayed.positionFresh);
+    }
+
+    @Test
+    void anIoThatSaysNothingHasConfirmedNothing() {
+        MotorInputs inputs = new MotorInputs();
+        assertTrue(Double.isNaN(inputs.confirmedResetRotations));
+        assertFalse(inputs.positionFresh);
     }
 
     @Test

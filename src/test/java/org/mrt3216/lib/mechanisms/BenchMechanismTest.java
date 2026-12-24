@@ -96,8 +96,13 @@ class BenchMechanismTest {
         double lastSetpointRotations = Double.NaN;
         boolean rebootNow = false;
         boolean connected = true;
-        /** Position resets still to be lost on the way to the motor. */
+        /** Position resets still to come that change nothing in the motor. */
         int resetsToLose = 0;
+        /** Whether the motor says it took a reset, one that changed nothing included. */
+        boolean acknowledges = true;
+        /** Whether each loop brings a new position. */
+        boolean fresh = true;
+        double confirmedReset = Double.NaN;
 
         @Override
         public void updateInputs(MotorInputs inputs) {
@@ -105,9 +110,12 @@ class BenchMechanismTest {
             inputs.resetOccurred = rebootNow;
             if (rebootNow) {
                 sim.resetPosition(0.0); // it counts from zero again, wherever the mechanism is
+                confirmedReset = Double.NaN;
                 rebootNow = false;
             }
             inputs.connected = connected;
+            inputs.confirmedResetRotations = confirmedReset;
+            inputs.positionFresh = fresh;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
         }
@@ -139,6 +147,7 @@ class BenchMechanismTest {
 
         @Override
         public void resetPosition(double rotations) {
+            confirmedReset = acknowledges ? rotations : Double.NaN;
             if (resetsToLose > 0) {
                 resetsToLose--;
                 return;
@@ -834,8 +843,7 @@ class BenchMechanismTest {
         mechanism.setHome(0.5);
         assertTrue(mechanism.positionLost(), "not trusted before the motor reports it");
         scheduler.schedule(goTo);
-        scheduler.run();
-        assertFalse(mechanism.positionLost());
+        runUntil(() -> !mechanism.positionLost());
         assertFalse(isAlertOn(LOST), "confirmed homing clears it");
         runUntil(() -> !scheduler.isScheduled(goTo));
         assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE);
@@ -857,7 +865,10 @@ class BenchMechanismTest {
         assertEquals(0.5, mechanism.getPositionRotations(), 0.05);
     }
 
-    /** A rebooted mechanism at 0 in the motor's count, really at 0.5, whose position write is lost. */
+    /**
+     * A rebooted mechanism at 0 in the motor's count, really at 0.5. The motor says it took the home
+     * position, but its count does not change.
+     */
     private static BenchMechanism rebootedAndWriteLost(SpyIO io) {
         BenchMechanism mechanism = simMechanism(io);
         mechanism.periodic();
@@ -880,8 +891,9 @@ class BenchMechanismTest {
         assertTrue(mechanism.positionLost());
         assertTrue(isAlertOn(LOST));
 
-        // Too late: the count passing the home position now proves nothing.
+        // Too late, even with everything a homing needs.
         io.sim.resetPosition(0.5);
+        assertEquals(0.5, io.confirmedReset);
         assertStaysStopped(mechanism, io, "after the time to confirm is over");
         assertTrue(mechanism.positionLost());
 
@@ -911,7 +923,7 @@ class BenchMechanismTest {
     /** The write reaches the motor late: half a second is allowed, and no more. */
     @Test
     void aHomePositionIsWaitedForHalfASecond() {
-        for (int late : new int[] {24, 25}) {
+        for (int late : new int[] {20, 21}) {
             SpyIO io = new SpyIO();
             BenchMechanism mechanism = rebootedAndWriteLost(io);
             for (int i = 0; i < late; i++) {
@@ -919,8 +931,106 @@ class BenchMechanismTest {
                 assertTrue(mechanism.positionLost());
             }
             io.sim.resetPosition(0.5);
+            for (int i = 0; i < 5; i++) {
+                assertTrue(mechanism.positionLost());
+                mechanism.periodic();
+            }
+            assertEquals(late == 21, mechanism.positionLost(), late + " loops late");
+        }
+    }
+
+    /**
+     * A mechanism whose motor already counts {@code rotations}, with a reading that shows it: the
+     * position alone never says whether a home position written now was taken.
+     */
+    private static BenchMechanism alreadyReading(SpyIO io, double rotations) {
+        BenchMechanism mechanism = simMechanism(io);
+        io.sim.resetPosition(rotations);
+        mechanism.periodic();
+        assertEquals(rotations, mechanism.getPositionRotations(), 1e-9);
+        assertFalse(mechanism.positionLost());
+        return mechanism;
+    }
+
+    private static void assertNeverHomed(BenchMechanism mechanism, double rotations) {
+        for (int i = 0; i < 60; i++) {
             mechanism.periodic();
-            assertEquals(late == 25, mechanism.positionLost(), late + " loops late");
+            assertEquals(rotations, mechanism.getPositionRotations(), TOLERANCE, "it reads home");
+            assertTrue(mechanism.positionLost(), "loop " + i);
+        }
+        assertTrue(isAlertOn(LOST));
+    }
+
+    @Test
+    void aResetThatDidNothingIsNotHomedByAnOldPositionThatMatches() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = alreadyReading(io, 0.5);
+        io.resetsToLose = 1;
+        io.acknowledges = false;
+        mechanism.setHome(0.5);
+        assertNeverHomed(mechanism, 0.5);
+    }
+
+    @Test
+    void aFrozenOldPositionThatMatchesDoesNotHome() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = alreadyReading(io, 0.5);
+        io.fresh = false; // the motor said yes, but nothing has arrived since
+        mechanism.setHome(0.5);
+        assertNeverHomed(mechanism, 0.5);
+    }
+
+    @Test
+    void aConfirmationOfAnotherPositionDoesNotHome() {
+        for (double other : new double[] {-0.5, 0.0, 0.51}) { // 0.51 is within the tolerance of 0.5
+            SpyIO io = new SpyIO();
+            BenchMechanism mechanism = alreadyReading(io, 0.5);
+            mechanism.setHome(0.5);
+            io.confirmedReset = other;
+            assertNeverHomed(mechanism, 0.5);
+        }
+    }
+
+    @Test
+    void homingTakesFiveNewReadingsInARow() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        mechanism.setHome(0.5);
+        periodicStillLost(mechanism, 4);
+        io.fresh = false;
+        periodicStillLost(mechanism, 3); // an old reading neither counts nor starts it over
+        io.fresh = true;
+
+        io.sim.resetPosition(0.6); // one reading somewhere else does
+        periodicStillLost(mechanism, 1);
+        io.sim.resetPosition(0.5);
+        periodicStillLost(mechanism, 4);
+
+        io.confirmedReset = Double.NaN; // and so does losing the motor's word
+        periodicStillLost(mechanism, 1);
+        io.confirmedReset = 0.5;
+        periodicStillLost(mechanism, 4);
+        mechanism.periodic();
+        assertFalse(mechanism.positionLost());
+        assertFalse(isAlertOn(LOST));
+    }
+
+    @Test
+    void homingAgainStartsTheReadingsOver() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        mechanism.setHome(0.5);
+        periodicStillLost(mechanism, 4);
+        mechanism.setHome(0.5);
+        periodicStillLost(mechanism, 4);
+        mechanism.periodic();
+        assertFalse(mechanism.positionLost());
+    }
+
+    private static void periodicStillLost(BenchMechanism mechanism, int loops) {
+        for (int i = 0; i < loops; i++) {
+            mechanism.periodic();
+            assertTrue(mechanism.positionLost(), "loop " + i);
         }
     }
 
@@ -929,10 +1039,8 @@ class BenchMechanismTest {
         SpyIO io = new SpyIO();
         BenchMechanism mechanism = simMechanism(io);
         mechanism.setHome(0.5);
-        io.connected = false; // the position it shows is its last known one
-        mechanism.periodic();
-        assertEquals(0.5, mechanism.getPositionRotations(), TOLERANCE, "it does show the home position");
-        assertTrue(mechanism.positionLost());
+        io.connected = false; // everything else still looks right
+        assertNeverHomed(mechanism, 0.5);
     }
 
     @Test
@@ -961,6 +1069,21 @@ class BenchMechanismTest {
         }
         assertTrue(mechanism.getPositionRotations() > 0.5, "it passed the home position");
         volts.end(true);
+    }
+
+    /** Too little voltage to move it, so every reading stays at the home position. */
+    @Test
+    void anyVoltageBeforeHomingIsConfirmedFailsIt() {
+        for (double tiny : new double[] {0.001, -0.001}) {
+            SpyIO io = new SpyIO();
+            BenchMechanism mechanism = simMechanism(io);
+            mechanism.setHome(0.5);
+            Command volts = mechanism.runVoltsCommand(tiny);
+            volts.initialize();
+            loop(mechanism, volts);
+            volts.end(true);
+            assertNeverHomed(mechanism, 0.5);
+        }
     }
 
     @Test

@@ -58,6 +58,17 @@ public class MotorInputs {
      * field).
      */
     public boolean connected = true;
+    /**
+     * The position of the last {@link MechanismIO#resetPosition}, once the motor controller has said
+     * that it took it. NaN from the call until then, when it refused or did not answer, after a
+     * reboot, and when the IO cannot tell.
+     */
+    public double confirmedResetRotations = Double.NaN;
+    /**
+     * Whether the motor controller has sent a new position since the last loop. Not debounced: false
+     * for each loop in which {@link #positionRotations} is an old value. False when the IO cannot tell.
+     */
+    public boolean positionFresh = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.

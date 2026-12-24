@@ -41,7 +41,7 @@ import org.wpilib.util.Alert;
  *
  * <p>A motor controller that reboots forgets where the mechanism is, so every goal would then be
  * wrong. The mechanism stops, ends the running command, and takes no new goal until {@link
- * #setHome} is called and the motor reports that position; {@link #runVoltsCommand} still works, for
+ * #setHome} is called and the motor confirms that position; {@link #runVoltsCommand} still works, for
  * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
  * but needs no new homing when it comes back without a reboot. Both raise an alert.
  */
@@ -60,13 +60,20 @@ public class BenchMechanism extends SubsystemBase {
     private final MotorResetMonitor resetMonitor = new MotorResetMonitor();
 
     /**
-     * Loops a new home position has to show up in the logged position (0.5 s at 20 ms). Counted in
-     * loops, not seconds, so a replay decides the same.
+     * Loops a new home position has to be confirmed (0.5 s at 20 ms). Counted in loops, not seconds,
+     * so a replay decides the same.
      */
     static final int HOME_CONFIRM_LOOPS = 25;
 
-    /** Where {@link #setHome} said the mechanism is, until the motor reports it; NaN when not homing. */
+    /**
+     * New positions in a row, all at the home position, that confirm it. The first may have been on
+     * its way since before the motor took the home position, so one is not enough.
+     */
+    static final int HOME_FRESH_READINGS = 5;
+
+    /** Where {@link #setHome} said the mechanism is, until that is confirmed; NaN when not homing. */
     private double pendingHomeRotations = Double.NaN;
+    private int homeFreshReadings = 0;
     private int homeLoopsLeft = 0;
 
     private double goalRotations = Double.NaN;
@@ -181,7 +188,7 @@ public class BenchMechanism extends SubsystemBase {
 
     /**
      * True when the position may be wrong, so no goal is accepted: from a motor reboot, and from
-     * {@link #setHome}, until the motor reports the position it was homed to.
+     * {@link #setHome}, until the motor confirms the position it was homed to.
      */
     public boolean positionLost() {
         return resetMonitor.positionLost() || isHoming();
@@ -191,12 +198,13 @@ public class BenchMechanism extends SubsystemBase {
      * Tells the motor where the mechanism is now, at the end of a homing routine with the mechanism
      * at rest. Drops any goal: it was measured from the old zero.
      *
-     * <p>Goals are accepted again once the motor's own logged position is within the tolerance of
-     * {@code rotations}, normally a few loops later; a {@link #goToCommand} started before that waits.
-     * The write can fail, so nothing is trusted on its word: if the position does not show up in
-     * {@link #HOME_CONFIRM_LOOPS} loops, or the mechanism is driven before it does, the position
-     * counts as lost, with the alert on, until it is homed again. So does a home position that is not
-     * a real number.
+     * <p>Goals are accepted again once the motor has said that it took this very position, and has then
+     * sent {@link #HOME_FRESH_READINGS} new readings within the tolerance of it: normally about 0.1 s
+     * later. A {@link #goToCommand} started before that waits. An old reading that happens to match
+     * proves nothing, nor does a new one from a motor that never took the position. If that does not
+     * happen in {@link #HOME_CONFIRM_LOOPS} loops, or the mechanism is driven before it does, the
+     * position counts as lost, with the alert on, until it is homed again. So does a home position
+     * that is not a real number.
      */
     public void setHome(double rotations) {
         release();
@@ -206,6 +214,7 @@ public class BenchMechanism extends SubsystemBase {
         }
         pendingHomeRotations = rotations;
         homeLoopsLeft = HOME_CONFIRM_LOOPS;
+        homeFreshReadings = 0;
         io.resetPosition(rotations);
     }
 
@@ -218,12 +227,18 @@ public class BenchMechanism extends SubsystemBase {
         resetMonitor.markLost();
     }
 
-    /** Ends a homing once the logged position shows it, or once it has had its time. */
+    /** Ends a homing once the logged inputs prove it, or once it has had its time. */
     private void checkHoming() {
         if (!isHoming()) {
             return;
         }
-        if (isAtSetpoint(pendingHomeRotations, inputs, toleranceRotations)) {
+        if (inputs.confirmedResetRotations != pendingHomeRotations
+                || !isAtSetpoint(pendingHomeRotations, inputs, toleranceRotations)) {
+            homeFreshReadings = 0;
+        } else if (inputs.positionFresh) {
+            homeFreshReadings++;
+        }
+        if (homeFreshReadings >= HOME_FRESH_READINGS) {
             pendingHomeRotations = Double.NaN;
             resetMonitor.markHomed();
         } else if (--homeLoopsLeft <= 0) {

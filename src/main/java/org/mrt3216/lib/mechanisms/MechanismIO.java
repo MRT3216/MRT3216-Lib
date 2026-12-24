@@ -38,8 +38,10 @@ public interface MechanismIO {
     default void setPid(double kP, double kI, double kD) {}
 
     /**
-     * Tells the motor controller where the mechanism is, for example after homing. It may fail: trust
-     * the new position only once {@link #updateInputs} reports it (see {@link BenchMechanism#setHome}).
+     * Tells the motor controller where the mechanism is, for example after homing. It may fail, so an
+     * IO that does this also fills {@link MotorInputs#confirmedResetRotations} and {@link
+     * MotorInputs#positionFresh}: {@link BenchMechanism#setHome} trusts nothing else, and a mechanism
+     * whose IO leaves them out stays locked after {@code setHome}.
      */
     default void resetPosition(double rotations) {}
 
