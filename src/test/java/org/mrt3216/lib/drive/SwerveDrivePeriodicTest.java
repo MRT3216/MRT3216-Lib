@@ -14,9 +14,13 @@ import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.ArrayDeque;
 import java.util.Queue;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogTable;
+import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.MatchSummary;
+import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 
 /**
@@ -69,11 +73,13 @@ class SwerveDrivePeriodicTest {
     /** Scripted gyro. */
     private static final class FakeGyroIO implements GyroIO {
         boolean connected = true;
+        double yawRateRadPerSec = 0.0;
         Rotation2d[] yawPositions = new Rotation2d[] {Rotation2d.ZERO, Rotation2d.ZERO};
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = connected;
+            inputs.yawVelocityRadPerSec = yawRateRadPerSec;
             inputs.yawPosition =
                     yawPositions.length > 0 ? yawPositions[yawPositions.length - 1] : Rotation2d.ZERO;
             inputs.odometryYawTimestamps = new double[yawPositions.length];
@@ -197,11 +203,7 @@ class SwerveDrivePeriodicTest {
                             config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
             // Wheels turning the robot CCW at 3 rad/s
             double omega = 3.0;
-            double[] tangentDegrees = {135, 45, -135, -45};
-            for (int i = 0; i < 4; i++) {
-                modules[i].turnPosition = Rotation2d.fromDegrees(tangentDegrees[i]);
-                modules[i].driveVelocityRadPerSec = omega * Math.hypot(0.3, 0.3) / WHEEL_RADIUS;
-            }
+            spinWheels(omega);
 
             // Fresh rate: the gyro's zero is used, whatever the wheels say.
             straightLoop(lateDrive);
@@ -221,6 +223,77 @@ class SwerveDrivePeriodicTest {
             straightLoop(lateDrive);
             assertEquals(1.0, lateDrive.yawRateRadPerSec(), EPS);
         }
+    }
+
+    /**
+     * A reversed gyro whose rate signal goes stale: the old rate is no evidence for the mount check,
+     * although the rest of the gyro is fresh. The check goes on when the rate comes back.
+     */
+    @Test
+    void mountCheckSkipsLoopsWithAStaleYawRate() {
+        assertTrue(HAL.initialize());
+        SimHooks.pauseTiming();
+        try (FakeMathClock mathClock = new FakeMathClock()) {
+            LateFrameGyroIO lateGyro = new LateFrameGyroIO();
+            lateGyro.diagnosticsConnected = true;
+            lateGyro.yawRateRadPerSec = -3.0;
+            SwerveDrive lateDrive =
+                    new SwerveDrive(
+                            config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
+            spinWheels(3.0);
+            // A verdict takes 0.5 s of evidence: 0.4 s fresh, then 0.4 s stale, is not enough.
+            timedLoops(lateDrive, mathClock, 20);
+            lateGyro.allOk = false;
+            timedLoops(lateDrive, mathClock, 20);
+            assertTrue(lateDrive.isGyroYawFromGyro(), "still inside the connected debounce");
+            assertEquals(ImuMountCheck.Verdict.UNKNOWN, lateDrive.imuMountCheck().yawSense());
+
+            lateGyro.allOk = true;
+            timedLoops(lateDrive, mathClock, 10);
+            assertEquals(ImuMountCheck.Verdict.WRONG, lateDrive.imuMountCheck().yawSense());
+        } finally {
+            SimHooks.resumeTiming();
+        }
+    }
+
+    /** Loops of 20 ms on every clock the drive reads. */
+    private void timedLoops(SwerveDrive target, FakeMathClock mathClock, int loops) {
+        for (int i = 0; i < loops; i++) {
+            SimHooks.stepTiming(0.02);
+            mathClock.nowSecs += 0.02;
+            straightLoop(target);
+        }
+    }
+
+    /** Sets the wheels' measured speeds and angles to turn the robot in place, CCW positive. */
+    private void spinWheels(double omega) {
+        double[] tangentDegrees = {135, 45, -135, -45};
+        for (int i = 0; i < 4; i++) {
+            modules[i].turnPosition = Rotation2d.fromDegrees(tangentDegrees[i]);
+            modules[i].driveVelocityRadPerSec = omega * Math.hypot(0.3, 0.3) / WHEEL_RADIUS;
+        }
+    }
+
+    /**
+     * Logs from before {@code yawVelocityValid} replay as recorded: the missing field reads as true,
+     * so the gyro's rate is used while connected and the wheels' while not.
+     */
+    @Test
+    void oldLogsWithoutTheRateFlagReplayAsRecorded() {
+        LogTable log = new LogTable(0);
+        log.put("Connected", true);
+        log.put("YawVelocityRadPerSec", 1.0);
+        GyroIOInputsAutoLogged replayed = new GyroIOInputsAutoLogged();
+        replayed.fromLog(log);
+        assertTrue(replayed.yawVelocityValid);
+
+        gyro.yawRateRadPerSec = replayed.yawVelocityRadPerSec;
+        spinWheels(3.0);
+        flush();
+        assertEquals(1.0, drive.yawRateRadPerSec(), EPS);
+        gyro.connected = false;
+        flush();
+        assertEquals(3.0, drive.yawRateRadPerSec(), 1e-3);
     }
 
     /** A dead gyro sends no samples, so heading comes from the wheels even before the debounce ends. */
@@ -279,6 +352,7 @@ class SwerveDrivePeriodicTest {
         private final Queue<Double> timestamps = new ArrayDeque<>();
         private final Queue<Double> yaws = new ArrayDeque<>();
         boolean allOk = true;
+        boolean diagnosticsConnected = false;
         double yawDegrees = 0.0;
         double yawRateRadPerSec = 0.0;
 
@@ -288,6 +362,7 @@ class SwerveDrivePeriodicTest {
             yaws.add(yawDegrees);
             filter.update(inputs, allOk, true, allOk, timestamps, yaws);
             inputs.yawVelocityRadPerSec = yawRateRadPerSec;
+            inputs.diagnosticsConnected = diagnosticsConnected;
         }
     }
 
