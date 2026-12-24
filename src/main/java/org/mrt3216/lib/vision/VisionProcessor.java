@@ -513,9 +513,8 @@ public final class VisionProcessor {
         return Double.isFinite(pose.getX())
                 && Double.isFinite(pose.getY())
                 && Double.isFinite(pose.getZ())
-                && Double.isFinite(pose.getRotation().getX())
-                && Double.isFinite(pose.getRotation().getY())
-                && Double.isFinite(pose.getRotation().getZ());
+                // One bad number anywhere in a rotation makes the whole quaternion bad.
+                && Double.isFinite(pose.getRotation().getQuaternion().norm());
     }
 
     /** Robot pose from a tag's field pose, the camera-to-tag solve and the camera mount. */
