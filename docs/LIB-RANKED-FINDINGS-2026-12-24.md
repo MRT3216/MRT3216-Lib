@@ -74,8 +74,11 @@ Dan decided on Dec 24:
 1. **Heading after a restart during a match** (`base-n2`, #86, Phase 10 step 2): vision may correct it
    once, even while enabled, only right after a restart and only from steady views of two or more tags.
 2. **A module that lost its steering** (`drive-m1`, Phase 7 step 5): the wheel coasts. Built.
-3. **WPILib beta** (`base-4`, Phases 15 and 16): prepare now, move when PathPlanner, PhotonVision and
-   YAMS support it.
+3. **WPILib beta** (`base-4`, Phases 15 and 16): prepare now, move when BLine, PhotonVision and YAMS
+   support it.
+4. **Commands v3 and BLine**: the lib and its robots switch to both in that same move. Until then
+   `main` stays on commands v2 and PathPlanner. Keep new command code small, because the move rewrites
+   it. The simulation-only trial is on `claude/project-thread-eyo993`.
 
 To check on a robot, in this order:
 
