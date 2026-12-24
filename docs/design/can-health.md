@@ -193,13 +193,14 @@ and gets its own high-risk phase.
    means no CAN communication.
    ([CTRE's list](https://v6.docs.ctr-electronics.com/en/stable/docs/canivore/canivore-intro.html))
 2. Main breaker off, then **unplug the battery**. Leave it unplugged for all the steps below. Measure
-   between CANH and CANL.
+   between CANH and CANL **at the CANivore end, with the whole chain still plugged in**. From the middle
+   of the chain, a broken wire can still read a perfect 120 ohms.
    - **CANivore bus: about 120 ohms is right.** Two teams report that the CANivore's own terminator
      switches off with the power, so only the one at the far end is measured. Do not add a third one.
    - A bus whose two terminators are always connected: about 60 ohms.
-   - Near 0 means a short. An open reading means a break or no terminator.
+   - Near 0 means a short. An open reading, or one far over 120, means a break or a bad terminator.
    - Write down the reading on a day when the bus works. A change matters more than the number.
-3. Keep the meter on while someone moves the harness and turns each module by hand. For last season's
+3. Keep the meter on, in the same place, while someone moves the harness and turns each module by hand. For last season's
    kind of fault this is the test most likely to find the exact spot.
 4. Measure each CAN wire to the frame. It should read open or many thousands of ohms. Under about 3,000
    means a wire or a device touches the frame.
