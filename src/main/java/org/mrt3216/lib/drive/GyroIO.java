@@ -16,6 +16,11 @@ public interface GyroIO {
         public boolean connected = false;
         public Rotation2d yawPosition = Rotation2d.ZERO;
         public double yawVelocityRadPerSec = 0.0;
+        /**
+         * False when the yaw velocity above is stale, even if still {@link #connected}. Defaults to
+         * true so logs from before this field replay as they were recorded.
+         */
+        public boolean yawVelocityValid = true;
         /** True when the pitch, roll and acceleration readings below are fresh and valid. */
         public boolean diagnosticsConnected = false;
         /** Pitch (nose up positive) and roll, sampled at a low rate, for the mount check. */

@@ -18,11 +18,13 @@ final class GyroStatusFilter {
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
 
     /**
-     * Fills {@code connected} and the odometry yaw samples, and empties both queues.
+     * Fills {@code connected}, {@code yawVelocityValid} and the odometry yaw samples, and empties
+     * both queues.
      *
      * @param inputs the inputs to fill
      * @param allOk whether every connection signal (yaw and yaw velocity) refreshed this loop
      * @param yawOk whether the yaw signal itself refreshed this loop
+     * @param yawVelocityOk whether the yaw velocity signal itself refreshed this loop
      * @param timestamps queued sample times, seconds
      * @param yawDegrees queued yaw samples, degrees
      */
@@ -30,9 +32,13 @@ final class GyroStatusFilter {
             GyroIOInputs inputs,
             boolean allOk,
             boolean yawOk,
+            boolean yawVelocityOk,
             Queue<Double> timestamps,
             Queue<Double> yawDegrees) {
         inputs.connected = connectedDebounce.calculate(allOk);
+        // Not debounced: vision rejects frames taken in a fast turn, so it must not see an old low
+        // rate.
+        inputs.yawVelocityValid = yawVelocityOk;
         // Not debounced: the odometry thread keeps queueing the last yaw it saw after the Pigeon goes
         // silent. Dropping those samples at once lets the drive integrate heading from the wheels
         // instead of freezing it until the debounce ends.

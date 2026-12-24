@@ -30,10 +30,14 @@ class GyroStatusFilterTest {
 
     /** One loop at {@code secs} after the start, with two samples queued. */
     private void loop(double secs, boolean allOk, boolean yawOk) {
+        loop(secs, allOk, yawOk, allOk);
+    }
+
+    private void loop(double secs, boolean allOk, boolean yawOk, boolean yawVelocityOk) {
         clock.nowSecs = 100.0 + secs;
         timestamps.addAll(List.of(1.0, 2.0));
         yawDegrees.addAll(List.of(10.0, 20.0));
-        filter.update(inputs, allOk, yawOk, timestamps, yawDegrees);
+        filter.update(inputs, allOk, yawOk, yawVelocityOk, timestamps, yawDegrees);
         assertTrue(timestamps.isEmpty());
         assertTrue(yawDegrees.isEmpty());
     }
@@ -46,6 +50,24 @@ class GyroStatusFilterTest {
         assertArrayEquals(new double[] {1.0, 2.0}, inputs.odometryYawTimestamps);
         assertEquals(2, inputs.odometryYawPositions.length);
         assertEquals(20.0, inputs.odometryYawPositions[1].getDegrees(), 1e-9);
+    }
+
+    @Test
+    void lateYawVelocityIsInvalidAtOnceWhileStillConnected() {
+        loop(0.0, true, true);
+        assertTrue(inputs.yawVelocityValid);
+        loop(0.02, false, true);
+        assertTrue(inputs.connected);
+        assertFalse(inputs.yawVelocityValid);
+        loop(0.04, true, true);
+        assertTrue(inputs.yawVelocityValid);
+    }
+
+    @Test
+    void lateYawAloneKeepsTheYawVelocity() {
+        loop(0.0, true, true);
+        loop(0.02, false, false, true);
+        assertTrue(inputs.yawVelocityValid);
     }
 
     @Test

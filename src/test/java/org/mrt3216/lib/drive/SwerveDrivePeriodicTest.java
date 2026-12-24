@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.system.Timer;
 
 /**
  * {@link SwerveDrive#periodic}'s odometry replay: several samples per loop, the gyro-disconnected
@@ -34,6 +35,8 @@ class SwerveDrivePeriodicTest {
         double[] timestamps = new double[] {};
         double[] drivePositionsRad = new double[] {};
         Rotation2d[] turnPositions = new Rotation2d[] {};
+        double driveVelocityRadPerSec = 0.0;
+        Rotation2d turnPosition = Rotation2d.ZERO;
 
         /** One sample at the given absolute travel, so the drive's history catches up. */
         void flush(double meters, double t) {
@@ -55,6 +58,8 @@ class SwerveDrivePeriodicTest {
             inputs.driveConnected = true;
             inputs.turnConnected = true;
             inputs.turnEncoderConnected = true;
+            inputs.driveVelocityRadPerSec = driveVelocityRadPerSec;
+            inputs.turnPosition = turnPosition;
             inputs.odometryTimestamps = timestamps;
             inputs.odometryDrivePositionsRad = drivePositionsRad;
             inputs.odometryTurnPositions = turnPositions;
@@ -179,6 +184,45 @@ class SwerveDrivePeriodicTest {
         }
     }
 
+    /**
+     * The gyro's rate signal dies at rest, then the robot spins inside the connected debounce: the
+     * rate, and the history vision checks, must come from the wheels and not the old zero.
+     */
+    @Test
+    void staleYawRateFallsBackToWheelsWhileStillConnected() {
+        try (FakeMathClock mathClock = new FakeMathClock()) {
+            LateFrameGyroIO lateGyro = new LateFrameGyroIO();
+            SwerveDrive lateDrive =
+                    new SwerveDrive(
+                            config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
+            // Wheels turning the robot CCW at 3 rad/s
+            double omega = 3.0;
+            double[] tangentDegrees = {135, 45, -135, -45};
+            for (int i = 0; i < 4; i++) {
+                modules[i].turnPosition = Rotation2d.fromDegrees(tangentDegrees[i]);
+                modules[i].driveVelocityRadPerSec = omega * Math.hypot(0.3, 0.3) / WHEEL_RADIUS;
+            }
+
+            // Fresh rate: the gyro's zero is used, whatever the wheels say.
+            straightLoop(lateDrive);
+            assertEquals(0.0, lateDrive.yawRateRadPerSec(), EPS);
+
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = false;
+            straightLoop(lateDrive);
+            assertTrue(lateDrive.isGyroYawFromGyro());
+            assertEquals(omega, lateDrive.yawRateRadPerSec(), 1e-3);
+            double now = Timer.getTimestamp();
+            assertEquals(omega, lateDrive.maxAbsYawRateBetween(now - 0.5, now), 1e-3);
+
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = true;
+            lateGyro.yawRateRadPerSec = 1.0;
+            straightLoop(lateDrive);
+            assertEquals(1.0, lateDrive.yawRateRadPerSec(), EPS);
+        }
+    }
+
     /** A dead gyro sends no samples, so heading comes from the wheels even before the debounce ends. */
     @Test
     void missingGyroSamplesFallBackToWheelsWhileStillConnected() {
@@ -236,12 +280,14 @@ class SwerveDrivePeriodicTest {
         private final Queue<Double> yaws = new ArrayDeque<>();
         boolean allOk = true;
         double yawDegrees = 0.0;
+        double yawRateRadPerSec = 0.0;
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             timestamps.add(0.0);
             yaws.add(yawDegrees);
-            filter.update(inputs, allOk, true, timestamps, yaws);
+            filter.update(inputs, allOk, true, allOk, timestamps, yaws);
+            inputs.yawVelocityRadPerSec = yawRateRadPerSec;
         }
     }
 

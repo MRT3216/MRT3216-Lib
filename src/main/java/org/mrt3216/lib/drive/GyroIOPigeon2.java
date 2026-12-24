@@ -94,7 +94,12 @@ public class GyroIOPigeon2 implements GyroIO {
         boolean allOk = BaseStatusSignal.refreshAll(yaw, yawVelocity).isOK();
         // Yaw's own status: a late yawVelocity frame does not spoil the yaw samples.
         statusFilter.update(
-                inputs, allOk, yaw.getStatus().isOK(), yawTimestampQueue, yawPositionQueue);
+                inputs,
+                allOk,
+                yaw.getStatus().isOK(),
+                yawVelocity.getStatus().isOK(),
+                yawTimestampQueue,
+                yawPositionQueue);
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
         // Mount-check signals: their status does not decide whether the gyro is connected.
