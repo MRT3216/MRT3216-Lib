@@ -158,6 +158,7 @@ class TagMapCheckTest {
     @Test
     void aFewCentimetersAreNotSeenInSingleTargetMode() {
         drive(shifted(0.03, 0.03), 1, 2);
+        assertEquals(TagMapCheck.WINDOW, check.sampleCount(), "the tags were judged");
         assertFalse(check.isMismatched());
     }
 
