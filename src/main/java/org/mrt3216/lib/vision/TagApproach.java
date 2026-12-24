@@ -6,6 +6,7 @@ package org.mrt3216.lib.vision;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.util.GeometryUtil;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
@@ -74,10 +75,12 @@ public final class TagApproach {
             for (double y : new double[] {-halfWidth, halfWidth}) {
                 Translation2d corner =
                         pose.transformBy(new Transform2d(x, y, Rotation2d.ZERO)).getTranslation();
-                if (!(corner.getX() >= 0.0
-                        && corner.getX() <= field.getFieldLength()
-                        && corner.getY() >= 0.0
-                        && corner.getY() <= field.getFieldWidth())) {
+                if (!FieldFrame.CURRENT.contains(
+                        corner.getX(),
+                        corner.getY(),
+                        field.getFieldLength(),
+                        field.getFieldWidth(),
+                        0.0)) {
                     return false;
                 }
             }
