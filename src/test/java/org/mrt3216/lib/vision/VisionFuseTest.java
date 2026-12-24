@@ -108,5 +108,18 @@ class VisionFuseTest {
                 List.of(now - 0.15, now - 0.05),
                 recorder.timestamps,
                 "trusted poses fuse oldest first; the log-only camera never fuses");
+
+        // One bad number in the pose estimator would stay there until the next pose reset, so none may
+        // reach it. The good pose in the same loop still does.
+        recorder.timestamps.clear();
+        now = Timer.getTimestamp();
+        trusted.poses =
+                new RobotPoseObservation[] {
+                    mt2(now - 0.05, Double.NaN, 0), mt2(Double.NaN, 4.0, 1), mt2(now - 0.04, 4.0, 2)
+                };
+        trusted.tagIds = new int[] {1, 1, 1};
+        logOnly.poses = new RobotPoseObservation[0];
+        vision.periodic();
+        assertEquals(List.of(now - 0.04), recorder.timestamps, "only the finite pose is fused");
     }
 }
