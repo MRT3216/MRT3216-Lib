@@ -40,8 +40,8 @@ Findings such as `drive-1` are listed in [REVIEW-2026-12-23.md](REVIEW-2026-12-2
   robot on blocks. It tests each swerve motor, and later each mechanism, and names the one that works
   harder than normal.
 
-Dan approved the CAN fault monitor design on Dec 23, 2026, but it is not to be built until Dan says so.
-The pit check design still needs approval. The
+Dan approved the CAN fault monitor design on Dec 23, 2026, and the pit check design on Dec 24. **Neither is
+to be built until Dan says so.** The
 [pit card](design/can-health.md#pit-card-do-this-now-no-code-needed) for finding a bad CAN wire needs no
 code. Print it now.
 
@@ -90,7 +90,7 @@ code. Print it now.
 ### Stage 2: build season (Jan 9 to the first event)
 
 18. [ ] **Phase 18.** DriveToPose that stops where it should. Do this before anyone uses it at speed. Files: `auto/DriveToPose.java`, `vision/TagApproach.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
-19. [ ] **Phase 19.** Measure the drive (#128), and Step 0 of the pit check. **Dan approves the pit-check design first.** Files: `drive/ModuleIO*.java`, `drive/SwerveDrive.java`, new package `check/`, tests, then a PR in the robot repo used for Step 0. **Agent:** Claude with Dan. **Tier:** high-risk.
+19. [ ] **Phase 19.** Measure the drive (#128), and Step 0 of the pit check. Pit check design approved Dec 24, 2026. **Do not start Step 0 until Dan says to.** Files: `drive/ModuleIO*.java`, `drive/SwerveDrive.java`, new package `check/`, tests, then a PR in the robot repo used for Step 0. **Agent:** Claude with Dan. **Tier:** high-risk.
 20. [ ] **Phase 20.** Simple speed and acceleration limits. Needs the numbers from Phase 19. Files: `drive/SwerveDrive.java`, `drive/Module.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
 21. [ ] **Phase 21.** Set vision trust from our own logs (#112, #113, #151). Needs Phases 7, 9 and 10. Files: `vision/VisionProcessor.java`, `vision/Vision.java`, `drive/SwerveDrive.java`, tests. **Agent:** Claude with Dan. **Tier:** high-risk.
 22. [ ] **Phase 22.** CAN fault monitor, parts 2 and 3: bench faults, wiggle test and pre-match line. Needs Phase 13. Files: `drive/`, `robot/`, tests, then a PR in each robot repo that sends zero to its mechanisms in Utility mode. **Agent:** Claude with Dan. **Tier:** high-risk.

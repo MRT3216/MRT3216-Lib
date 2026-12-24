@@ -1,6 +1,7 @@
 # Pit check for the whole robot
 
-Design, Dec 24, 2026. Status: **proposed**, not approved and not built. Phases are in [PLAN.md](../PLAN.md).
+Design, Dec 24, 2026. Status: **approved by Dan on Dec 24, 2026, not built**. Do not start until Dan says so.
+Phases are in [PLAN.md](../PLAN.md).
 
 ## Goal
 
@@ -286,6 +287,8 @@ PLAN.md lists it in Phases 19, 23, 24 and 29 to 32. Three things must not be mis
   6829](https://github.com/IgniteRobotics/flashpoint) (BSD-3, beta detection) keeps a history per motor.
 
 ## Questions for Dan
+
+The design was approved as written, so the suggested answers stand unless Dan changes them.
 
 1. Who may accept a run into the baseline? Suggested: a mentor or the pit lead, because a bad baseline hides a fault.
 2. May arms and elevators move in the pit at all? Suggested: yes, but only with a mentor present, all season. The other choice is
