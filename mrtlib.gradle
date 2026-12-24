@@ -59,6 +59,22 @@ if (!problems.isEmpty()) {
         "\n\nTo bump a vendor library, bump it in MRT3216-Lib first, then copy the file here.\n")
 }
 
+// 2b. The same for WPILib itself: alphas and betas change behavior (the 2027 beta moves the field
+// origin), so a robot on another version than the lib can build and then drive wrong.
+def libWpilib = (new File(libDir, "build.gradle").text =~
+        /id\s*\(?\s*["']org\.wpilib\.GradleRIO["']\s*\)?\s+version\s+["']([^"']+)["']/)
+if (!libWpilib.find()) {
+    throw new GradleException("Cannot find the GradleRIO version in lib/build.gradle.")
+}
+def libWpilibVersion = libWpilib.group(1)
+def robotWpilibVersion = wpi.versions.wpilibVersion.get()
+if (robotWpilibVersion != libWpilibVersion) {
+    throw new GradleException(
+        "WPILib versions do not match: robot has ${robotWpilibVersion}, MRT3216-Lib needs ${libWpilibVersion}.\n" +
+        "Set the org.wpilib.GradleRIO version in the robot's build.gradle to ${libWpilibVersion}, or use a\n" +
+        "lib commit made for ${robotWpilibVersion}.\n")
+}
+
 // 3. `./gradlew libStatus` shows which lib commit the robot is on and whether it has local edits.
 tasks.register("libStatus") {
     group = "MRT3216"
