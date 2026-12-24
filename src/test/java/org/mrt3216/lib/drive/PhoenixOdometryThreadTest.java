@@ -6,6 +6,7 @@ package org.mrt3216.lib.drive;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
@@ -15,6 +16,7 @@ import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.hardware.hal.HAL;
 
 /**
@@ -38,14 +40,17 @@ class PhoenixOdometryThreadTest {
         try {
             for (int i = 0; i < MOTORS; i++) {
                 talons[i] = new TalonFX(40 + i, bus);
+                SimulatedMotors.awaitAnswer(talons[i]);
                 signals[i] = talons[i].getPosition();
-                assertTrue(signals[i].setUpdateFrequency(RATE_HZ).isOK());
+                assertTrue(signals[i].setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
             }
             waitSeconds(0.3, signals);
             BaseStatusSignal silent = signals[MOTORS - 1];
+            // Not judged on the last 8 ms read above, which a busy machine can miss.
+            assertTrue(BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, signals).isOK());
             assertTrue(silent.getStatus().isOK(), "every device is sending");
 
-            StatusCode stopped = talons[MOTORS - 1].getPosition(false).setUpdateFrequency(0.0);
+            StatusCode stopped = talons[MOTORS - 1].getPosition(false).setUpdateFrequency(0.0, CALL_TIMEOUT_SECS);
             assertTrue(stopped.isOK());
             waitSeconds(1.5, signals);
 
