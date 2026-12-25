@@ -568,6 +568,7 @@ class MechanismIOYamsTest {
 
         meanwhile[0] =
                 () -> {
+                    meanwhile[0] = () -> {}; // only once: it is read again after this
                     encoder.getSimState().setRawPosition(0.375);
                     sleep(100);
                     SimulatedMotors.setRate(encoder.getPosition(), 0.0); // that was the last one
@@ -577,7 +578,6 @@ class MechanismIOYamsTest {
         io.updateInputs(inputs);
         assertTrue(inputs.positionFresh);
         assertEquals(0.375, inputs.positionRotations, 0.005, "the later one is what is logged");
-        meanwhile[0] = () -> {};
         Thread.sleep(50);
         io.updateInputs(inputs);
         assertFalse(inputs.positionFresh, "the same reading again");
@@ -651,9 +651,56 @@ class MechanismIOYamsTest {
         step[0] = 0.0;
         io.updateInputs(inputs);
         assertFalse(inputs.positionFresh);
-        time[0] = 4.0;
+        time[0] = 10.0; // later than all that arrived in that loop
         io.updateInputs(inputs);
         assertTrue(inputs.positionFresh);
+    }
+
+    /**
+     * An encoder that keeps step with the loop: each reading arrives while the position is read, just
+     * before or just after YAMS takes the value. All of them count, each with its own value.
+     */
+    @Test
+    void anEncoderInStepWithTheLoopStillCounts() {
+        assertTrue(HAL.initialize());
+        double[] reading = {1.0}; // the time of the newest one, and its value
+        boolean[] arrives = {false};
+        boolean[] beforeTheValue = {false};
+        Runnable arrival =
+                () -> {
+                    if (arrives[0]) {
+                        reading[0] += 1.0;
+                        arrives[0] = false;
+                    }
+                };
+        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(17, new CANBus("")));
+        SmartMechanism mechanism =
+                new BareMechanism(
+                        new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
+                            @Override
+                            public Angle getMechanismPosition() {
+                                if (beforeTheValue[0]) {
+                                    arrival.run();
+                                }
+                                Angle value = Rotations.of(reading[0]);
+                                arrival.run();
+                                return value;
+                            }
+                        });
+        MechanismIOYams io =
+                new MechanismIOYams(mechanism, () -> true, () -> false, r -> true, () -> reading[0]);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        for (int i = 0; i < 20; i++) {
+            arrives[0] = true;
+            beforeTheValue[0] = i % 4 < 2;
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionFresh, "loop " + i);
+            assertEquals(reading[0], inputs.positionRotations, 1e-9, "the newest one, loop " + i);
+        }
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh, "none arrived");
     }
 
     private static void sleep(long millis) {
@@ -812,7 +859,7 @@ class MechanismIOYamsTest {
                 io.updateInputs(inputs);
                 newWhileUnplugged =
                         kind != Reading.UNPLUGGED ? 0 : newWhileUnplugged + (inputs.positionFresh ? 1 : 0);
-                assertTrue(newWhileUnplugged < BenchMechanism.EXTERNAL_GOAL_FRESH_READINGS, what);
+                assertTrue(newWhileUnplugged <= BenchMechanism.ENCODER_FAULT_READINGS, what);
 
                 if (inputs.positionFresh) {
                     assertFalse(invalid, "the motor's last word is that it is worth nothing: " + what);

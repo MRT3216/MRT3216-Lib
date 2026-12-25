@@ -1308,28 +1308,43 @@ class BenchMechanismTest {
         assertTrue(goTo.isFinished());
     }
 
-    /** Until the motor notices, a dead encoder repeats its last position, each time as a new one. */
+    /**
+     * The encoder dies after each number of real readings at the goal, also just before the last one
+     * that is needed, and repeats its last position until the motor notices, up to 0.1 s later. The
+     * command may end only if the mechanism was really there on two readings, as without an encoder.
+     */
     @Test
-    void anExternalEncoderNeedsMoreReadingsAtTheGoal() {
-        for (int readings = 1; readings <= BenchMechanism.EXTERNAL_GOAL_FRESH_READINGS; readings++) {
-            SpyIO io = new SpyIO();
-            io.externalEncoder = true;
-            BenchMechanism mechanism = simMechanism(io);
-            Command goTo = mechanism.goToCommand(2.0);
-            io.reads = 1.0;
-            goTo.initialize();
-            loop(mechanism, goTo);
-            io.reads = 2.0;
-            for (int i = 1; i <= readings; i++) {
-                assertFalse(goTo.isFinished());
+    void aGoToEndsOnlyIfTwoReadingsAtTheGoalWereReal() {
+        for (int real = 0; real <= 7; real++) {
+            for (int repeats = 0; repeats <= 5; repeats++) {
+                String what = real + " real, then " + repeats + " repeated";
+                SpyIO io = new SpyIO();
+                io.externalEncoder = true;
+                BenchMechanism mechanism = simMechanism(io);
+                Command goTo = mechanism.goToCommand(2.0);
+                io.reads = 1.0;
+                goTo.initialize();
                 loop(mechanism, goTo);
+                if (real > 0) {
+                    io.reads = 2.0; // and it stays that way: the encoder is dead after the last real one
+                }
+                for (int i = 1; i <= real + repeats; i++) {
+                    assertFalse(goTo.isFinished(), what + ", before reading " + i);
+                    loop(mechanism, goTo);
+                    if (goTo.isFinished()) {
+                        assertTrue(Math.min(i, real) >= 2, what + ": it passed the goal, no more");
+                        assertEquals(7, i, what);
+                        break;
+                    }
+                }
+                io.fresh = false; // now the motor has noticed
+                boolean finished = goTo.isFinished();
+                assertEquals(real >= 2 && real + repeats >= 7, finished, what);
+                for (int i = 0; i < 10 && !finished; i++) {
+                    loop(mechanism, goTo);
+                    assertFalse(goTo.isFinished(), what + ", then none");
+                }
             }
-            io.fresh = false; // now the motor has noticed
-            for (int i = 0; i < 10 && readings < 5; i++) {
-                loop(mechanism, goTo);
-                assertFalse(goTo.isFinished(), readings + " readings are not enough");
-            }
-            assertEquals(readings == 5, goTo.isFinished(), "0.1 s of them is");
         }
     }
 

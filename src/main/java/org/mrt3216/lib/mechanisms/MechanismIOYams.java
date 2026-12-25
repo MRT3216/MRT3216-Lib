@@ -75,7 +75,7 @@ public class MechanismIOYams implements MechanismIO {
                 external.isPresent() ? Optional.empty() : talon.map(TalonPosition::new);
         DoubleSupplier positionTime =
                 () ->
-                        external.map(ExternalPosition::vouchedTime)
+                        external.map(ExternalPosition::time)
                                 .or(() -> talonPosition.map(TalonPosition::time))
                                 .orElse(Double.NaN);
         this(
@@ -216,9 +216,9 @@ public class MechanismIOYams implements MechanismIO {
             return timeOf(signal);
         }
 
-        /** The same, but NaN unless the motor newly says that the data can be trusted. */
-        double vouchedTime() {
-            return fault.vouchFor(time());
+        /** A reading's time, but NaN unless the motor newly says that the data can be trusted. */
+        double vouchFor(double time) {
+            return fault.vouchFor(time);
         }
     }
 
@@ -301,29 +301,27 @@ public class MechanismIOYams implements MechanismIO {
         return Optional.empty();
     }
 
-    /** Takes in the time of the current position; true if it is later than every one before it. */
-    private boolean sawNewPosition() {
-        double time = positionTime.getAsDouble();
+    /**
+     * Takes in when a position arrived; true if it is later than every one before it and the motor
+     * vouches for it. Without the motor's word it is used up all the same.
+     */
+    private boolean isNewPosition(double time) {
+        double vouched =
+                externalPosition.isPresent() ? externalPosition.get().vouchFor(time) : time;
         if (!Double.isFinite(time)) {
             return false;
         }
         if (Double.isNaN(newestPositionTime)) {
-            newestPositionTime = time; // the first one could be of any age
+            newestPositionTime = vouched; // the first one could be of any age
             return false;
         }
-        if (time <= newestPositionTime) {
-            return false;
-        }
-        newestPositionTime = time;
-        return true;
+        boolean later = time > newestPositionTime;
+        useUp(time);
+        return later && !Double.isNaN(vouched);
     }
 
-    /** No position that is there by now counts as new later, also if the motor did not vouch for it. */
-    private void useUpNewestPosition() {
-        double time =
-                externalPosition.isPresent()
-                        ? externalPosition.get().time()
-                        : talonPosition.isPresent() ? Double.NaN : positionTime.getAsDouble();
+    /** No position that arrived up to this time counts as new later. */
+    private void useUp(double time) {
         if (Double.isFinite(time) && time > newestPositionTime) { // not before the first one
             newestPositionTime = time;
         }
@@ -343,14 +341,21 @@ public class MechanismIOYams implements MechanismIO {
             confirmedResetRotations = Double.NaN; // whatever it took, it has forgotten
         }
         inputs.confirmedResetRotations = confirmedResetRotations;
-        // Read before the position itself, which is then at least this new.
-        inputs.positionFresh = sawNewPosition();
+        // YAMS reads the position for itself. If the time is the same before and after that, it is the
+        // time of that very position. If not, another one arrived in between and everything is read
+        // again: throwing it away could go on for as long as the encoder keeps step with the loop.
+        double time = positionTime.getAsDouble();
+        MotorInputs.update(inputs, motor, reset);
+        double timeAfter = positionTime.getAsDouble();
+        if (timeAfter > time) { // once: readings come 5 ms or more apart, and a read takes far less
+            time = timeAfter;
+            MotorInputs.update(inputs, motor, reset);
+            timeAfter = positionTime.getAsDouble();
+        }
+        inputs.positionFresh = isNewPosition(time); // the position is at least this new
+        useUp(timeAfter); // and could be this one, if they still differ
         positionTimed |= !Double.isNaN(newestPositionTime);
         inputs.positionTimed = positionTimed;
-        MotorInputs.update(inputs, motor, reset);
-        // YAMS reads the position for itself, so one that arrived since the time was read can be in the
-        // inputs already. It must not count again in the next loop.
-        useUpNewestPosition();
         inputs.externalEncoder = externalPosition.isPresent();
         talonPosition.ifPresent(position -> position.read(inputs));
         inputs.connected = connected.getAsBoolean();
@@ -394,8 +399,7 @@ public class MechanismIOYams implements MechanismIO {
         if (writePosition.test(rotations)) {
             confirmedResetRotations = rotations;
         }
-        sawNewPosition(); // what is there already is not an answer to this reset
-        useUpNewestPosition();
+        isNewPosition(positionTime.getAsDouble()); // what is there already is not an answer to this reset
     }
 
     @Override

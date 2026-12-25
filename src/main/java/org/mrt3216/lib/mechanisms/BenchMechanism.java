@@ -88,12 +88,22 @@ public class BenchMechanism extends SubsystemBase {
     static final int GOAL_FRESH_READINGS = 2;
 
     /**
-     * The same with an external encoder: about 0.1 s. When it fails it can repeat its last position,
-     * each one new, until the motor reports that. That took up to 16 ms in Phoenix's simulation; no
-     * one has timed a real motor. A motor that needs longer than this can still end a go-to command
-     * on an old position: nothing here can know better than the motor.
+     * New positions that a dead external encoder may still repeat before the motor reports it: 0.1 s,
+     * as each needs its own report from the motor, sent every 20 ms. The report took up to 16 ms in
+     * Phoenix's simulation; no one has timed a real motor.
      */
-    static final int EXTERNAL_GOAL_FRESH_READINGS = 5;
+    static final int ENCODER_FAULT_READINGS = 5;
+
+    /**
+     * {@link #GOAL_FRESH_READINGS} with an external encoder. It can fail at any reading, also just
+     * before the last one, and that last one is then a repeat: the motor always reports later than it
+     * happens, so no rule can prove the newest position. This one proves the first two instead. If
+     * the encoder had failed before those, the motor would have said so by now. So the mechanism was
+     * really at the goal, on as many readings as without an external encoder, however the encoder
+     * failed after them. A motor that needs longer than {@link #ENCODER_FAULT_READINGS} to report it
+     * can still end a go-to command on an old position.
+     */
+    static final int EXTERNAL_GOAL_FRESH_READINGS = GOAL_FRESH_READINGS + ENCODER_FAULT_READINGS;
 
     /** Loops without an answer (0.5 s at 20 ms) before the alert: rides out a short CAN hiccup. */
     static final int DISCONNECTED_ALERT_LOOPS = 25;
