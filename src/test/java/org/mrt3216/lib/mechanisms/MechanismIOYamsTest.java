@@ -526,13 +526,12 @@ class MechanismIOYamsTest {
         assertEquals(2.0, inputs.positionRotations, 0.005);
     }
 
-    private static SmartMechanism mechanismWithEncoder(int canId, Object encoder) {
+    private static SmartMechanism mechanismWithEncoder(int canId, Object encoder, boolean used) {
         var config =
                 new SmartMotorControllerConfig(new SubsystemBase() {})
                         .withGearing(10.0)
                         .withExternalEncoder(encoder)
-                        .withExternalEncoderGearing(1.0)
-                        .withUseExternalFeedbackEncoder(true);
+                        .withUseExternalFeedbackEncoder(used);
         TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
         return new BareMechanism(new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config));
     }
@@ -542,7 +541,7 @@ class MechanismIOYamsTest {
     void aDeadCANcodersLastPositionIsNotNew() throws InterruptedException {
         assertTrue(HAL.initialize());
         CANcoder encoder = new CANcoder(34, new CANBus(""));
-        MechanismIOYams io = new MechanismIOYams(mechanismWithEncoder(34, encoder));
+        MechanismIOYams io = new MechanismIOYams(mechanismWithEncoder(34, encoder, true));
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         encoder.getSimState().setRawPosition(0.25);
         Thread.sleep(200);
@@ -563,6 +562,23 @@ class MechanismIOYamsTest {
             assertFalse(inputs.positionFresh, "loop " + i);
             assertTrue(inputs.positionTimed);
             assertTrue(inputs.connected, "the motor itself still answers");
+        }
+    }
+
+    /** A CANcoder that is there but not used for the position says nothing about how new that is. */
+    @Test
+    void aCANcoderThatYamsDoesNotReadDoesNotTimeThePosition() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANcoder encoder = new CANcoder(32, new CANBus(""));
+        MechanismIOYams io = new MechanismIOYams(mechanismWithEncoder(32, encoder, false));
+        SimulatedMotors.setRate(encoder.getPosition(), 0.0);
+        Thread.sleep(200);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        for (int i = 0; i < 3; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionFresh, "loop " + i);
         }
     }
 
