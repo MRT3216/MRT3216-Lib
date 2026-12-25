@@ -74,12 +74,15 @@ public class GyroIOPigeon2 implements GyroIO {
         collisionGravityY = pigeon.getGravityVectorY();
         collisionGravityZ = pigeon.getGravityVectorZ();
 
-        Pigeon2Configuration pigeonConfig =
-                config.pigeonConfigs() != null ? config.pigeonConfigs() : new Pigeon2Configuration();
-        PhoenixUtil.tryUntilOk(
-                "Pigeon CAN " + config.pigeonId() + ": config",
-                5,
-                () -> pigeon.getConfigurator().apply(pigeonConfig, 0.25));
+        // None given: leave what the Pigeon has. Defaults would wipe the mount calibration that Tuner X
+        // stored in it.
+        Pigeon2Configuration pigeonConfig = config.pigeonConfigs();
+        if (pigeonConfig != null) {
+            PhoenixUtil.tryUntilOk(
+                    "Pigeon CAN " + config.pigeonId() + ": config",
+                    5,
+                    () -> pigeon.getConfigurator().apply(pigeonConfig, 0.25));
+        }
         PhoenixUtil.tryUntilOk(
                 "Pigeon CAN " + config.pigeonId() + ": yaw reset",
                 5,
