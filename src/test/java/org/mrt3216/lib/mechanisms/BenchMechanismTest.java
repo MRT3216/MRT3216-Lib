@@ -1027,6 +1027,25 @@ class BenchMechanismTest {
         assertFalse(mechanism.positionLost());
     }
 
+    /** The simulation robots use, with nothing of the test in between. */
+    @Test
+    void thePlainSimulationCanBeHomed() {
+        MechanismIOSim io = newSimIO();
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        assertTrue(Double.isNaN(inputs.confirmedResetRotations), "nothing was reset yet");
+
+        BenchMechanism mechanism =
+                track(new BenchMechanism("Test/Bench", owner -> io, TOLERANCE));
+        for (double home : new double[] {0.5, -1.25}) {
+            mechanism.setHome(home);
+            periodicStillLost(mechanism, 4);
+            mechanism.periodic();
+            assertFalse(mechanism.positionLost());
+            assertEquals(home, mechanism.getPositionRotations(), TOLERANCE);
+        }
+    }
+
     private static void periodicStillLost(BenchMechanism mechanism, int loops) {
         for (int i = 0; i < loops; i++) {
             mechanism.periodic();
