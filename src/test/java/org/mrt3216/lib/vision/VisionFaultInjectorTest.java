@@ -130,13 +130,100 @@ class VisionFaultInjectorTest {
     @Test
     void disconnectedCameraSendsNothingAndReportsNotConnected() {
         VisionFaultInjector faults = new VisionFaultInjector().setDisconnected(true);
-        VisionIOInputs in = inputs(1.0);
+        VisionIOInputs in = withTarget(inputs(1.0), 12.0);
         faults.apply(in);
         assertFalse(in.connected);
+        assertFalse(in.hasTarget);
+        assertEquals(0.0, in.latestTargetObservation.tx().getDegrees(), 0.0);
         assertEquals(0, in.frames.length);
         assertEquals(0, in.tags.length);
         faults.clear();
         assertFalse(faults.isActive());
+    }
+
+    private static VisionIOInputs withTarget(VisionIOInputs in, double yawDeg) {
+        in.hasTarget = true;
+        in.latestTargetObservation =
+                new VisionIO.TargetObservation(Rotation2d.fromDegrees(yawDeg), Rotation2d.ZERO);
+        return in;
+    }
+
+    /** As with a real camera that stalls: the last target seen, until it is too old to aim with. */
+    @Test
+    void aDropoutKeepsTheLastTargetBrieflyThenClearsIt() {
+        VisionFaultInjector faults = new VisionFaultInjector();
+        faults.apply(withTarget(inputs(1.0), 5.0));
+        faults.setDropRate(1.0);
+
+        VisionIOInputs in = withTarget(inputs(1.1), 9.0); // the 9 degrees are in the dropped frame
+        faults.apply(in);
+        assertTrue(in.hasTarget);
+        assertEquals(5.0, in.latestTargetObservation.tx().getDegrees(), 1e-9);
+
+        in = withTarget(inputs(1.3), 9.0);
+        faults.apply(in);
+        assertTrue(in.connected);
+        assertFalse(in.hasTarget);
+        assertEquals(0.0, in.latestTargetObservation.tx().getDegrees(), 0.0);
+
+        faults.clear();
+        in = withTarget(inputs(1.4), 7.0);
+        faults.apply(in);
+        assertTrue(in.hasTarget);
+        assertEquals(7.0, in.latestTargetObservation.tx().getDegrees(), 1e-9);
+    }
+
+    /** Two frames in one loop, 1.10 gets through and 1.20 does not, after a target at 5 degrees. */
+    private static VisionIOInputs onlyTheOlderFrameGetsThrough(VisionFaultInjector faults) {
+        faults.apply(withTarget(inputs(1.0), 5.0));
+        faults.setDropWindow(1.15, 9.0);
+        return withTarget(inputs(1.10, 1.20), 9.0); // the 9 degrees are in the newer one
+    }
+
+    @Test
+    void anOlderFrameThatShowsNoTargetClearsTheOneBeforeIt() {
+        VisionFaultInjector faults = new VisionFaultInjector();
+        VisionIOInputs in = onlyTheOlderFrameGetsThrough(faults);
+        in.tags = new TagObservation[] {in.tags[1]}; // only the dropped frame has a tag
+        faults.apply(in);
+        assertEquals(1, in.frames.length);
+        assertEquals(1.10, in.frames[0].timestamp());
+        assertFalse(in.hasTarget, "the target from 1.0 is not in the frame from 1.1");
+        assertEquals(0.0, in.latestTargetObservation.tx().getDegrees());
+    }
+
+    @Test
+    void anOlderFrameThatGetsThroughGivesItsOwnTargetForItsOwnTime() {
+        VisionFaultInjector faults = new VisionFaultInjector();
+        VisionIOInputs in = onlyTheOlderFrameGetsThrough(faults);
+        // Best tag first: 45 degrees to the right and level, then one straight ahead.
+        Transform3d right = new Transform3d(new Translation3d(2.0, -2.0, 0.0), Rotation3d.ZERO);
+        in.tags =
+                new TagObservation[] {
+                    new TagObservation(0, 1, right, right, 0.1, false),
+                    new TagObservation(0, 2, TAG_FROM_CAMERA, TAG_FROM_CAMERA, 0.1, false),
+                    in.tags[1]
+                };
+        faults.apply(in);
+        assertTrue(in.hasTarget);
+        assertEquals(45.0, in.latestTargetObservation.tx().getDegrees(), 1e-9);
+        assertEquals(0.0, in.latestTargetObservation.ty().getDegrees(), 1e-9);
+
+        // Its age counts from 1.10, not from the frame before it or the dropped one.
+        in = withTarget(inputs(1.34), 9.0);
+        faults.apply(in);
+        assertTrue(in.hasTarget, "0.24 s old");
+        assertEquals(45.0, in.latestTargetObservation.tx().getDegrees(), 1e-9);
+        in = withTarget(inputs(1.36), 9.0);
+        faults.apply(in);
+        assertFalse(in.hasTarget, "0.26 s old");
+    }
+
+    @Test
+    void aCameraWhoseFramesNeverArrivedHasNoTarget() {
+        VisionIOInputs in = withTarget(inputs(1.0), 9.0);
+        new VisionFaultInjector().setDropRate(1.0).apply(in);
+        assertFalse(in.hasTarget);
     }
 
     @Test
