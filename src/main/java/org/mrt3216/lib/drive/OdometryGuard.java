@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.drive;
 
+import java.util.Arrays;
 import java.util.Optional;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -24,11 +25,15 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  *   <li>its wheel moved no farther than it could have, see below.
  * </ul>
  *
+ * <p>A message is remembered until its module counts, so a reading may be up to 50 ms old then. What is
+ * missing comes with its next one.
+ *
  * <p>Two such modules are enough to know how the robot moved. The pose estimator needs four, so the
  * others get the motion these two say they had. For one that is only silent for a moment, that is
- * where it is taken to be: its next message brings just the difference. With fewer than two, the guard
- * waits as long as at least two may still say how far they went: nothing moves, and the next step brings
- * the whole distance. If not even two are left, that distance is lost, the position holds (heading
+ * where it is taken to be: its next message brings just the difference. If its wheel turned meanwhile, it
+ * is taken to have gone in the direction halfway between its two angles. With fewer than two, the guard
+ * waits, for at most 60 ms, as long as at least two may still say how far they went: nothing moves, and
+ * the next step brings the whole distance. If not even two are left, or it takes longer, that distance is lost, the position holds (heading
  * still follows the gyro, and vision still corrects) and all start over together.
  *
  * <p>What tells a silent motor from one at rest is the arrival of its messages, not what they say: at
@@ -48,6 +53,10 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * and when the last messages before a pause are old ones that came late, the wheels seem to stop. A long
  * pause just then looks like a jump of all: its distance is lost once (less than 0.24 m at 4 m/s), and
  * the guard says that it holds.
+ *
+ * <p>Known limit: at more than about 1.5 m/s a good wheel can be taken for a jump when messages of
+ * several modules go missing in turns: its reading was old when it last counted, so the next one brings more than a wheel can go in one sample. It starts anew. With
+ * two others nothing is lost; without them the distance is, and the guard says that it holds.
  *
  * <p>Known limit: during one pause an encoder starts anew and, of the other three modules, two die. Only
  * one module then knows the distance of that pause, and one is not enough, so it is lost once, in the
@@ -100,10 +109,16 @@ final class OdometryGuard {
     private final Translation2d[] modules;
     private final double maxSpeedMetersPerSec;
 
-    /** Each module's reading at the last step that counted; of a silent one, what it would have been. */
+    /** Each module's reading when it last counted. */
     private final SwerveModulePosition[] lastRaw;
+    /** How far the others say it went since then, in robot directions. */
+    private final Translation2d[] stoodIn;
+    /** Whether a sample passed since then. */
+    private final boolean[] wasSilent;
+    /** Whether a message of its drive motor came since then. */
+    private final boolean[] hasNews;
     private final boolean[] hasBaseline;
-    /** When that was: the same moment for every module, so all travel covers the same time. */
+    /** When the last step was counted. */
     private double lastStepTime = Double.NaN;
     /** Each wheel's speed before the last pause, and the measurement now running. */
     private final double[] speed;
@@ -129,6 +144,9 @@ final class OdometryGuard {
         int n = modules.length;
         lastRaw = new SwerveModulePosition[n];
         hasBaseline = new boolean[n];
+        stoodIn = new Translation2d[n];
+        wasSilent = new boolean[n];
+        hasNews = new boolean[n];
         speed = new double[n];
         speedDistance = new double[n];
         lastStepSpeed = new double[n];
@@ -137,6 +155,7 @@ final class OdometryGuard {
         rejectCounts = new long[n];
         for (int i = 0; i < n; i++) {
             lastRaw[i] = new SwerveModulePosition();
+            stoodIn[i] = Translation2d.ZERO;
             fused[i] = new SwerveModulePosition();
             rejects[i] = Reject.NONE;
         }
@@ -170,7 +189,7 @@ final class OdometryGuard {
         usedCount = 0;
         int silent = 0;
         for (int i = 0; i < n; i++) {
-            double travel = raw[i].distance - lastRaw[i].distance;
+            hasNews[i] |= isNew[i];
             Reject reject = Reject.NONE;
             if (!answering[i] && !late[i]) {
                 reject = Reject.NOT_ANSWERING;
@@ -178,15 +197,18 @@ final class OdometryGuard {
                 reject = Reject.NOT_FINITE;
             } else if (!hasBaseline[i]) {
                 reject = answering[i] ? Reject.NEW_BASELINE : Reject.LATE;
-            } else if (!answering[i] || !isNew[i]) {
+            } else if (!answering[i] || !hasNews[i]) {
                 reject = answering[i] ? Reject.NONE : Reject.LATE;
                 silent++;
-            } else if (Math.abs(travel) > maxTravel
-                    && !fitsPause(i, stepSecs, travel, maxTravel)) {
-                reject = Reject.JUMP;
             } else {
-                moved[i] = new Translation2d(travel, raw[i].angle);
-                usedCount++;
+                Translation2d travel = travelSinceItCounted(i, raw[i]);
+                if (travel.getNorm() > maxTravel
+                        && !fitsPause(i, stepSecs, travel, raw[i].angle, maxTravel)) {
+                    reject = Reject.JUMP;
+                } else {
+                    moved[i] = travel;
+                    usedCount++;
+                }
             }
             rejects[i] = reject;
             if (reject == Reject.NOT_ANSWERING
@@ -199,46 +221,62 @@ final class OdometryGuard {
 
         headingChangeRad = 0.0;
         boolean known = usedCount >= MIN_MODULES;
-        waiting = !known && usedCount + silent >= MIN_MODULES;
+        waiting = !known && usedCount + silent >= MIN_MODULES && stepSecs <= MAX_PAUSE_SECS;
         if (waiting) {
+            Arrays.fill(wasSilent, true);
             return; // every baseline stays: the next step brings all of the distance
+        }
+        boolean[] measured = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            measured[i] = moved[i] != null;
         }
         if (known) {
             headingChangeRad = fillFromTheOthers(modules, moved);
             for (int i = 0; i < n; i++) {
-                move(i, moved[i], raw[i].angle, rejects[i] == Reject.NONE && isNew[i]);
+                fused[i] = move(fused[i], moved[i], raw[i], measured[i] && !wasSilent[i]);
             }
         }
         measureSpeeds(known, moved, raw, stepSecs);
         lastStepTime = timestamp;
         for (int i = 0; i < n; i++) {
-            if (known && hasBaseline[i]) {
-                continue; // move() took it along
+            if (known && hasBaseline[i] && !measured[i]) {
+                stoodIn[i] = stoodIn[i].plus(moved[i]);
+                wasSilent[i] = true;
+                continue;
             }
-            // Only a reading from this moment covers the same time as the others from here on
-            hasBaseline[i] = answering[i] && isNew[i] && isFinite(raw[i]);
+            // A module that starts needs a reading from this moment: the others go on from here too
+            hasBaseline[i] = measured[i] && known || answering[i] && isNew[i] && isFinite(raw[i]);
             lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
+            stoodIn[i] = Translation2d.ZERO;
+            wasSilent[i] = false;
+            hasNews[i] = false;
         }
     }
 
     /**
-     * Moves one module by what it did, or by what the others say it did. A silent one's baseline goes
-     * along: its next reading then brings only the difference, however long it was silent.
+     * What a module's reading adds to what the others already said it did. While it was silent its wheel
+     * may have turned: then it went, near enough, in the direction halfway between the two angles.
      */
-    private void move(int module, Translation2d moved, Rotation2d angle, boolean measured) {
-        double travel = rawTravel(moved, angle);
-        lastRaw[module] = new SwerveModulePosition(lastRaw[module].distance + travel, angle);
-        SwerveModulePosition before = fused[module];
-        if (measured) {
-            fused[module] = new SwerveModulePosition(before.distance + travel, angle);
-            return;
+    private Translation2d travelSinceItCounted(int module, SwerveModulePosition raw) {
+        SwerveModulePosition last = lastRaw[module];
+        Rotation2d angle = wasSilent[module] ? last.angle.interpolate(raw.angle, 0.5) : raw.angle;
+        return new Translation2d(raw.distance - last.distance, angle).minus(stoodIn[module]);
+    }
+
+    /** A module's position after a step. Its wheel gives the direction only where it says nothing else. */
+    private static SwerveModulePosition move(
+            SwerveModulePosition from, Translation2d step, SwerveModulePosition raw, boolean alongWheel) {
+        double along = rawTravel(step, raw.angle);
+        if (alongWheel) {
+            return new SwerveModulePosition(from.distance + along, raw.angle);
         }
-        double distance = moved.getNorm();
-        Rotation2d direction =
-                distance > 1e-9
-                        ? new Rotation2d(Math.atan2(moved.getY(), moved.getX()))
-                        : before.angle;
-        fused[module] = new SwerveModulePosition(before.distance + distance, direction);
+        double distance = along < 0.0 ? -step.getNorm() : step.getNorm();
+        if (Math.abs(distance) < 1e-9) {
+            return new SwerveModulePosition(from.distance, from.angle);
+        }
+        return new SwerveModulePosition(
+                from.distance + distance,
+                new Rotation2d(Math.atan2(step.getY() / distance, step.getX() / distance)));
     }
 
     private static boolean isFinite(SwerveModulePosition reading) {
@@ -250,10 +288,11 @@ final class OdometryGuard {
      * taken it since the last step, and no farther than the fastest wheel gets in that time. Without
      * a pause that is never more than {@code maxTravel}.
      */
-    private boolean fitsPause(int module, double pause, double travel, double maxTravel) {
-        return pause <= MAX_PAUSE_SECS
-                && Math.abs(travel - speedBeforePause(module) * pause) <= maxTravel
-                && Math.abs(travel) <= maxSpeedMetersPerSec * SPEED_MARGIN * pause + SLACK_METERS;
+    private boolean fitsPause(
+            int module, double pause, Translation2d travel, Rotation2d angle, double maxTravel) {
+        Translation2d expected = new Translation2d(speedBeforePause(module) * pause, angle);
+        return travel.minus(expected).getNorm() <= maxTravel
+                && travel.getNorm() <= maxSpeedMetersPerSec * SPEED_MARGIN * pause + SLACK_METERS;
     }
 
     /**

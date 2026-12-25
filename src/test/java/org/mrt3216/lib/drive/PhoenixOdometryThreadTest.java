@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
@@ -177,7 +178,7 @@ class PhoenixOdometryThreadTest {
      * reading is called late until it is too old, and no distance is lost.
      */
     @Test
-    void aPauseThatIsNotTheSameForBothMotorsLosesNoDistance() throws InterruptedException {
+    void aPauseThatIsNotTheSameForBothMotorsLosesNoDistance() throws Exception {
         CANBus bus = new CANBus("");
         try (TalonFX drive = new TalonFX(9, bus);
                 TalonFX steer = new TalonFX(10, bus)) {
@@ -218,7 +219,9 @@ class PhoenixOdometryThreadTest {
                 boolean same = round % 4 < 2; // back in the same order, or the other way round
                 CompletableFuture<Void> pause = null;
                 // Until ten samples after the pause
+                long deadline = System.nanoTime() + 5_000_000_000L;
                 for (int sample = 0, after = 0; after < 10; sample++) {
+                    assertTrue(System.nanoTime() < deadline, "the pause never ended, round " + round);
                     if (sample == 10) {
                         // Beside the samples, so that slow calls to the motors do not make it longer
                         pause =
@@ -263,7 +266,7 @@ class PhoenixOdometryThreadTest {
                         lastGoodTime = time;
                     }
                 }
-                pause.join(); // fails here if it failed there
+                pause.get(5, TimeUnit.SECONDS); // fails here if it failed there
                 if (round > 0 && !tooOld && oldest(positions) < 0.02) {
                     whole++;
                     uneven += unevenNow;

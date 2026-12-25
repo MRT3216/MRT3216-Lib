@@ -21,6 +21,8 @@ import org.wpilib.math.kinematics.SwerveModulePosition;
 class OdometryOrdersTest {
     private static final double SAMPLE_SECS = 0.004;
     private static final double MAX_SPEED = 4.0;
+    /** What the guard always lets pass in a sample: 20 ms at 1.25 times the top speed, and 2 cm. */
+    private static final double USUAL_TRAVEL = 0.12;
     private static final Translation2d[] MODULES = {
         new Translation2d(0.3, 0.3),
         new Translation2d(0.3, -0.3),
@@ -64,9 +66,20 @@ class OdometryOrdersTest {
 
         final boolean[] knows = new boolean[4];
         final boolean[] restarted = new boolean[4];
+        /** Whether it was heard since the last counted step. */
+        final boolean[] news = new boolean[4];
         double lastStep = 0.0;
         double drivenSecs = 0.0;
         double turnedRad = 0.0;
+        /** Where each module got, in robot directions. */
+        final Translation2d[] went = new Translation2d[4];
+        final double[] lastHeard = new double[4];
+        /** What it said when it last counted, and where the guard had it then and one sample ago. */
+        final double[] said = new double[4];
+        final Translation2d[] wentThen = new Translation2d[4];
+        final Translation2d[] wentBefore = new Translation2d[4];
+        /** Good wheels the guard took for a jump. */
+        int refused = 0;
         final double turnRate;
         boolean lost = false;
 
@@ -78,6 +91,8 @@ class OdometryOrdersTest {
                 double y = radPerSec * MODULES[i].getX();
                 speed[i] = Math.hypot(x, y);
                 angle[i] = new Rotation2d(Math.atan2(y, x));
+                went[i] = Translation2d.ZERO;
+                wentThen[i] = Translation2d.ZERO;
             }
         }
 
@@ -85,6 +100,18 @@ class OdometryOrdersTest {
         void restart(int module) {
             offset[module] -= 2.0;
             restarted[module] = true;
+        }
+
+        /** The same with every module dead that would be silent for longer than a reading may be old. */
+        void sampleWithAge(State[] states) {
+            State[] aged = states.clone();
+            for (int i = 0; i < 4; i++) {
+                double age = time + sampleSecs - lastHeard[i];
+                if (aged[i] != State.HEARD && age > PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                    aged[i] = State.DEAD;
+                }
+            }
+            sample(aged);
         }
 
         void sample(State[] states) {
@@ -98,11 +125,20 @@ class OdometryOrdersTest {
                 late[i] = states[i] == State.LATE;
                 isNew[i] = states[i] == State.HEARD;
                 if (isNew[i]) {
+                    lastHeard[i] = time;
                     reported[i] = speed[i] * time + offset[i];
                 }
                 raw[i] = new SwerveModulePosition(reported[i], angle[i]);
             }
+            SwerveModulePosition[] before = guard.positions();
             guard.update(time, answering, late, isNew, raw);
+            SwerveModulePosition[] after = guard.positions();
+            for (int i = 0; i < 4; i++) {
+                Translation2d step =
+                        new Translation2d(after[i].distance - before[i].distance, after[i].angle);
+                wentBefore[i] = went[i];
+                went[i] = went[i].plus(step);
+            }
             turnedRad += guard.headingChangeRad();
             for (int i = 0; i < 4; i++) {
                 assertEquals(late[i], guard.reject(i) == Reject.LATE, "late has its own name");
@@ -113,36 +149,64 @@ class OdometryOrdersTest {
         /**
          * The rule: a module knows how far it went since the last counted step, unless it died or its
          * encoder started anew since. While two know, nothing may get lost, and a step counts as soon as
-         * two of them are heard. With fewer, the time since the last step is lost, once.
+         * two of them were heard since the last one. With fewer, or when that takes too long, the time
+         * since the last step is lost, once.
+         *
+         * <p>Known limit: a good wheel whose reading is farther than a wheel can go in one sample from
+         * where the guard has it may be taken for a jump. Never a nearer one. It then starts anew.
          */
         void expect(State[] states) {
             int know = 0;
             int heard = 0;
             for (int i = 0; i < 4; i++) {
                 boolean anew = states[i] == State.HEARD && restarted[i];
+                if (guard.reject(i) == Reject.JUMP && !anew) {
+                    double brings =
+                            new Translation2d(reported[i] - said[i], angle[i])
+                                    .minus(wentBefore[i].minus(wentThen[i]))
+                                    .getNorm();
+                    assertTrue(brings > USUAL_TRAVEL, "refused " + brings);
+                    refused++;
+                    anew = true;
+                }
                 knows[i] &= states[i] != State.DEAD && !anew;
                 restarted[i] &= !anew;
+                news[i] |= states[i] == State.HEARD;
+                boolean good = states[i] == State.HEARD || states[i] == State.REPEATS;
                 know += knows[i] ? 1 : 0;
-                heard += knows[i] && states[i] == State.HEARD ? 1 : 0;
+                heard += knows[i] && news[i] && good ? 1 : 0;
             }
-            lost = know < 2;
+            lost = know < 2 || (heard < 2 && time - lastStep > OdometryGuard.MAX_PAUSE_SECS);
             if (!lost && heard < 2) {
                 return; // wait
             }
-            drivenSecs += lost ? 0.0 : time - lastStep;
+            double stepSecs = time - lastStep;
+            drivenSecs += lost ? 0.0 : stepSecs;
             lastStep = time;
             for (int i = 0; i < 4; i++) {
+                boolean good = states[i] == State.HEARD || states[i] == State.REPEATS;
+                boolean counts = knows[i] && news[i] && good && !lost;
+                if (counts || lost || !knows[i]) {
+                    said[i] = reported[i];
+                    wentThen[i] = went[i];
+                }
+                news[i] &= !(counts || lost || !knows[i]);
                 knows[i] = (knows[i] && !lost) || states[i] == State.HEARD;
             }
         }
 
         void check(String what) {
             assertEquals(lost, guard.isHolding(), "the alert, " + what);
-            assertEquals(turnRate * drivenSecs, turnedRad, 1e-6, "turned, " + what);
-            SwerveModulePosition[] now = guard.positions();
+        }
+
+        /** After all are heard again: how far it is off, in seconds of driving. */
+        double offSecs() {
+            double most = Math.abs(turnedRad - turnRate * drivenSecs) / Math.max(1.0, Math.abs(turnRate));
             for (int i = 0; i < 4; i++) {
-                assertEquals(speed[i] * drivenSecs, now[i].distance, 1e-6, i + ", " + what);
+                Translation2d right = new Translation2d(speed[i] * drivenSecs, angle[i]);
+                most = Math.max(most, went[i].minus(right).getNorm() / speed[i]);
             }
+            return most;
         }
 
         void samples(int count, State[] states, String what) {
@@ -168,6 +232,7 @@ class OdometryOrdersTest {
                         robot.samples(3, ALL_HEARD, what);
                         double all = robot.time - SAMPLE_SECS; // the first sample is only the baseline
                         assertEquals(all, robot.drivenSecs, 1e-9, what);
+                        assertEquals(0.0, robot.offSecs(), 1e-6, what);
                     }
                 }
             }
@@ -193,24 +258,27 @@ class OdometryOrdersTest {
                         }
                         robot.samples(2, states(second, 4), what);
                         robot.samples(3, ALL_HEARD, what);
+                        // What is lost can be longer by the age of the last messages: three samples here
+                        assertEquals(0.0, robot.offSecs(), 3 * SAMPLE_SECS + 1e-6, what);
                     }
                 }
             }
         }
     }
 
-    /**
-     * Longer orders, at random but the same in every run, at other sample rates. Slow enough that the
-     * step after a pause passes the normal limit: right after all was lost no wheel's speed is known.
-     */
+    /** Longer orders, at random but the same in every run, at other speeds and sample rates. */
     @Test
     void longOrdersFollowTheRuleToo() {
         Random random = new Random(3216);
-        for (int run = 0; run < 20_000; run++) {
-            double sampleSecs = new double[] {0.004, 0.01, 0.02}[run % 3];
-            Robot robot = new Robot(0.5 + 0.4 * (run % 4), run % 5 * 0.5 - 1.0, sampleSecs);
+        double[] speeds = {0.5, 0.9, 1.3, 1.7, 3.0, 4.0};
+        double[] rates = {0.004, 0.01, 0.02};
+        int[][] refused = new int[rates.length][speeds.length];
+        for (int run = 0; run < 36_000; run++) {
+            int rate = run % 3;
+            int fast = run / 3 % 6;
+            Robot robot = new Robot(speeds[fast], run / 18 % 5 * 0.5 - 1.0, rates[rate]);
             StringBuilder what = new StringBuilder("run " + run + ":");
-            robot.samples((int) (0.05 / sampleSecs) + 2, ALL_HEARD, what.toString());
+            robot.samples((int) (0.05 / rates[rate]) + 2, ALL_HEARD, what.toString());
             for (int part = 0; part < 8; part++) {
                 int mix = random.nextInt(random.nextBoolean() ? 81 : 256);
                 int length = 1 + random.nextInt(3);
@@ -221,14 +289,17 @@ class OdometryOrdersTest {
                 }
                 what.append(' ').append(Arrays.toString(states)).append(length);
                 for (int i = 0; i < length; i++) {
-                    robot.sample(states);
-                    if (robot.time - robot.lastStep > OdometryGuard.MAX_PAUSE_SECS - 2 * sampleSecs - 1e-9) {
-                        robot.sample(ALL_HEARD); // a longer pause is marked as dead
-                    }
+                    robot.sampleWithAge(states);
                     robot.check(what.toString());
                 }
             }
+            robot.samples(2, ALL_HEARD, what.toString());
+            refused[rate][fast] += robot.refused > 0 ? 1 : 0;
         }
+        for (int fast = 0; fast < 3; fast++) {
+            assertEquals(0, refused[0][fast] + refused[1][fast], "refused at " + speeds[fast] + " m/s");
+        }
+        assertTrue(refused[0][5] < 200, "at top speed, 250 samples a second: " + refused[0][5]);
     }
 
     /**
