@@ -48,6 +48,12 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * the others stand in for it. If all of them just came back, the distance of that pause is lost (less
  * than 0.2 m at 4 m/s), on top of the longer outage they came back from.
  *
+ * <p>Known limit: during one pause an encoder starts anew and, of the other three modules, two die. Only
+ * one module then knows the distance of that pause, and one is not enough, so it is lost once (less than
+ * 0.24 m at 4 m/s) and the guard says that it holds. On purpose, the encoder that started anew gets no
+ * baseline while the guard waits: its steps cover less time than those of the others, so together they
+ * would give a wrong motion. If even one of the late modules comes back, nothing is lost.
+ *
  * <p>The baseline is always the newest reading, counted or not. A rejected jump is therefore dropped
  * once, and a module that comes back is used again from its second good sample.
  *
@@ -118,6 +124,8 @@ final class OdometryGuard {
     private final double[] speed;
     private final double[] speedStartTime;
     private final double[] speedStartDistance;
+    /** Speed between the last two messages: rough, but it shows a stop at once. {@link #speed} is 0 after a jump. */
+    private final double[] lastStepSpeed;
     private final SwerveModulePosition[] fused;
     private final Reject[] rejects;
     private final long[] rejectCounts;
@@ -142,6 +150,7 @@ final class OdometryGuard {
         speed = new double[n];
         speedStartTime = new double[n];
         speedStartDistance = new double[n];
+        lastStepSpeed = new double[n];
         fused = new SwerveModulePosition[n];
         rejects = new Reject[n];
         rejectCounts = new long[n];
@@ -222,8 +231,9 @@ final class OdometryGuard {
                                     || reject == Reject.NEW_BASELINE
                                     || reject == Reject.JUMP);
             if (hasBaseline[i]) {
+                double travel = raw[i].distance - lastRaw[i].distance;
                 lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
-                measureSpeed(i, timestamp, reject == Reject.NONE, driveNew[i]);
+                measureSpeed(i, timestamp, travel, reject == Reject.NONE, driveNew[i]);
             }
         }
 
@@ -275,17 +285,33 @@ final class OdometryGuard {
         double pause = timestamp - lastMessageTime[module];
         return pause <= MAX_PAUSE_SECS
                 && pause - longestSilence[module] <= Math.max(MAX_SPREAD_SECS, sampleGapSecs + 1e-9)
-                && Math.abs(travel - speed[module] * pause) <= maxTravel
+                && Math.abs(travel - speedBeforePause(module) * pause) <= maxTravel
                 && Math.abs(travel) <= maxSpeedMetersPerSec * SPEED_MARGIN * pause + SLACK_METERS;
     }
 
+    /**
+     * The slower of the measured speed and that of the last step, so a wheel that stopped just before the
+     * pause gets no room for a jump. A last step that was short only because its message came early or
+     * late makes the guess too low, by an amount the travel that is always allowed covers.
+     */
+    private double speedBeforePause(int module) {
+        double measured = speed[module];
+        double lastStep = lastStepSpeed[module];
+        if (measured * lastStep <= 0.0) {
+            return 0.0;
+        }
+        return Math.abs(lastStep) < Math.abs(measured) ? lastStep : measured;
+    }
+
     /** Keeps a wheel's speed for {@link #fitsPause}. Without a new message there is nothing to measure. */
-    private void measureSpeed(int module, double timestamp, boolean counted, boolean isNew) {
+    private void measureSpeed(
+            int module, double timestamp, double travel, boolean counted, boolean isNew) {
         if (counted && !isNew) {
             return;
         }
         double measured = timestamp - speedStartTime[module];
         double distance = lastRaw[module].distance;
+        lastStepSpeed[module] = travel / (timestamp - lastMessageTime[module]);
         lastMessageTime[module] = timestamp;
         longestSilence[module] = 0.0;
         if (!counted) {

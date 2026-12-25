@@ -362,6 +362,84 @@ class OdometryGuardTest {
         assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.13));
     }
 
+    /**
+     * However short the stop before it, even one message, and wherever in the measurement of the speed it
+     * comes. A wheel that bounces back counts as stopped too.
+     */
+    @Test
+    void aPauseRightAfterAStopMakesNoRoomEither() {
+        for (double sign : new double[] {-1.0, 1.0}) {
+            for (int rolled = 40; rolled < 50; rolled++) {
+                for (int stood = 1; stood <= 8; stood++) {
+                    for (double back : new double[] {0.0, 0.001, 0.02}) {
+                        for (int silent = 1; silent <= 12; silent++) {
+                            for (boolean over : new boolean[] {false, true}) {
+                                OneWheel wheel = new OneWheel();
+                                wheel.read(0.0, 0.0);
+                                wheel.roll(sign * 4.0, rolled * SAMPLE_SECS);
+                                for (int i = 0; i < stood; i++) {
+                                    wheel.meters -= sign * back;
+                                    wheel.read(SAMPLE_SECS, wheel.meters);
+                                }
+                                wheel.pause(0.0, silent * SAMPLE_SECS);
+                                double jump = NORMAL_LIMIT + (over ? 0.001 : -0.001);
+                                assertEquals(
+                                        over ? Reject.JUMP : Reject.NONE,
+                                        wheel.read(SAMPLE_SECS, wheel.meters + sign * jump),
+                                        rolled + " rolled, " + stood + " stood, " + silent + " silent");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** A wheel that slows down gets the room of its new speed, also when a message of it was missed. */
+    @Test
+    void aWheelThatSlowedDownGetsTheRoomOfItsNewSpeed() {
+        for (int missed = 0; missed <= 1; missed++) {
+            for (boolean over : new boolean[] {false, true}) {
+                OneWheel wheel = new OneWheel();
+                wheel.read(0.0, 0.0);
+                wheel.roll(4.0, 0.2);
+                for (int i = 0; i < missed; i++) {
+                    wheel.read(SAMPLE_SECS, wheel.meters, false);
+                }
+                wheel.meters += 2.0 * SAMPLE_SECS * (1 + missed); // now 2 m/s
+                wheel.read(SAMPLE_SECS, wheel.meters);
+                wheel.pause(0.0, 0.036);
+                double step = 2.0 * 0.04 + NORMAL_LIMIT + (over ? 0.001 : -0.001);
+                assertEquals(
+                        over ? Reject.JUMP : Reject.NONE,
+                        wheel.read(SAMPLE_SECS, wheel.meters + step),
+                        missed + " missed");
+            }
+        }
+    }
+
+    /** Messages that come unevenly make one step short. The distance of a pause still counts then. */
+    @Test
+    void aShortStepBeforeAPauseDoesNotLoseItsDistance() {
+        for (double sign : new double[] {-1.0, 1.0}) {
+            for (int silent = 1; silent <= 10; silent++) {
+                OneWheel wheel = new OneWheel();
+                wheel.read(0.0, 0.0);
+                wheel.roll(sign * 4.0, 0.2);
+                // Two samples but only one message's distance; the other one comes after the pause
+                wheel.read(SAMPLE_SECS, wheel.meters, false);
+                wheel.meters += sign * 0.016;
+                wheel.read(SAMPLE_SECS, wheel.meters);
+                wheel.meters += sign * 0.016;
+                wheel.pause(sign * 4.0, silent * SAMPLE_SECS);
+                assertEquals(
+                        Reject.NONE,
+                        wheel.read(SAMPLE_SECS, wheel.meters + sign * 0.016),
+                        silent + " silent samples");
+            }
+        }
+    }
+
     /** A reboot starts another count; the speed is measured in that one, not across the jump. */
     @Test
     void aSpeedIsNotMeasuredAcrossARejectedJump() {
@@ -384,17 +462,19 @@ class OdometryGuardTest {
     @Test
     void aJumpBeforeAPauseIsNoSpeed() {
         for (int samples = 50; samples < 57; samples++) {
-            for (double next : new double[] {-0.25, 0.2}) {
-                OneWheel wheel = new OneWheel();
-                wheel.read(0.0, 0.0);
-                wheel.roll(3.0, samples * SAMPLE_SECS);
-                assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters - 0.2));
-                wheel.meters -= 0.2;
-                wheel.pause(0.0, 0.032);
-                assertEquals(
-                        Reject.JUMP,
-                        wheel.read(SAMPLE_SECS, wheel.meters + next),
-                        next + " m, " + samples + " samples");
+            for (double jump : new double[] {-0.2, 0.2}) {
+                for (double next : new double[] {-0.25, 0.15, 0.2}) {
+                    OneWheel wheel = new OneWheel();
+                    wheel.read(0.0, 0.0);
+                    wheel.roll(3.0, samples * SAMPLE_SECS);
+                    wheel.meters += jump;
+                    assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters));
+                    wheel.pause(0.0, 0.032);
+                    assertEquals(
+                            Reject.JUMP,
+                            wheel.read(SAMPLE_SECS, wheel.meters + next),
+                            jump + " m, then " + next + " m, " + samples + " samples");
+                }
             }
         }
     }
@@ -590,6 +670,16 @@ class OdometryGuardTest {
         wheels.sample(2);
         wheels.sample();
         assertEquals(wheels.truth[2] - 0.04, wheels.guard.positions()[2].distance, 1e-9);
+
+        // Or a sample earlier at the start and one later at the end, 5.5 ms each.
+        wheels = new FourWheels();
+        wheels.sampleSecs = 0.0055;
+        wheels.samples(50);
+        wheels.sample(2);
+        wheels.samples(5, 0, 1, 2, 3);
+        wheels.sample(2);
+        wheels.sample();
+        assertEquals(wheels.truth[2] - 0.022, wheels.guard.positions()[2].distance, 1e-9);
     }
 
     /** One sample in which some modules are late: they repeat what they said last. */
@@ -621,6 +711,7 @@ class OdometryGuardTest {
                     wheels.samples(2);
                 }
                 String what = "way " + way + (oneDead ? ", one dead" : "");
+                double[] last = distances(wheels);
                 for (int sample = 0; sample < 12; sample++) {
                     boolean[] late = new boolean[4];
                     for (int i = 0, rest = way; i < 4; i++, rest /= 9) {
@@ -628,12 +719,85 @@ class OdometryGuardTest {
                     }
                     sampleWithLate(wheels, late);
                     assertFalse(wheels.guard.isHolding(), "nothing is lost yet: no alert, " + what);
+                    // At every step: either all wait, or all are where the robot really is
+                    double[] now = distances(wheels);
+                    double real = wheels.truth[0] - 4.0 * SAMPLE_SECS;
+                    if (!Arrays.equals(now, last)) {
+                        for (int i = 0; i < 4; i++) {
+                            assertEquals(real, now[i], 1e-9, i + " at " + sample + ", " + what);
+                        }
+                    }
+                    last = now;
                 }
                 wheels.samples(3);
                 double counted = wheels.truth[0] - 4.0 * SAMPLE_SECS;
                 for (int i = 0; i < 4; i++) {
                     assertEquals(counted, wheels.guard.positions()[i].distance, 1e-9, i + ", " + what);
                 }
+            }
+        }
+    }
+
+    private static double[] distances(FourWheels wheels) {
+        return Arrays.stream(wheels.guard.positions()).mapToDouble(p -> p.distance).toArray();
+    }
+
+    /**
+     * Known limit: during a pause one encoder starts anew and two modules die. Only one module still
+     * knows the distance of that pause, so it is lost, once. From then on the two that are left count.
+     */
+    @Test
+    void aPauseThatLeavesOnlyOneModuleIsLostOnce() {
+        for (int waits = 1; waits <= 12; waits++) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(20);
+            double before = wheels.guard.positions()[0].distance;
+            double truthBefore = wheels.truth[0];
+            for (int i = 0; i < 8 && i + waits < 12; i++) {
+                sampleWithLate(wheels, new boolean[] {true, true, true, true});
+            }
+            wheels.truth[1] = 0.0; // it starts anew
+            for (int i = 0; i < waits; i++) {
+                sampleWithLate(wheels, new boolean[] {false, false, true, true});
+                assertFalse(wheels.guard.isHolding(), "the late ones may still bring it all");
+            }
+            wheels.answering[2] = wheels.answering[3] = false;
+            Arrays.fill(wheels.late, false);
+            wheels.sample();
+            assertTrue(wheels.guard.isHolding(), "the position is known to be off");
+            double lost = wheels.truth[0] - truthBefore;
+            assertTrue(lost < 4.0 * OdometryGuard.MAX_PAUSE_SECS, "lost " + lost);
+            assertEquals(before, wheels.guard.positions()[0].distance, 1e-9);
+            wheels.samples(10);
+            assertFalse(wheels.guard.isHolding());
+            for (int i = 0; i < 4; i++) {
+                assertEquals(
+                        before + 10 * 4.0 * SAMPLE_SECS,
+                        wheels.guard.positions()[i].distance,
+                        1e-9,
+                        i + " after " + waits);
+            }
+        }
+    }
+
+    /** The same, but the two late ones come back: then nothing is lost. */
+    @Test
+    void anEncoderThatStartsAnewDuringAWaitLosesNothing() {
+        for (int waits = 1; waits <= 8; waits++) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(20);
+            wheels.truth[1] = -1.0;
+            for (int i = 0; i < waits; i++) {
+                sampleWithLate(wheels, new boolean[] {false, false, true, true});
+            }
+            sampleWithLate(wheels, NONE);
+            wheels.samples(3);
+            for (int i = 0; i < 4; i++) {
+                assertEquals(
+                        wheels.truth[0] - 4.0 * SAMPLE_SECS,
+                        wheels.guard.positions()[i].distance,
+                        1e-9,
+                        i + " after " + waits);
             }
         }
     }
