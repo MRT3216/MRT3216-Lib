@@ -25,7 +25,6 @@ import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
-import org.wpilib.math.geometry.Twist2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
@@ -74,6 +73,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                     "Drive/GyroMountSuspect",
                     "Gyro mount looks wrong (tilted, flipped or turned). Check Drive/ImuMount/.",
                     Alert.Level.MEDIUM);
+    private static final Alert odometryHeldAlert =
+            new Alert(
+                    "Drive/OdometryHeld",
+                    "Too few swerve modules are answering to track the robot's position."
+                            + " Only vision moves it now.",
+                    Alert.Level.HIGH);
     private final ImuMountCheck imuMountCheck = new ImuMountCheck();
     private double lastImuCheckTime = Double.NaN;
 
@@ -82,13 +87,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private Rotation2d rawGyroRotation = Rotation2d.ZERO;
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
     private boolean yawFromWheelsThisLoop = false;
-    private final SwerveModulePosition[] lastModulePositions =
-            new SwerveModulePosition[] {
-                new SwerveModulePosition(),
-                new SwerveModulePosition(),
-                new SwerveModulePosition(),
-                new SwerveModulePosition()
-            };
+    private final OdometryGuard odometryGuard;
+    // The first sample only sets the modules' starting positions, so it always holds.
+    private boolean odometryStarted = false;
     private final SwerveDrivePoseEstimator poseEstimator;
     /**
      * Robot-relative velocity last sent to the modules (after wheel-speed limiting), or null when
@@ -131,12 +132,13 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
         moduleTranslations = config.moduleTranslations();
         kinematics = new SwerveDriveKinematics(moduleTranslations);
+        odometryGuard = new OdometryGuard(moduleTranslations, config.maxLinearSpeedMetersPerSec());
         poseEstimator =
                 new SwerveDrivePoseEstimator(
-                        kinematics, rawGyroRotation, lastModulePositions, Pose2d.ZERO);
+                        kinematics, rawGyroRotation, odometryGuard.positions(), Pose2d.ZERO);
         simTruePose =
                 RobotBase.isSimulation()
-                        ? new SimTruePose(kinematics, lastModulePositions, Pose2d.ZERO)
+                        ? new SimTruePose(kinematics, odometryGuard.positions(), Pose2d.ZERO)
                         : null;
 
         // Start odometry thread (does nothing if no real hardware registered)
@@ -192,13 +194,21 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
     }
 
+    /** For tests. */
+    ImuMountCheck imuMountCheck() {
+        return imuMountCheck;
+    }
+
     /** Feeds the mount check from this loop's logged gyro inputs and the wheels' measured motion. */
     private void updateImuMountCheck() {
         double now = Timer.getTimestamp();
         double dt = now - lastImuCheckTime;
         lastImuCheckTime = now;
-        if (!gyroInputs.connected || !gyroInputs.diagnosticsConnected || Double.isNaN(dt)) {
-            // Old or default pitch, roll and acceleration must not count as evidence.
+        if (!gyroInputs.connected
+                || !gyroInputs.yawVelocityValid
+                || !gyroInputs.diagnosticsConnected
+                || Double.isNaN(dt)) {
+            // Old or default yaw rate, pitch, roll and acceleration must not count as evidence.
             imuMountCheck.skipLoop();
             return;
         }
@@ -257,29 +267,39 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         for (Module module : modules) {
             sampleCount = Math.min(sampleCount, module.getOdometryPositions().length);
         }
+        boolean[] modulesAnswering = new boolean[4];
+        String[] odometryRejects = new String[4];
+        long[] odometryRejectCounts = new long[4];
+        boolean odometryHeld = false;
+        for (int i = 0; i < 4; i++) {
+            odometryRejects[i] = "";
+        }
         for (int i = 0; i < sampleCount; i++) {
             SwerveModulePosition[] modulePositions = new SwerveModulePosition[4];
-            SwerveModulePosition[] moduleDeltas = new SwerveModulePosition[4];
             for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
                 modulePositions[moduleIndex] = modules[moduleIndex].getOdometryPositions()[i];
-                moduleDeltas[moduleIndex] =
-                        new SwerveModulePosition(
-                                modulePositions[moduleIndex].distance
-                                        - lastModulePositions[moduleIndex].distance,
-                                modulePositions[moduleIndex].angle);
-                lastModulePositions[moduleIndex] = modulePositions[moduleIndex];
+                modulesAnswering[moduleIndex] = modules[moduleIndex].isOdometryValid(i);
             }
+            // A module with bad readings must not move the pose: the others stand in for it.
+            odometryGuard.update(sampleTimestamps[i], modulesAnswering, modulePositions);
+            for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
+                if (odometryGuard.reject(moduleIndex) != OdometryGuard.Reject.NONE) {
+                    odometryRejects[moduleIndex] = odometryGuard.reject(moduleIndex).name();
+                }
+            }
+            odometryHeld |= odometryGuard.isHolding();
 
             if (gyroInputs.connected && i < gyroInputs.odometryYawPositions.length) {
                 rawGyroRotation = gyroInputs.odometryYawPositions[i];
             } else {
                 yawFromWheelsThisLoop = true;
-                // No gyro: integrate the rotation from the module deltas instead
-                Twist2d twist = kinematics.toTwist2d(moduleDeltas);
-                rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
+                // No gyro: integrate the rotation from the modules instead
+                rawGyroRotation =
+                        rawGyroRotation.plus(new Rotation2d(odometryGuard.headingChangeRad()));
             }
 
-            poseEstimator.updateWithTime(sampleTimestamps[i], rawGyroRotation, modulePositions);
+            poseEstimator.updateWithTime(
+                    sampleTimestamps[i], rawGyroRotation, odometryGuard.positions());
             if (simTruePose != null) {
                 simTruePose.update(modulePositions);
             }
@@ -287,6 +307,17 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         if (simTruePose != null) {
             Logger.recordOutput("Drive/SimTruePose", simTruePose.getPose());
             Logger.recordOutput("Drive/SimSlipFraction", simTruePose.getSlipFraction());
+        }
+
+        for (int i = 0; i < 4; i++) {
+            odometryRejectCounts[i] = odometryGuard.rejectCount(i);
+        }
+        Logger.recordOutput("Drive/OdometryGuard/Rejects", odometryRejects);
+        Logger.recordOutput("Drive/OdometryGuard/RejectCounts", odometryRejectCounts);
+        Logger.recordOutput("Drive/OdometryGuard/Held", odometryHeld);
+        if (sampleCount > 0) {
+            odometryHeldAlert.set(odometryHeld && odometryStarted);
+            odometryStarted = true;
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
@@ -467,7 +498,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Resets the estimated pose. */
     public void setPose(Pose2d pose) {
-        poseEstimator.resetPosition(rawGyroRotation, getModulePositions(), pose);
+        poseEstimator.resetPosition(rawGyroRotation, odometryGuard.positions(), pose);
         if (simTruePose != null) {
             simTruePose.reset(getModulePositions(), pose);
         }
@@ -504,10 +535,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return poseEstimator.sampleAt(timestampSeconds).map(Pose2d::getRotation);
     }
 
-    /** Current yaw rate: the gyro's when connected, otherwise from the wheels. */
+    /** Current yaw rate: the gyro's when connected and fresh, otherwise from the wheels. */
     @Override
     public double yawRateRadPerSec() {
-        return gyroInputs.connected ? gyroInputs.yawVelocityRadPerSec : getChassisVelocities().omega;
+        return gyroInputs.connected && gyroInputs.yawVelocityValid
+                ? gyroInputs.yawVelocityRadPerSec
+                : getChassisVelocities().omega;
     }
 
     /** Largest |yaw rate| over a past span, from one sample per loop over the last second. */
