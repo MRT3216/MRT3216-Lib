@@ -244,7 +244,12 @@ class GyroIOPigeon2Test {
 
     private static void assertMount(Pigeon2 pigeon, double yaw, double pitch, double roll) {
         MountPoseConfigs mount = new MountPoseConfigs();
-        StatusCode status = pigeon.getConfigurator().refresh(mount, CALL_TIMEOUT_SECS);
+        // The simulated bus can lose a reply (seen on GitHub), as a real one can, so ask again.
+        long end = System.nanoTime() + (long) (LIMIT_SECS * 1e9);
+        StatusCode status;
+        do {
+            status = pigeon.getConfigurator().refresh(mount, CALL_TIMEOUT_SECS);
+        } while (!status.isOK() && System.nanoTime() < end);
         assertTrue(status.isOK(), "reading the mount: " + status);
         assertEquals(yaw, mount.MountPoseYaw, 0.1);
         assertEquals(pitch, mount.MountPosePitch, 0.1);
