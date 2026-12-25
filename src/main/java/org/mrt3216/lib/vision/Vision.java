@@ -256,7 +256,7 @@ public class Vision extends SubsystemBase {
 
     /**
      * Where the cameras last saw the robot, if that was used for its position, the picture is at most this
-     * old, and the heading was not set or turned since. While disabled, the picture has to be from after the
+     * old, and no camera turned the heading since. While disabled, the picture has to be from after the
      * last enable: the robot may have been carried away since then.
      */
     public Optional<Pose2d> recentPose(double maxAgeSecs) {
@@ -592,7 +592,6 @@ public class Vision extends SubsystemBase {
             headingSetCount = control.headingSetCount();
             restartHeading.startOver();
             disabledHeading.headingSet();
-            newestFused = null;
         }
     }
 
