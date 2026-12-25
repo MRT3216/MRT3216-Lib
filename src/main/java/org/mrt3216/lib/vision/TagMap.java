@@ -103,8 +103,9 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
     }
 
     /**
-     * Wraps the drive so vision poses and heading corrections are dropped while {@code blocked} is true. Heading and turn
-     * rate still come from the drive, so vision's logging and checks keep running.
+     * Wraps the drive so vision poses and heading corrections are dropped while {@code blocked} is
+     * true. Heading and turn rate still come from the drive, so vision's logging and checks keep
+     * running.
      *
      * <p>{@code blocked} is also called every time vision reads the heading or turn rate, which
      * {@link Vision} does once per loop, so an interlock wired only through this wrapper still sees
