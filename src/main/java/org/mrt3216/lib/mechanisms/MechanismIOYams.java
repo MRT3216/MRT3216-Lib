@@ -57,12 +57,12 @@ public class MechanismIOYams implements MechanismIO {
 
     private final SmartMechanism mechanism;
     private final SmartMotorController motor;
+    private final Optional<TalonFX> talon;
+    private final Optional<ProLicense> license;
     private final BooleanSupplier connected;
     private final BooleanSupplier resetOccurred;
     private final DoublePredicate writePosition;
     private final DoubleSupplier positionTime;
-    private final Optional<TalonFX> talon;
-    private final Optional<ProLicense> license;
 
     private boolean resetBaselineTaken = false;
     private double confirmedResetRotations = Double.NaN;
@@ -125,13 +125,13 @@ public class MechanismIOYams implements MechanismIO {
             boolean positionTimed) {
         this.mechanism = mechanism;
         this.motor = mechanism.getMotorController();
+        this.talon = talonFX(mechanism);
+        this.license = talon.map(ProLicense::new);
         this.connected = connected;
         this.resetOccurred = resetOccurred;
         this.writePosition = writePosition;
         this.positionTime = positionTime;
         this.positionTimed = positionTimed;
-        this.talon = talonFX(mechanism);
-        this.license = talon.map(ProLicense::new);
     }
 
     /** Phoenix waits for the motor's answer; no answer in time is an error too. */
@@ -215,6 +215,8 @@ public class MechanismIOYams implements MechanismIO {
 
     @Override
     public void updateInputs(MotorInputs inputs) {
+        inputs.proLicenseMissing = license.map(ProLicense::isMissing).orElse(false) && usesPro(motor);
+        talon.ifPresent(device -> licenseAlert(device).set(inputs.proLicenseMissing));
         boolean reset = resetOccurred.getAsBoolean() && resetBaselineTaken;
         resetBaselineTaken = true;
         if (reset) {
@@ -227,8 +229,6 @@ public class MechanismIOYams implements MechanismIO {
         inputs.positionTimed = positionTimed;
         MotorInputs.update(inputs, motor, reset);
         inputs.connected = connected.getAsBoolean();
-        inputs.proLicenseMissing = license.map(ProLicense::isMissing).orElse(false) && usesPro(motor);
-        talon.ifPresent(device -> licenseAlert(device).set(inputs.proLicenseMissing));
     }
 
     @Override
