@@ -62,6 +62,8 @@ public final class StartPosition {
     private boolean sawDriverStation = false;
     /** Whether the autos begin where the robot stands. */
     private boolean beginsHere = false;
+    /** The alliance when the auto that runs began. */
+    private Optional<Alliance> beganFor = Optional.empty();
     /** Where the auto that runs starts, for our alliance. */
     private Pose2d autoStart = Pose2d.ZERO;
     /** Why the auto stands still, while it does. */
@@ -88,7 +90,8 @@ public final class StartPosition {
     /**
      * Autos for {@code getAutonomousCommand()}: the chosen one, begun from where the robot really stands. It
      * drives straight to the start of its path and then follows it. If the robot is more than {@link
-     * StartLight#MAX_FROM_START_METERS} from there, or the alliance is not known, it stands still.
+     * StartLight#MAX_FROM_START_METERS} from there, or the alliance is not known, it stands still. If the alliance
+     * changes while it runs, it stops for good.
      *
      * <p>Only when nothing says where the robot is, it is taken to stand at the start of the auto: before the
      * first auto after a boot or teleop, without a heading from the cameras. After an auto that was cut off it
@@ -120,7 +123,12 @@ public final class StartPosition {
                                 .withTimeout(TO_START_SECS)
                                 .andThen(auto)
                         : auto;
-        return Commands.either(run, Commands.run(drive::stop, drive), () -> begin(auto))
+        // Each stands still by its own command, as one can't be part of two.
+        return Commands.either(
+                        run.until(this::allianceChanged)
+                                .andThen(Commands.run(drive::stop, drive).onlyIf(this::allianceChanged)),
+                        Commands.run(drive::stop, drive),
+                        () -> begin(auto))
                 .finallyDo(
                         () -> {
                             AutoSetup.keepPose(false);
@@ -134,6 +142,7 @@ public final class StartPosition {
         noteRestart(); // an auto can begin before the first periodic()
         Optional<Alliance> alliance = MatchState.getAlliance();
         Optional<Pose2d> start = startOf(auto, alliance);
+        beganFor = alliance;
         if (alliance.isEmpty()) {
             standsStill = Optional.of("NO ALLIANCE");
         } else if (start.isPresent()) {
@@ -153,6 +162,14 @@ public final class StartPosition {
         }
         autoRan |= standsStill.isEmpty();
         return standsStill.isEmpty();
+    }
+
+    /** Whether the alliance is no longer the one that the auto that runs began for. */
+    private boolean allianceChanged() {
+        if (!MatchState.getAlliance().equals(beganFor)) {
+            standsStill = Optional.of("ALLIANCE CHANGED");
+        }
+        return standsStill.isPresent();
     }
 
     private void noteRestart() {
@@ -213,7 +230,7 @@ public final class StartPosition {
                                             : vision.recentPose(SEEN_SECS),
                                     vision.camerasDisagree(),
                                     autoRan,
-                                    beginsHere && restarted,
+                                    restarted,
                                     beginsHere,
                                     vision.camerasContradictHeading()));
             Logger.recordOutput("Dashboard/Start/Color", light.color());

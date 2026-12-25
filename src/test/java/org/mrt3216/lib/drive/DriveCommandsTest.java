@@ -14,7 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.hardware.hal.AllianceStationID;
+import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.simulation.DriverStationSim;
 
@@ -84,6 +86,48 @@ class DriveCommandsTest {
         scheduler.run();
         DriverStationSim.setEnabled(false);
         DriverStationSim.notifyNewData();
+    }
+
+    /** When an auto ends early or none runs, the default drive command has the drive during auto. */
+    @Test
+    void sticksDoNothingDuringAuto() {
+        FakeDrive drive = new FakeDrive();
+        DriveCommands.TeleopConfig config = DriveCommands.TeleopConfig.defaults();
+        for (int axis = 0; axis < 3; axis++) {
+            double x = axis == 0 ? 1.0 : 0.0;
+            double y = axis == 1 ? 1.0 : 0.0;
+            double turn = axis == 2 ? 1.0 : 0.0;
+            for (RobotMode mode : new RobotMode[] {RobotMode.AUTONOMOUS, RobotMode.TELEOPERATED}) {
+                boolean auto = mode == RobotMode.AUTONOMOUS;
+                DriverStationSim.setRobotMode(mode);
+
+                runOnce(DriveCommands.joystickDrive(drive, config, () -> x, () -> y, () -> turn));
+                assertEquals(auto, still(drive.lastCommand), mode + ", axis " + axis);
+
+                runOnce(
+                        DriveCommands.joystickDriveAtAngle(
+                                drive, config, () -> x, () -> y, () -> Rotation2d.ZERO));
+                assertEquals(auto || axis == 2, still(drive.lastCommand), mode + ", at an angle, axis " + axis);
+
+                runOnce(
+                        DriveCommands.joystickDriveAtAngle(
+                                drive, config, () -> x, () -> y, () -> Rotation2d.fromDegrees(90.0)));
+                assertTrue(drive.lastCommand.omega > 0.0, "an auto may use it to turn");
+
+                // Straight ahead of the robot, so that it need not turn.
+                runOnce(
+                        DriveCommands.joystickDriveFacingPoint(
+                                drive, config, () -> x, () -> y, () -> new Translation2d(100.0, 0.0)));
+                assertEquals(
+                        auto || axis == 2, still(drive.lastCommand), mode + ", at a point, axis " + axis);
+            }
+        }
+    }
+
+    private static boolean still(ChassisVelocities velocities) {
+        return Math.abs(velocities.vx) < EPS
+                && Math.abs(velocities.vy) < EPS
+                && Math.abs(velocities.omega) < EPS;
     }
 
     @Test

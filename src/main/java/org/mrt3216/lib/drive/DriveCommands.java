@@ -16,6 +16,7 @@ import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.util.ControllerUtil;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.controller.ProfiledPIDController;
 import org.wpilib.math.filter.SlewRateLimiter;
 import org.wpilib.math.geometry.Rotation2d;
@@ -64,8 +65,14 @@ public final class DriveCommands {
         drive.runVelocity(driverVelocities.toRobotRelative(heading));
     }
 
+    /** A stick, or zero during auto: the default drive command runs then too, when no auto does. */
+    private static double stick(DoubleSupplier axis) {
+        return RobotState.isAutonomous() ? 0.0 : axis.getAsDouble();
+    }
+
     /**
-     * Field-relative drive with two sticks: left stick translates, right stick rotates.
+     * Field-relative drive with two sticks: left stick translates, right stick rotates. The sticks do
+     * nothing during auto, also when none was chosen or it has ended.
      *
      * @param xSupplier forward axis (+ = away from driver)
      * @param ySupplier left axis (+ = left)
@@ -81,9 +88,9 @@ public final class DriveCommands {
                 () -> {
                     Translation2d linear =
                             ControllerUtil.linearVelocityFromSticks(
-                                    xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
+                                    stick(xSupplier), stick(ySupplier), config.deadband());
                     double omega =
-                            ControllerUtil.shapeRotation(omegaSupplier.getAsDouble(), config.deadband());
+                            ControllerUtil.shapeRotation(stick(omegaSupplier), config.deadband());
                     driveFieldRelative(
                             drive,
                             new ChassisVelocities(
@@ -96,7 +103,8 @@ public final class DriveCommands {
 
     /**
      * Field-relative drive where a profiled PID holds the heading. Use for snapping to an angle,
-     * facing a target, or absolute-heading control.
+     * facing a target, or absolute-heading control. The sticks do nothing during auto, but the heading is
+     * held.
      *
      * @param rotationSupplier desired field heading (see {@link org.mrt3216.lib.util.FieldFrame})
      */
@@ -119,7 +127,7 @@ public final class DriveCommands {
                         () -> {
                             Translation2d linear =
                                     ControllerUtil.linearVelocityFromSticks(
-                                            xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
+                                            stick(xSupplier), stick(ySupplier), config.deadband());
                             double omega =
                                     angleController.calculate(
                                             drive.getRotation().getRadians(), rotationSupplier.get().getRadians());

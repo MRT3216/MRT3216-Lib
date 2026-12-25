@@ -70,7 +70,8 @@ Nothing of this changes what an auto does, unless the robot takes its autos from
 
 - It drives straight to the start of its path, for 3 seconds at most and around nothing, and then follows the path.
   It does not set the pose, also when the auto says "reset odometry".
-- More than 1 m from its start, or without an alliance, it stands still. `Dashboard/Start/StandsStill` and the alert
+- More than 1 m from its start, or without an alliance, it stands still. If the alliance changes while it runs, it
+  stops for good. `Dashboard/Start/StandsStill` and the alert
   say why.
 - Without a heading from the cameras it takes the robot to stand at its start, as an auto does without this. A robot
   that was placed wrong then drives wrong; the light was yellow.
@@ -80,7 +81,13 @@ Nothing of this changes what an auto does, unless the robot takes its autos from
 - When the code restarts while the robot is enabled, an auto stands still (`POSITION NOT KNOWN`), unless the cameras
   gave it a heading. Teleop, once enabled, allows the next auto. A restart while disabled can't be told from a
   normal start.
+- An auto that was cut off within 1 m of its start runs again, from where it really is. So does one that ended there.
+- An auto without a starting pose has no such check: it runs at every enable.
 - Don't schedule the chooser's command itself any more: the scheduler throws.
+
+The sticks of the drive commands in `DriveCommands` do nothing during auto. `joystickDriveAtAngle` and
+`joystickDriveFacingPoint` still turn the robot to their heading then, so don't make one the default command of the
+drive if the robot must stand still. Buttons are the robot's own: bind them so that they do nothing in auto either.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

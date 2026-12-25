@@ -433,6 +433,50 @@ class AutoFromHereTest extends PlacedRobot {
         assertEquals("CHECK HEADING", startPosition.light().message());
     }
 
+    /** To the other one or to none, on the way to its start or on its path; and it does not go on. */
+    @Test
+    void whenTheAllianceChangesTheAutoStopsForGood() {
+        for (boolean red : new boolean[] {false, true}) {
+            for (int loops : new int[] {5, 90}) {
+                for (AllianceStationID other :
+                        new AllianceStationID[] {
+                            red ? AllianceStationID.BLUE_1 : AllianceStationID.RED_1, AllianceStationID.UNKNOWN
+                        }) {
+                    boot(red);
+                    place(offStart(-0.8, 0.0, 0.0));
+                    uncover(true);
+                    loops(150);
+                    enableAuto();
+                    loops(loops);
+                    int begun = pathsBegun;
+                    assertEquals(loops > 50 ? 1 : 0, begun);
+                    DriverStationSim.setAllianceStationId(other);
+                    loops(2);
+                    Pose2d there = truth();
+                    loops(20);
+                    DriverStationSim.setAllianceStationId(
+                            red ? AllianceStationID.RED_1 : AllianceStationID.BLUE_1);
+                    loops(80);
+                    assertNear(there, truth(), 1e-6, "it stopped");
+                    assertEquals("Auto stands still: ALLIANCE CHANGED", startPosition.alertText());
+                    assertTrue(startPosition.alerts());
+                    assertEquals(begun, pathsBegun);
+                }
+            }
+        }
+    }
+
+    /** Another station of the same alliance is no change. */
+    @Test
+    void anotherStationOfTheSameAllianceIsNoChange() {
+        enableAuto();
+        loops(50);
+        DriverStationSim.setAllianceStationId(AllianceStationID.BLUE_3);
+        loops(250);
+        assertNear(END, truth(), 0.06, "it went on");
+        assertFalse(startPosition.alerts());
+    }
+
     /** The code comes up while auto runs, somewhere on the field. */
     @Test
     void afterARestartWhileEnabledItStandsStill() {
