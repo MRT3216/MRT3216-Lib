@@ -44,6 +44,7 @@ public class GyroIOPigeon2 implements GyroIO {
     private final StatusSignal<Double> collisionGravityZ;
     private final Queue<Double> yawPositionQueue;
     private final Queue<Double> yawTimestampQueue;
+    private final Queue<Double> yawFrameTimeQueue;
     private final GyroStatusFilter statusFilter = new GyroStatusFilter();
     private final double odometryFrequencyHz;
 
@@ -115,7 +116,9 @@ public class GyroIOPigeon2 implements GyroIO {
         odometryFrequencyHz = config.odometryFrequencyHz();
         applyStatusRates();
         yawTimestampQueue = odometryThread.makeTimestampQueue();
-        yawPositionQueue = odometryThread.registerSignal(yaw.clone());
+        StatusSignal<Angle> odometryYaw = yaw.clone();
+        yawPositionQueue = odometryThread.registerSignal(odometryYaw);
+        yawFrameTimeQueue = odometryThread.makeFrameTimeQueue(odometryYaw);
     }
 
     /**
@@ -159,7 +162,9 @@ public class GyroIOPigeon2 implements GyroIO {
                 PhoenixOdometryThread.isArriving(yaw),
                 PhoenixOdometryThread.isArriving(yawVelocity, MAX_YAW_RATE_AGE_SECS),
                 yawTimestampQueue,
-                yawPositionQueue);
+                yawPositionQueue,
+                yawFrameTimeQueue,
+                PhoenixOdometryThread.frameTime(yaw));
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
         // Mount-check signals: their status does not decide whether the gyro is connected.

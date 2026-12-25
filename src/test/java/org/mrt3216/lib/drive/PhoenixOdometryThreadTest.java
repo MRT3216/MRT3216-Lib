@@ -106,19 +106,25 @@ class PhoenixOdometryThreadTest {
 
             SimulatedMotors.setRate(faulty.getPosition(false), 0.0);
             sampleUntil(thread, bothGood, false, liveGood, timestamps);
-            int samples = 0;
+            // At least a second, and longer when a busy machine lets the live motor's frames come late.
             int liveSamples = 0;
-            for (long end = System.nanoTime() + 1_000_000_000L; System.nanoTime() < end; ) {
+            long start = System.nanoTime();
+            while (System.nanoTime() - start < 1_000_000_000L
+                    || (liveSamples < 50 && System.nanoTime() - start < 10_000_000_000L)) {
                 thread.sampleOnce();
                 assertFalse(bothGood.remove(), "a quiet motor counted as answering");
-                samples++;
-                liveSamples += liveGood.remove() ? 1 : 0;
+                boolean liveWasGood = liveGood.remove();
+                liveSamples += liveWasGood ? 1 : 0;
+                // Its age only grew since the sample, so if it is fresh now, it was then.
+                double liveAge = livePosition.getTimestamp().getLatency();
+                if (livePosition.getStatus().isOK()
+                        && liveAge <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                    assertTrue(liveWasGood, "the quiet motor spoiled the other, " + liveAge + " s old");
+                }
                 double age = Timer.getMonotonicTimestamp() - timestamps.remove();
                 assertTrue(age < 0.1, "a sample was stamped " + age + " s in the past");
             }
-            assertTrue(
-                    liveSamples > samples / 2,
-                    "the quiet motor spoiled the other: " + liveSamples + " good of " + samples);
+            assertTrue(liveSamples >= 50, "only " + liveSamples + " good samples of the live motor");
 
             // Back in the middle of a robot loop: the queue holds bad samples, then good ones.
             thread.sampleOnce();

@@ -4,13 +4,16 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.Pigeon2;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Queue;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.wpilib.hardware.hal.HAL;
@@ -40,17 +43,21 @@ class GyroReturnTest {
     /** What the Pigeon's IO gave the drive this loop. */
     private double[] yawSamples = {};
 
+    private boolean[] yawIsNew = {};
+
     private double newestYaw = 0.0;
 
     /**
      * The thread samples the yaw from before the outage twice more, and only then a new frame comes in.
      * The loop that reads both must not turn the robot back, not for one sample: the robot drives, so a
-     * wrong heading also shows in its position. Small turns count too: they are no jump.
+     * wrong heading also shows in its position. Small turns count too: they are no jump. One of the old
+     * samples can also be queued only after that loop, when the thread was in the middle of it.
      */
     @ParameterizedTest
-    @CsvSource({"60, 0", "60, 1", "6, 0", "6, 1"})
-    void samplesFromBeforeAnOutageDoNotTurnTheRobotBack(double turnDegrees, int freshSamples)
-            throws InterruptedException {
+    @CsvSource({"60, 0, 0", "60, 1, 0", "6, 0, 0", "6, 1, 0", "60, 0, 1", "6, 0, 1"})
+    void samplesFromBeforeAnOutageDoNotTurnTheRobotBack(
+            double turnDegrees, int freshSamples, int lateSamples)
+            throws InterruptedException, ReflectiveOperationException {
         assertTrue(HAL.initialize());
         CANBus bus = new CANBus("");
         try (Pigeon2 pigeon = new Pigeon2(PIGEON_ID, bus)) {
@@ -77,15 +84,24 @@ class GyroReturnTest {
             GyroIOPigeon2Test.setRates(pigeon, RATE_HZ);
             awaitYaw(yaw, turnDegrees);
             sample(freshSamples, 0.0, METERS_PER_SAMPLE);
+            List<Runnable> late = lateSamples > 0 ? holdBackLastSample(io) : List.of();
             drive.periodic();
-            assertEquals(2 + freshSamples, yawSamples.length, "the return loop's samples");
-            assertEquals(0.0, yawSamples[0], 0.01, "from before the outage");
-            assertEquals(0.0, yawSamples[1], 0.01, "from before the outage");
-            assertEquals(turnDegrees, newestYaw, 0.01, "and the gyro is back");
-            if (freshSamples > 0) {
-                assertEquals(turnDegrees, yawSamples[2], 0.01);
+            int samples = 2 + freshSamples - lateSamples;
+            assertEquals(samples, yawSamples.length, "the return loop's samples");
+            for (int i = 0; i < samples; i++) {
+                assertEquals(i < 2 ? 0.0 : turnDegrees, yawSamples[i], 0.01, "sample " + i);
+                assertEquals(i >= 2, yawIsNew[i], "sample " + i);
             }
-            assertDroveStraight(drive, turnDegrees, 2 + freshSamples);
+            assertEquals(turnDegrees, newestYaw, 0.01, "the gyro is back");
+            assertDroveStraight(drive, turnDegrees, samples);
+            if (lateSamples > 0) {
+                late.forEach(Runnable::run);
+                straightLoop(drive, 1);
+                assertEquals(0.0, yawSamples[0], 0.01, "still from before the outage");
+                assertFalse(yawIsNew[0]);
+                assertTrue(yawIsNew[1]);
+                assertDroveStraight(drive, turnDegrees, 2);
+            }
 
             for (int loop = 1; loop <= 40; loop++) { // past the half second of GyroHeading
                 straightLoop(drive, 2);
@@ -93,6 +109,26 @@ class GyroReturnTest {
             }
             assertTrue(drive.isGyroYawFromGyro());
         }
+    }
+
+    /** Takes the last sample out of every queue, and returns what puts it back. */
+    private List<Runnable> holdBackLastSample(GyroIOPigeon2 io) throws ReflectiveOperationException {
+        List<Runnable> putBack = new ArrayList<>();
+        for (String name : new String[] {"yawPositionQueue", "yawTimestampQueue", "yawFrameTimeQueue"}) {
+            Field field = GyroIOPigeon2.class.getDeclaredField(name);
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Queue<Double> queue = (Queue<Double>) field.get(io);
+            List<Double> samples = new ArrayList<>(queue);
+            queue.clear();
+            queue.addAll(samples.subList(0, samples.size() - 1));
+            putBack.add(() -> queue.add(samples.get(samples.size() - 1)));
+        }
+        for (Wheels wheel : wheels) {
+            wheel.holdBackLast();
+            putBack.add(wheel::putBack);
+        }
+        return putBack;
     }
 
     /** Heading and position after {@code samples} more samples straight ahead. */
@@ -153,6 +189,7 @@ class GyroReturnTest {
             public void updateInputs(GyroIOInputs inputs) {
                 io.updateInputs(inputs);
                 newestYaw = inputs.yawPosition.getDegrees();
+                yawIsNew = inputs.odometryYawIsNew;
                 yawSamples = new double[inputs.odometryYawPositions.length];
                 for (int i = 0; i < yawSamples.length; i++) {
                     yawSamples[i] = inputs.odometryYawPositions[i].getDegrees();
@@ -167,6 +204,21 @@ class GyroReturnTest {
         private final List<Double> positionsRad = new ArrayList<>();
         private final List<Rotation2d> angles = new ArrayList<>();
         private double meters = 0.0;
+        private double heldTime;
+        private double heldPositionRad;
+        private Rotation2d heldAngle;
+
+        void holdBackLast() {
+            heldTime = times.remove(times.size() - 1);
+            heldPositionRad = positionsRad.remove(positionsRad.size() - 1);
+            heldAngle = angles.remove(angles.size() - 1);
+        }
+
+        void putBack() {
+            times.add(heldTime);
+            positionsRad.add(heldPositionRad);
+            angles.add(heldAngle);
+        }
 
         void roll(double time, double deltaMeters, double angleDegrees) {
             meters += deltaMeters;

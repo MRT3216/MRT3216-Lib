@@ -26,6 +26,12 @@ class GyroHeadingTest {
         loop(yawDegrees, wheelDegrees, false);
     }
 
+    /** One loop in which the gyro answers, but only yaw from before its return or report is queued. */
+    private void onlyOldYaw(double wheelDegrees, boolean reset) {
+        heading.startLoop(true, reset);
+        heading.sample(null, Math.toRadians(wheelDegrees));
+    }
+
     /** One loop without the gyro. */
     private void gone(double wheelDegrees) {
         heading.startLoop(false, false);
@@ -58,7 +64,7 @@ class GyroHeadingTest {
     void aGyroThatKeptCountingIsBelievedAgainAfterHalfASecond() {
         loop(30.0, 0.0);
         gone(15.0);
-        loop(30.0, 0.0); // its first sample can still be the last one from before the outage
+        onlyOldYaw(0.0, false);
         assertHeading(45.0);
         for (int i = 0; i < 25; i++) {
             loop(50.0 + i, 0.0);
@@ -75,7 +81,7 @@ class GyroHeadingTest {
     void aRebootDuringTheOutageGoesOnFromTheWheels() {
         loop(30.0, 0.0);
         gone(15.0);
-        loop(0.0, 2.0, true);
+        onlyOldYaw(2.0, true);
         assertHeading(47.0);
         loop(0.0, 1.0);
         assertHeading(48.0);
@@ -89,7 +95,7 @@ class GyroHeadingTest {
     void aRebootWithNoOutageDoesNotJump() {
         loop(90.0, 0.0);
         heading.startLoop(true, true);
-        heading.sample(Rotation2d.fromDegrees(90.0), 0.0);
+        heading.sample(null, 0.0);
         heading.sample(Rotation2d.fromDegrees(0.0), Math.toRadians(1.0));
         assertHeading(91.0);
         loop(0.5, 0.5);
@@ -107,14 +113,13 @@ class GyroHeadingTest {
             fresh.sample(Rotation2d.fromDegrees(90.0), 0.0);
             fresh.startLoop(false, false);
             fresh.sample(null, Math.toRadians(10.0));
-            for (int i = 0; i < 1 + late; i++) { // one loop on the wheels, then lined up
+            for (int i = 0; i < late; i++) {
                 fresh.startLoop(true, false);
                 fresh.sample(Rotation2d.fromDegrees(i), 0.0);
-                assertEquals(100.0 + Math.max(0, i - 1), fresh.heading().getDegrees(), EPS, "loop " + i);
+                assertEquals(100.0 + i, fresh.heading().getDegrees(), EPS, "loop " + i);
             }
             fresh.startLoop(true, true);
-            // The loop of the report is on the wheels, which see the robot turn too.
-            fresh.sample(Rotation2d.fromDegrees(late + 1), Math.toRadians(1.0));
+            fresh.sample(null, Math.toRadians(1.0));
             assertEquals(100.0 + late, fresh.heading().getDegrees(), EPS, late + " loops late");
             for (int i = 0; i < 40; i++) {
                 fresh.startLoop(true, false);
@@ -223,7 +228,7 @@ class GyroHeadingTest {
             heading = new GyroHeading();
             loop(30.0, 0.0);
             gone(15.0);
-            loop(50.0, 0.0); // the loop of its return stays on the wheels
+            onlyOldYaw(0.0, false);
             for (int i = 0; i < goodLoops; i++) {
                 loop(50.0, 0.0);
             }
@@ -245,7 +250,7 @@ class GyroHeadingTest {
     void anUnusableYawDoesNotMoveTheHeadingWhenTheHalfSecondRunsOut() {
         loop(30.0, 0.0);
         gone(15.0);
-        loop(50.0, 0.0);
+        onlyOldYaw(0.0, false);
         for (int i = 0; i < 25; i++) {
             loop(50.0, 0.0);
         }
@@ -325,7 +330,7 @@ class GyroHeadingTest {
         loop(41.0, 0.0);
         assertHeading(36.0);
         gone(5.0);
-        for (int i = 0; i < 26; i++) {
+        for (int i = 0; i < 25; i++) {
             loop(50.0, 0.0);
             assertHeading(41.0);
         }
@@ -390,8 +395,12 @@ class GyroHeadingTest {
         loop(52.0, 0.0);
         assertHeading(48.0);
 
-        gone(5.0); // only for that outage: after the next one it is believed again
-        for (int i = 0; i < 27; i++) {
+        for (int i = 0; i < 25; i++) {
+            loop(52.0, 0.0);
+        }
+        assertHeading(48.0);
+        gone(5.0); // only for the half second: after the next outage it is believed again
+        for (int i = 0; i < 26; i++) {
             loop(60.0, 0.0);
         }
         assertHeading(56.0);
@@ -441,13 +450,56 @@ class GyroHeadingTest {
     @Test
     void twoRebootsInARowKeepTheHeading() {
         loop(90.0, 0.0);
-        loop(0.0, 0.0, true);
+        onlyOldYaw(0.0, true);
         loop(5.0, 0.0);
         assertHeading(90.0);
-        loop(0.0, 0.0, true);
+        onlyOldYaw(0.0, true);
         loop(-8.0, 0.0);
         loop(-9.0, 0.0);
         assertHeading(89.0);
+    }
+
+    /** After its report it goes on with its old yaw, and only then counts from zero. */
+    @Test
+    void anOldYawAfterTheReportDoesNotLetTheNewZeroIn() {
+        for (int oldLoops : new int[] {1, 2, 23, 24}) {
+            heading = new GyroHeading();
+            loop(90.0, 0.0);
+            onlyOldYaw(0.0, true);
+            for (int i = 0; i < oldLoops; i++) {
+                loop(90.0, 0.0);
+                assertHeading(90.0);
+            }
+            for (int i = 0; i < 60; i++) {
+                loop(0.0, 0.0);
+                assertHeading(90.0);
+            }
+        }
+    }
+
+    /** That only lasts half a second: the wheels' slip in a later outage is put right again. */
+    @Test
+    void longAfterAReportItsOwnHeadingCountsAfterAnOutage() {
+        loop(90.0, 0.0);
+        onlyOldYaw(0.0, true);
+        for (int i = 0; i < 26; i++) {
+            loop(0.0, 0.0);
+        }
+        gone(15.0);
+        for (int i = 0; i < 26; i++) {
+            loop(20.0, 0.0);
+        }
+        assertHeading(110.0);
+    }
+
+    /** Logs from before the IO dropped them hold samples of a gyro that is gone. */
+    @Test
+    void samplesInALoopWithoutTheGyroDoNotCount() {
+        loop(30.0, 0.0);
+        heading.startLoop(false, false);
+        heading.sample(Rotation2d.fromDegrees(30.0), Math.toRadians(4.0));
+        heading.sample(Rotation2d.fromDegrees(30.0), Math.toRadians(4.0));
+        assertHeading(38.0);
     }
 
     @Test

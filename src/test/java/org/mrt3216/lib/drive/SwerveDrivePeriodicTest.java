@@ -73,8 +73,9 @@ class SwerveDrivePeriodicTest {
         }
     }
 
-    /** Scripted gyro. */
+    /** Scripted gyro. The samples of the loop in which it returns or reports a reboot are old. */
     private static final class FakeGyroIO implements GyroIO {
+        private boolean wasGone = false;
         boolean connected = true;
         boolean resetOccurred = false;
         Rotation2d[] yawPositions = new Rotation2d[] {Rotation2d.ZERO, Rotation2d.ZERO};
@@ -87,6 +88,9 @@ class SwerveDrivePeriodicTest {
                     yawPositions.length > 0 ? yawPositions[yawPositions.length - 1] : Rotation2d.ZERO;
             inputs.odometryYawTimestamps = new double[yawPositions.length];
             inputs.odometryYawPositions = yawPositions;
+            inputs.odometryYawIsNew = new boolean[yawPositions.length];
+            Arrays.fill(inputs.odometryYawIsNew, !resetOccurred && !wasGone);
+            wasGone = !connected || yawPositions.length == 0;
         }
     }
 
@@ -373,6 +377,7 @@ class SwerveDrivePeriodicTest {
             gyroLoops(13.0, 1);
             assertEquals(15.0, drive.getRotation().getDegrees(), EPS);
             assertFalse(isRebootAlertOn());
+            gyroLoops(13.0, 30); // the half second after the report is over
         }
     }
 
@@ -542,7 +547,7 @@ class SwerveDrivePeriodicTest {
         public void updateInputs(GyroIOInputs inputs) {
             timestamps.add(0.0);
             yaws.add(yawDegrees);
-            filter.update(inputs, allOk, true, allOk, timestamps, yaws);
+            filter.update(inputs, allOk, true, allOk, timestamps, yaws, new ArrayDeque<>(), 0.0);
             inputs.yawVelocityRadPerSec = yawRateRadPerSec;
             inputs.diagnosticsConnected = diagnosticsConnected;
         }
