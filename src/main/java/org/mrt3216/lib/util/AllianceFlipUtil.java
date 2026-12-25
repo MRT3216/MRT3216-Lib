@@ -51,6 +51,14 @@ public final class AllianceFlipUtil {
         return MatchState.getAlliance().orElse(Alliance.BLUE) == Alliance.RED;
     }
 
+    /**
+     * The field heading of a robot facing away from our own drivers. Use it to reset the heading;
+     * {@code apply(Rotation2d.ZERO)} says the same only while X points away from the blue wall.
+     */
+    public static Rotation2d awayFromDrivers() {
+        return FieldFrame.CURRENT.awayFromDrivers(shouldFlip() ? Alliance.RED : Alliance.BLUE);
+    }
+
     public static double applyX(double x) {
         return applyX(x, shouldFlip());
     }
@@ -96,11 +104,19 @@ public final class AllianceFlipUtil {
     // alliance.
 
     public static double applyX(double x, boolean flip) {
-        return flip ? fieldLengthMeters - x : x;
+        return applyX(x, flip, FieldFrame.CURRENT);
     }
 
     public static double applyY(double y, boolean flip) {
-        return flip && symmetry == Symmetry.ROTATIONAL ? fieldWidthMeters - y : y;
+        return applyY(y, flip, FieldFrame.CURRENT);
+    }
+
+    static double applyX(double x, boolean flip, FieldFrame frame) {
+        return flip ? frame.opposite(x, fieldLengthMeters) : x;
+    }
+
+    static double applyY(double y, boolean flip, FieldFrame frame) {
+        return flip && symmetry == Symmetry.ROTATIONAL ? frame.opposite(y, fieldWidthMeters) : y;
     }
 
     public static Translation2d apply(Translation2d translation, boolean flip) {
