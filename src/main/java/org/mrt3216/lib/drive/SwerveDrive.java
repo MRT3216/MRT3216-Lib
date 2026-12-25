@@ -625,6 +625,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         gyroHeading.headingReset();
         poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
         visionCorrections.reset(Timer.getTimestamp());
+        if (simTruePose != null && !simPlaced) {
+            simTruePose.reset(getModulePositions(), pose);
+        }
     }
 
     @Override
