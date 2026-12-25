@@ -67,7 +67,7 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     // Hardware objects
     private final TalonFX driveTalon;
-    private final TalonFX turnTalon;
+    final TalonFX turnTalon; // not private: a test looks at what it was last told
     private final CANcoder cancoder;
 
     private final CoastOut coastRequest = new CoastOut();

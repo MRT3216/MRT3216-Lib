@@ -10,11 +10,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.FeedbackConfigs;
 import com.ctre.phoenix6.configs.Slot0Configs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.NeutralOut;
 import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.ControlModeValue;
+import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.ctre.phoenix6.signals.MagnetHealthValue;
 import com.ctre.phoenix6.sim.ChassisReference;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
@@ -40,7 +43,7 @@ class SteerFallbackSimTest {
     private static final double STEER_RATIO = 12.8;
     private static final double CLOSE = 0.02; // rotations, 7 degrees
 
-    private static int nextId = 43;
+    private static int nextId = 20; // no other test uses 20 to 25
 
     /** The module, and a steering that turns as its motor says. */
     private static final class Rig {
@@ -54,6 +57,9 @@ class SteerFallbackSimTest {
         double target;
         double stepSeconds = System.nanoTime() / 1e9;
         int drivenWhileLost = 0;
+        int steersNothing = 0;
+        int badSamples = 0;
+        int goodSamplesWhileLost = 0;
 
         Rig(boolean inverted, double startAngle, SteerFeedbackType feedback) {
             CANBus bus = new CANBus("");
@@ -96,6 +102,10 @@ class SteerFallbackSimTest {
                             seen.turnSteeringLost = inputs.turnSteeringLost;
                             seen.turnOnMotorEncoder = inputs.turnOnMotorEncoder;
                             seen.turnPosition = inputs.turnPosition;
+                            for (boolean valid : inputs.odometryValid) {
+                                badSamples += valid ? 0 : 1;
+                                goodSamplesWhileLost += valid && inputs.turnSteeringLost ? 1 : 0;
+                            }
                         }
 
                         @Override
@@ -114,6 +124,9 @@ class SteerFallbackSimTest {
                         @Override
                         public void setTurnPosition(Rotation2d rotation) {
                             io.setTurnPosition(rotation);
+                            if (io.turnTalon.getAppliedControl() instanceof NeutralOut) {
+                                steersNothing++;
+                            }
                         }
                     };
             module = new Module(spy, 0, m);
@@ -159,6 +172,11 @@ class SteerFallbackSimTest {
                         throw new IllegalStateException(e);
                     }
                 }
+                try {
+                    PhoenixOdometryThread.getInstance().sampleOnce();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
                 module.periodic();
                 module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.fromRotations(target)));
                 if (until.getAsBoolean()) {
@@ -183,6 +201,13 @@ class SteerFallbackSimTest {
                     }) {
                 SimulatedMotors.setRate(signal, rate);
             }
+        }
+
+        FeedbackSensorSourceValue feedbackSource() {
+            FeedbackConfigs config = new FeedbackConfigs();
+            assertTrue(
+                    steer.getConfigurator().refresh(config, SimulatedMotors.CALL_TIMEOUT_SECS).isOK());
+            return config.FeedbackSensorSource;
         }
 
         ControlModeValue driveMode() {
@@ -224,6 +249,13 @@ class SteerFallbackSimTest {
         rig.run(1.0);
         rig.steersTo(0.35, "healthy");
         assertFalse(rig.seen.turnOnMotorEncoder);
+        assertEquals(0, rig.steersNothing);
+        // Phoenix sends these 4 times a second on a CAN 2.0 bus unless told otherwise
+        assertTrue(rig.steer.getFault_RemoteSensorDataInvalid().getAppliedUpdateFrequency() >= 50.0);
+        assertTrue(rig.steer.getRotorPosition().getAppliedUpdateFrequency() >= 50.0);
+        rig.badSamples = 0;
+        rig.run(0.5);
+        assertEquals(0, rig.badSamples, "a healthy module's odometry counts");
 
         rig.silenceCancoder(true);
         assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "steering lost");
@@ -234,11 +266,17 @@ class SteerFallbackSimTest {
         assertEquals(0.0, said - Math.rint(said), CLOSE, "the log says where the wheel points");
         assertTrue(rig.run(3.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
         assertFalse(rig.seen.turnSteeringLost);
+        assertEquals(FeedbackSensorSourceValue.RotorSensor, rig.feedbackSource());
         assertEquals(0, rig.drivenWhileLost, "never driven while it cannot steer");
+        assertTrue(rig.steersNothing > 0, "told nothing while its angle is about to jump");
+        assertTrue(rig.badSamples > 0);
+        assertEquals(0, rig.goodSamplesWhileLost, "made-up angles stay out of the odometry");
+        rig.steersNothing = 0;
         for (double target : new double[] {0.5, 0.1, -0.15}) {
             rig.steersTo(target, "dead CANcoder, to " + target);
         }
         assertEquals(ControlModeValue.VelocityVoltageFOC, rig.driveMode(), "and drives");
+        assertEquals(0, rig.steersNothing);
 
         rig.silenceCancoder(false);
         rig.run(1.5);
@@ -246,6 +284,7 @@ class SteerFallbackSimTest {
         enable(false);
         assertTrue(rig.run(4.0, () -> !rig.seen.turnOnMotorEncoder), "changes back when disabled");
         rig.run(0.6);
+        assertEquals(FeedbackSensorSourceValue.FusedCANcoder, rig.feedbackSource());
         enable(true);
         rig.steersTo(0.3, "on the CANcoder again");
         assertFalse(rig.seen.turnSteeringLost);

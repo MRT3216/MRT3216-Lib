@@ -263,8 +263,6 @@ final class SteerFallback {
             mode = worked ? Mode.CANCODER : Mode.NO_ANGLE;
             offset = Double.NaN;
             candidate = Double.NaN;
-            faultSince = Double.NaN;
-            idleSince = Double.NaN;
         }
     }
 

@@ -118,6 +118,7 @@ class SteerFallbackTest {
         assertFalse(fallback.isOdometryTrusted(), "a sample of the loop before can still wait");
         loop();
         assertTrue(fallback.isOdometryTrusted());
+        assertEquals(0.7, fallback.angleFrom(0.7), 1e-9, "its own encoder now has the real angle");
     }
 
     /** What a real motor on FusedCANcoder may do: say it lost the CANcoder, and steer on. */
@@ -208,6 +209,19 @@ class SteerFallbackTest {
         quiet(0.4);
         assertTrue(fallback.isOdometryTrusted());
         assertEquals(0.0, fallback.angleFrom(angle - OFFSET), 1e-9);
+    }
+
+    @Test
+    void twoShortGlitchesDoNotAddUpToANewAngle() {
+        quiet(0.5);
+        position = 0.0;
+        quiet(0.1);
+        position = angle;
+        quiet(0.4);
+        position = 0.0;
+        quiet(0.04);
+        assertFalse(fallback.isOdometryTrusted());
+        assertEquals(angle, fallback.angleFrom(angle - OFFSET), 1e-9);
     }
 
     /** The angle jumps a few loops before the fault arrives. The real one must not be forgotten. */
@@ -432,7 +446,25 @@ class SteerFallbackTest {
         assertTrue(fallback.isSteeringLost());
     }
 
-    /** One old reboot must not spoil a later change. */
+    @Test
+    void afterARebootDuringTheChangeALaterChangeWorks() {
+        quiet(0.5);
+        cancoderDies();
+        secondsUntil(Action.USE_MOTOR_ENCODER);
+        reset = true;
+        loop();
+        reset = false;
+        fallback.finished(now, true, angle);
+        encoder = true;
+        fault = false;
+        position = angle;
+        disabled = true;
+        secondsUntil(Action.USE_CANCODER);
+        fallback.finished(now, true, Double.NaN);
+        disabled = false;
+        onMotorEncoder();
+    }
+
     @Test
     void afterARebootOnTheCancoderTheAngleIsLearnedAnew() {
         quiet(0.5);
@@ -465,6 +497,7 @@ class SteerFallbackTest {
         assertFalse(fallback.isOdometryTrusted());
         quiet(0.1);
         fallback.finished(now, true, Double.NaN);
+        assertTrue(Double.isNaN(fallback.angleFrom(0.0)), "the difference is another one now");
         quiet(0.5);
         assertFalse(fallback.isSteeringLost());
         assertFalse(fallback.isOnMotorEncoder());
@@ -473,6 +506,12 @@ class SteerFallbackTest {
         disabled = false;
         cancoderDies();
         assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
+        quiet(0.3);
+        assertTrue(fallback.isChanging(), "waits for the IO this time too");
+        fallback.finished(now, true, angle);
+        position = angle;
+        loop();
+        assertTrue(fallback.isOnMotorEncoder());
     }
 
     @Test
@@ -496,6 +535,10 @@ class SteerFallbackTest {
         quiet(2.0);
         assertFalse(fallback.isSteeringLost());
         answering = true;
-        assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
+        quiet(0.3);
+        answering = false;
+        quiet(1.0);
+        answering = true;
+        assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021, "counted anew");
     }
 }
