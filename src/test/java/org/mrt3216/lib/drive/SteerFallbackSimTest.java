@@ -60,7 +60,13 @@ class SteerFallbackSimTest {
         int drivenWhileLost = 0;
         int steersNothing = 0;
         int steeredWhileLost = 0;
+        /** Its own: another test may have started the shared one, whose lock then stops this loop. */
+        final PhoenixOdometryThread odometryThread = new PhoenixOdometryThread();
+
         int badSamples = 0;
+        int loops = 0;
+        int lostLoops = 0;
+        double longestLoopSecs = 0.0;
         double lastSample = Double.NaN; // the newest angle for the odometry, rotations
         int goodSamplesWhileLost = 0;
 
@@ -95,7 +101,8 @@ class SteerFallbackSimTest {
                             new SwerveConfig(
                                     bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null,
                                     null),
-                            m);
+                            m,
+                            odometryThread);
             SimulatedMotors.setRate(drive.getControlMode(), 100.0);
             ModuleIO spy =
                     new ModuleIO() {
@@ -183,6 +190,7 @@ class SteerFallbackSimTest {
         boolean run(double seconds, BooleanSupplier until) {
             long end = System.nanoTime() + (long) (seconds * 1e9);
             while (System.nanoTime() < end) {
+                long loopStart = System.nanoTime();
                 Unmanaged.feedEnable(1000);
                 for (int i = 0; i < 5; i++) {
                     moveSteering();
@@ -193,12 +201,15 @@ class SteerFallbackSimTest {
                     }
                 }
                 try {
-                    PhoenixOdometryThread.getInstance().sampleOnce();
+                    odometryThread.sampleOnce();
                 } catch (InterruptedException e) {
                     throw new IllegalStateException(e);
                 }
                 module.periodic();
                 module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.fromRotations(target)));
+                loops++;
+                lostLoops += seen.turnSteeringLost ? 1 : 0;
+                longestLoopSecs = Math.max(longestLoopSecs, (System.nanoTime() - loopStart) / 1e9);
                 if (until.getAsBoolean()) {
                     return true;
                 }
@@ -236,12 +247,15 @@ class SteerFallbackSimTest {
 
         void steersTo(double wanted, String what) {
             target = wanted;
+            loops = 0;
+            lostLoops = 0;
+            longestLoopSecs = 0.0;
             // Counted in loops, not time: it still moves when it gets there, and one slow loop of a busy
-            // machine could be all there is in a fixed time.
+            // machine could be all there is in a fixed time. The limit only ends a test that fails.
             int[] settled = {0};
             boolean stays =
                     run(
-                            3.0,
+                            15.0,
                             () -> {
                                 boolean there =
                                         Math.abs(offTarget()) < CLOSE
@@ -258,7 +272,16 @@ class SteerFallbackSimTest {
                             + ", reported wrong by "
                             + saidWrong()
                             + ", to the odometry by "
-                            + sampleWrong());
+                            + sampleWrong()
+                            + ". Loops: "
+                            + loops
+                            + ", steering lost in "
+                            + lostLoops
+                            + ", there in the last "
+                            + settled[0]
+                            + ", longest "
+                            + longestLoopSecs
+                            + " s");
         }
     }
 
@@ -297,6 +320,7 @@ class SteerFallbackSimTest {
 
         rig.silenceCancoder(true);
         assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "steering lost");
+        rig.longestLoopSecs = 0.0;
         double lostAt = System.nanoTime() / 1e9;
         rig.target = 0.5; // it cannot follow this yet
         assertTrue(
@@ -305,7 +329,9 @@ class SteerFallbackSimTest {
         assertTrue(rig.run(3.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
         double tookSecs = System.nanoTime() / 1e9 - lostAt;
         assertTrue(tookSecs > 0.45, "not for a short dropout: " + tookSecs);
-        assertTrue(tookSecs < 1.5, "half a second, and the change: " + tookSecs);
+        assertTrue(
+                tookSecs < 1.5 + 5 * rig.longestLoopSecs,
+                "half a second, and the change: " + tookSecs + ", longest loop " + rig.longestLoopSecs);
         assertFalse(rig.seen.turnSteeringLost);
         assertEquals(FeedbackSensorSourceValue.RotorSensor, rig.feedbackSource());
         assertEquals(0, rig.drivenWhileLost, "never driven while it cannot steer");

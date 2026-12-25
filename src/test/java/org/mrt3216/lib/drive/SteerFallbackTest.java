@@ -452,14 +452,29 @@ class SteerFallbackTest {
         cancoderDies();
         secondsUntil(Action.USE_MOTOR_ENCODER);
         fallback.finished(now, true, now);
-        quiet(0.2);
+        quiet(0.9);
         assertTrue(fallback.isChanging());
-        quiet(0.1);
+        quiet(0.2);
         assertFalse(fallback.isChanging());
         position = angle - OFFSET;
         quiet(1.0);
         assertTrue(fallback.isSteeringLost());
         assertTrue(Double.isNaN(fallback.angleFrom(0.0)));
+    }
+
+    /** One long stall of the robot's loop right after the change does not cost the wheel. */
+    @Test
+    void aStallRightAfterTheChangeDoesNotCostTheWheel() {
+        quiet(0.5);
+        cancoderDies();
+        secondsUntil(Action.USE_MOTOR_ENCODER);
+        fallback.finished(now, true, now);
+        position = angle - OFFSET;
+        loop();
+        now += 0.8;
+        quiet(0.1);
+        assertTrue(fallback.isOnMotorEncoder());
+        assertFalse(fallback.isSteeringLost());
     }
 
     @Test
@@ -609,7 +624,7 @@ class SteerFallbackTest {
         secondsUntil(Action.USE_MOTOR_ENCODER);
         messageTime = now;
         fallback.finished(now, true, now);
-        quiet(0.2);
+        quiet(0.95);
         assertTrue(fallback.isSteeringLost());
         assertFalse(fallback.isOdometryTrusted());
         messageTime = now; // one new message, read again and again
@@ -650,6 +665,22 @@ class SteerFallbackTest {
         assertTrue(fallback.isSteeringLost());
         messageTime = Double.NaN;
         quiet(0.04);
+        assertFalse(fallback.isSteeringLost());
+    }
+
+    /** Its first messages after the way back can still hold the angle of its own encoder. */
+    @Test
+    void rightAfterTheWayBackTheAngleIsNotUsedYet() {
+        onMotorEncoder();
+        encoder = true;
+        disabled = true;
+        secondsUntil(Action.USE_CANCODER);
+        fallback.finished(now, true, now);
+        encoderSays = position = angle; // even one that looks right
+        quiet(0.2);
+        assertTrue(fallback.isSteeringLost());
+        assertFalse(fallback.isOdometryTrusted());
+        quiet(0.1);
         assertFalse(fallback.isSteeringLost());
     }
 

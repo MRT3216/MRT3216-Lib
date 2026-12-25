@@ -120,9 +120,13 @@ final class SteerFallback {
     static final double LEARN_SECS = 0.25;
 
     /**
-     * After a change to its own encoder, the motor has this long to report that one's angle. After the
-     * change back, its angle is not used for this long.
+     * After a change to its own encoder, the motor has this long to report that one's angle, else the
+     * wheel is given up. Usually it takes three loops. Long on purpose: a robot loop that stalls just then
+     * must not cost the wheel, and waiting costs nothing, as the wheel rolls freely.
      */
+    static final double CONFIRM_SECS = 1.0;
+
+    /** After the change back to the CANcoder, the motor's angle is not used for this long. */
     static final double SETTLE_SECS = 0.25;
 
     /** The CANcoder must be good this long, on a disabled robot, before the motor goes back to it. */
@@ -326,7 +330,7 @@ final class SteerFallback {
         lastPositionTime = Double.NaN;
         confirmed = 0;
         if (mode == Mode.TO_MOTOR) {
-            settleBy = now + SETTLE_SECS;
+            settleBy = now + CONFIRM_SECS;
             if (!worked || resetWhileChanging) {
                 mode = Mode.NO_ANGLE;
                 offset = Double.NaN;
