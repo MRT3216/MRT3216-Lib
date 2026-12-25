@@ -190,6 +190,19 @@ public class Module {
         return new SwerveModuleVelocity(getVelocityMetersPerSec(), getAngle());
     }
 
+    /**
+     * Whether {@link #getVelocity} is what the module does now. A motor that stops answering keeps its
+     * last speed and angle for good.
+     */
+    boolean isVelocityValid() {
+        int samples = inputs.odometryValid.length;
+        return inputs.driveConnected
+                && inputs.turnConnected
+                && (samples == 0 || inputs.odometryValid[samples - 1]) // knows it before the debounce does
+                && Double.isFinite(inputs.driveVelocityRadPerSec)
+                && Double.isFinite(inputs.turnPosition.getRadians());
+    }
+
     /** Module positions received this cycle, one per odometry sample. */
     public SwerveModulePosition[] getOdometryPositions() {
         return odometryPositions;
