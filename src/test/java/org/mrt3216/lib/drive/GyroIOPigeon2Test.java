@@ -17,6 +17,7 @@ import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
 import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.SimulatedMotors;
 import org.mrt3216.lib.drive.GyroIO.GyroIOInputs;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.HAL;
@@ -255,6 +256,9 @@ class GyroIOPigeon2Test {
     static void setRates(Pigeon2 pigeon, double hz) {
         for (BaseStatusSignal signal : signalsOf(pigeon)) {
             StatusCode status = signal.setUpdateFrequency(hz, CALL_TIMEOUT_SECS);
+            for (int again = 0; again < 4 && !status.isOK(); again++) { // the simulated bus drops some
+                status = signal.setUpdateFrequency(hz, CALL_TIMEOUT_SECS);
+            }
             assertTrue(status.isOK(), signal.getName() + " rate: " + status);
         }
     }
@@ -315,8 +319,7 @@ class GyroIOPigeon2Test {
 
     private static void assertMount(Pigeon2 pigeon, double yaw, double pitch, double roll) {
         MountPoseConfigs mount = new MountPoseConfigs();
-        StatusCode status = pigeon.getConfigurator().refresh(mount, CALL_TIMEOUT_SECS);
-        assertTrue(status.isOK(), "reading the mount: " + status);
+        SimulatedMotors.readBack(() -> pigeon.getConfigurator().refresh(mount, CALL_TIMEOUT_SECS));
         assertEquals(yaw, mount.MountPoseYaw, 0.1);
         assertEquals(pitch, mount.MountPosePitch, 0.1);
         assertEquals(roll, mount.MountPoseRoll, 0.1);

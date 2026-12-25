@@ -21,6 +21,7 @@ import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
+import org.wpilib.math.geometry.CoordinateSystem;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -28,6 +29,7 @@ import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.simulation.AlertSim;
@@ -128,6 +130,76 @@ class TagMapCheckTest {
         drive(shifted(1.0, 0.0), 1, 2);
         assertTrue(check.isMismatched());
         assertEquals(1.0, check.medianErrorMeters(), 0.2);
+    }
+
+    /**
+     * A used tag's place as PhotonVision works it out from its own map by default, with its rotation
+     * steps in their order (AprilTagPipeline, TrackedTarget and MathUtils at 14cc2298, the version in
+     * vendordeps/photonlib.json). The turns by 180 degrees cancel, but leave a quaternion with its
+     * signs swapped.
+     */
+    private static Transform3d placedByPhotonVision(Pose3d camera, Pose3d tag) {
+        Transform3d cameraToTag =
+                CoordinateSystem.convert(
+                        new Transform3d(camera, tag), CoordinateSystem.NWU(), CoordinateSystem.EDN());
+        Rotation3d intoTheTag = new Rotation3d(0.0, Math.PI, 0.0).rotateBy(cameraToTag.getRotation());
+        Rotation3d outOfTheTag =
+                new Rotation3d(VecBuilder.fill(0.0, 1.0, 0.0), Math.PI).rotateBy(intoTheTag);
+        return CoordinateSystem.convert(
+                new Transform3d(cameraToTag.getTranslation(), outOfTheTag),
+                CoordinateSystem.EDN(),
+                CoordinateSystem.NWU());
+    }
+
+    /** The robot's tag 1 turned by {@code axisTurn} on the coprocessor's map, seen by its default. */
+    private static TagMapCheck.Sample turnedTag(Rotation3d camera, Rotation3d axisTurn) {
+        Pose3d at = new Pose3d(5.0, 3.7, 0.4, camera);
+        Pose3d ours = TAGS.get(0).getPose();
+        Pose3d theirs = new Pose3d(ours.getTranslation(), ours.getRotation().rotateBy(axisTurn));
+        Transform3d placed = placedByPhotonVision(at, theirs);
+        return TagMapCheck.sample(
+                        field(TAGS),
+                        new FrameObservation(
+                                1.0, true, new Transform3d(at.getTranslation(), at.getRotation()), 0.3),
+                        new TagObservation(0, 1, placed, placed, 0.0, true))
+                .orElseThrow();
+    }
+
+    /** From every side: which of the two equal quaternions comes out depends on the camera's angle. */
+    @Test
+    void theSameMapIsAcceptedAsPhotonVisionWritesIt() {
+        for (int yaw = -180; yaw < 180; yaw += 15) {
+            for (int pitch = -60; pitch <= 60; pitch += 15) {
+                Rotation3d camera =
+                        new Rotation3d(0.1, Math.toRadians(pitch), Math.toRadians(yaw));
+                TagMapCheck.Sample sample = turnedTag(camera, Rotation3d.ZERO);
+                String where = "camera yaw " + yaw + ", pitch " + pitch;
+                assertEquals(0.0, sample.errorMeters(), 1e-9, where);
+                assertFalse(sample.wrong(), where);
+            }
+        }
+    }
+
+    /** The limit is one degree, either way round and about any axis, up to a tag turned right over. */
+    @Test
+    void aTurnedTagIsCaughtAsPhotonVisionWritesIt() {
+        for (double degrees : new double[] {0.8, -0.8, 1.2, -1.2, 5.0, -5.0, 90.0, -90.0, 180.0, 359.2}) {
+            double turn = Math.toRadians(degrees);
+            boolean wrong = Math.abs(degrees) > 1.0 && degrees < 359.0;
+            for (Rotation3d axisTurn :
+                    List.of(
+                            new Rotation3d(turn, 0.0, 0.0),
+                            new Rotation3d(0.0, turn, 0.0),
+                            new Rotation3d(0.0, 0.0, turn))) {
+                for (int yaw = -180; yaw < 180; yaw += 45) {
+                    Rotation3d camera = new Rotation3d(0.0, 0.3, Math.toRadians(yaw));
+                    assertEquals(
+                            wrong,
+                            turnedTag(camera, axisTurn).wrong(),
+                            axisTurn + ", camera yaw " + yaw);
+                }
+            }
+        }
     }
 
     @Test
