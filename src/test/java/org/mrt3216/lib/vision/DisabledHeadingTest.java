@@ -125,9 +125,12 @@ class DisabledHeadingTest {
         heading.headingConfirmed();
         heading.headingSet();
         assertTrue(!heading.isHeadingRight(2.0), "another heading");
-        heading.headingTurned();
+        heading.headingConfirmed(); // turned by the cameras
         heading.addSample(0, now, 1.0, 0.0); // taken before, and measured against the old heading
         assertTrue(heading.isHeadingRight(2.0));
+        heading.update(now, false, 0.0);
+        heading.update(now, true, 0.0);
+        assertTrue(!heading.isHeadingRight(2.0), "enabled in between");
     }
 
     @Test

@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,15 +62,13 @@ import org.wpilib.system.Timer;
 class StartPositionTest {
     private static final double TICK = 0.02;
     private static final Pose2d BLUE_START = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(30.0));
-    private static final Rotation2d AWAY_ON_BLUE = Rotation2d.ZERO;
-    private static final Rotation2d AWAY_ON_RED = Rotation2d.PI;
     static final Field FIELD =
             new Field(
                     "Test", "2027", "Test", null, 16.0, 8.0, "FRC",
                     List.of(
                             new FieldTag(1, new Pose3d(8.0, 3.5, 0.5, Rotation3d.ZERO)),
                             new FieldTag(2, new Pose3d(8.0, 4.5, 0.5, Rotation3d.ZERO))));
-    private static final Transform3d ROBOT_TO_CAMERA =
+    static final Transform3d ROBOT_TO_CAMERA =
             new Transform3d(new Translation3d(0.3, 0.1, 0.4), Rotation3d.ZERO);
     private static int cameraNames = 0;
 
@@ -101,10 +100,15 @@ class StartPositionTest {
     }
 
     /** Sees both tags from where the robot really is, unless it is covered. */
-    private final class Camera implements VisionIO {
+    static final class Camera implements VisionIO {
+        final Supplier<Pose2d> truth;
         boolean covered = false;
         /** How far its mount is off. */
         double wrongDeg = 0.0;
+
+        Camera(Supplier<Pose2d> truth) {
+            this.truth = truth;
+        }
 
         @Override
         public void updateInputs(VisionIOInputs inputs) {
@@ -114,11 +118,9 @@ class StartPositionTest {
             if (covered) {
                 return;
             }
-            Pose2d seen =
-                    new Pose2d(
-                            truth.getTranslation(),
-                            truth.getRotation().plus(Rotation2d.fromDegrees(wrongDeg)));
-            Pose3d camera = new Pose3d(seen).transformBy(ROBOT_TO_CAMERA);
+            Rotation2d facing = truth.get().getRotation().plus(Rotation2d.fromDegrees(wrongDeg));
+            Pose3d camera =
+                    new Pose3d(new Pose2d(truth.get().getTranslation(), facing)).transformBy(ROBOT_TO_CAMERA);
             inputs.frames =
                     new FrameObservation[] {
                         new FrameObservation(
@@ -167,7 +169,7 @@ class StartPositionTest {
         cameras.clear();
         List<CameraConfig> configs = new ArrayList<>();
         for (int i = 0; i < cameraCount; i++) {
-            cameras.add(new Camera());
+            cameras.add(new Camera(() -> truth));
             configs.add(new CameraConfig("start-" + cameraNames++, ROBOT_TO_CAMERA)); // names are alerts too
         }
         drive =
@@ -300,21 +302,6 @@ class StartPositionTest {
         chosen = new PathPlannerAuto(Commands.idle(), new Pose2d(3.0, 6.0, Rotation2d.fromDegrees(-90.0)));
         loops(2);
         assertAt(new Pose2d(3.0, 6.0, Rotation2d.fromDegrees(-90.0)), HeadingSource.GUESS, "NO TAG SEEN");
-    }
-
-    @Test
-    void withoutAnAutoItIsTakenToFaceAwayFromTheDrivers() {
-        cover();
-        chosen = null;
-        for (boolean red : new boolean[] {false, true}) {
-            station(stationOn(red));
-            loops(5);
-            Rotation2d away = red ? AWAY_ON_RED : AWAY_ON_BLUE;
-            assertAt(new Pose2d(Translation2d.ZERO, away), HeadingSource.GUESS, "NO AUTO CHOSEN");
-        }
-        teleop(true);
-        loops(5);
-        assertEquals(180.0, Math.abs(drive.getRotation().getDegrees()), 1e-6, "in teleop too");
     }
 
     @Test
@@ -452,121 +439,19 @@ class StartPositionTest {
         assertEquals(HeadingSource.DRIVER, drive.headingSource(), "blue is what it was pressed for");
     }
 
-    /**
-     * Enabled in the pit on blue, then on the field as red without a restart of the code. What was set for
-     * blue is half a turn off then, whoever set it.
-     */
-    @Test
-    void onAFieldAHeadingForAnotherAllianceNoLongerCountsOnceEnabled() {
-        for (HeadingSource pit : new HeadingSource[] {HeadingSource.GUESS, HeadingSource.DRIVER, HeadingSource.AUTO}) {
-            boot(1);
-            cover();
-            station(AllianceStationID.BLUE_1);
-            loops(5);
-            enable(true, pit == HeadingSource.AUTO);
-            loops(5);
-            if (pit == HeadingSource.AUTO) {
-                drive.setPose(BLUE_START);
-            }
-            loops(5);
-            teleop(false);
-            loops(5);
-            if (pit == HeadingSource.DRIVER) {
-                menu();
-            }
-            loops(5);
-            double before = drive.getRotation().getDegrees();
-            assertEquals(pit, drive.headingSource());
-            assertEquals("NO TAG SEEN", startPosition.light().message());
-
-            station(AllianceStationID.RED_1);
-            loops(5);
-            assertEquals(pit, drive.headingSource(), "a Driver Station without its field may be wrong");
-            assertEquals(before, drive.getRotation().getDegrees(), 1e-6);
-            assertEquals(new StartLight(StartLight.Color.RED, "CHECK HEADING"), startPosition.light());
-            assertTrue(startPosition.alerts());
-            station(AllianceStationID.BLUE_1);
-            field(true);
-            loops(5);
-            assertEquals(pit, drive.headingSource(), "back in the match, nothing is lost");
-            assertEquals(before, drive.getRotation().getDegrees(), 1e-6);
-            assertEquals("NO TAG SEEN", startPosition.light().message());
-
-            teleop(true);
-            station(AllianceStationID.RED_1);
-            loops(5);
-            assertEquals(before, drive.getRotation().getDegrees(), 1e-6, "never while enabled");
-            teleop(false);
-            loops(5);
-            assertAt(startOn(true), HeadingSource.GUESS, "NO TAG SEEN");
-            truth = new Pose2d(14.0, 5.0, Rotation2d.fromDegrees(-100.0));
-            cameras.get(0).covered = false;
-            loops(150);
-            assertAt(truth, HeadingSource.CAMERAS, nearStart());
-            station(AllianceStationID.BLUE_1);
-            loops(5);
-            assertAt(truth, HeadingSource.CAMERAS, "NOT AT THE BLUE END"); // the same for both
-        }
-    }
-
-    /** Enabled when the code started, but in practice: on a field later, that is a new match. */
-    @Test
-    void afterARestartInPracticeTheFieldStillPlacesIt() {
-        boot(1, true, false);
-        cover();
-        station(AllianceStationID.RED_1);
-        loops(5);
-        teleop(false);
-        loops(5);
-        assertEquals("CHECK HEADING", startPosition.light().message(), "zero is away from blue");
-        field(true);
-        loops(5);
-        assertAt(startOn(true), HeadingSource.GUESS, "NO TAG SEEN");
-    }
-
-    /** The code restarted in a match, and nothing set the heading: the next disable does not move the robot. */
-    @Test
-    void afterARestartInAMatchNothingIsAssumedOnEitherAlliance() {
-        for (boolean red : new boolean[] {false, true}) {
-            boot(1, true);
-            cover();
-            station(stationOn(red));
-            loops(5);
-            teleop(false);
-            loops(50);
-            assertAt(Pose2d.ZERO, HeadingSource.GUESS, "NO TAG SEEN"); // where the code booted
-        }
-    }
-
     /** An alliance that changes in the very next loop is not the one the guess was made for. */
     @Test
     void aGuessIsForTheAllianceItWasMadeFor() {
         cover();
-        field(true);
         station(AllianceStationID.BLUE_1);
         loops(1);
         station(AllianceStationID.RED_1);
         teleop(true);
         loops(5);
         teleop(false);
+        field(true);
         loops(5);
         assertAt(startOn(true), HeadingSource.GUESS, "NO TAG SEEN");
-    }
-
-    @Test
-    void pressedForTheOtherAllianceWithoutAFieldTheButtonHelps() {
-        cover();
-        station(AllianceStationID.BLUE_1);
-        teleop(true);
-        loops(5);
-        teleop(false);
-        station(AllianceStationID.RED_1);
-        loops(5);
-        assertEquals("CHECK HEADING", startPosition.light().message());
-        menu();
-        loops(5);
-        assertEquals("NO TAG SEEN", startPosition.light().message());
-        assertEquals(180.0, Math.abs(drive.getRotation().getDegrees()), 1e-6);
     }
 
     /** The last picture is up to two seconds old, but the gyro has followed the turn. */
@@ -633,27 +518,6 @@ class StartPositionTest {
         }
     }
 
-    @Test
-    void onceEnabledNothingIsAssumedOrTurned() {
-        truth = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(90.0));
-        cover();
-        station(AllianceStationID.BLUE_1);
-        loops(5);
-        teleop(true);
-        cameras.get(0).covered = false;
-        loops(150);
-        assertEquals(30.0, drive.getRotation().getDegrees(), 1e-6, "enabled");
-        cover();
-        teleop(false);
-        chosen = null;
-        station(AllianceStationID.RED_1);
-        loops(60);
-        assertEquals(30.0, drive.getRotation().getDegrees(), 1e-6, "no new guess after it was enabled");
-        cameras.get(0).covered = false;
-        loops(150);
-        assertEquals(90.0, drive.getRotation().getDegrees(), 0.2, "but the cameras still count");
-    }
-
     /** A camera that was knocked in auto agrees with itself, but the gyro has kept the right heading. */
     @Test
     void aCameraKnockedInAutoDoesNotTurnTheRobotBeforeTeleop() {
@@ -682,17 +546,6 @@ class StartPositionTest {
         }
     }
 
-    /** The robot code restarts between auto and teleop: a guess is no heading worth keeping. */
-    @Test
-    void afterARestartBetweenAutoAndTeleopTheCamerasFindTheHeading() {
-        truth = new Pose2d(5.0, 3.0, Rotation2d.fromDegrees(100.0));
-        station(AllianceStationID.BLUE_1);
-        teleop(false);
-        loops(150);
-        assertEquals(100.0, drive.getRotation().getDegrees(), 0.2);
-        assertEquals(HeadingSource.CAMERAS, drive.headingSource());
-    }
-
     @Test
     void tooFarFromTheStartOrAtTheOtherEndIsRed() {
         station(AllianceStationID.BLUE_1);
@@ -717,6 +570,25 @@ class StartPositionTest {
         cover();
         loops(60);
         assertEquals(100.0, drive.getRotation().getDegrees(), 0.2);
+    }
+
+    /** The heading was turned in the last enabled loop: the light needs a check from after that. */
+    @Test
+    void aTurnWhileEnabledIsNoCheckForTheLight() {
+        boot(1, true);
+        truth = BLUE_START;
+        station(AllianceStationID.BLUE_1);
+        for (int i = 0; i < 100 && drive.headingSource() != HeadingSource.CAMERAS; i++) {
+            loops(1);
+        }
+        assertAt(BLUE_START, HeadingSource.CAMERAS, "");
+        cover();
+        teleop(false);
+        loops(1);
+        assertEquals("CHECKING HEADING", startPosition.light().message());
+        cameras.get(0).covered = false;
+        loops(60);
+        assertEquals("READY", startPosition.light().message());
     }
 
     @Test
@@ -790,6 +662,12 @@ class StartPositionTest {
         boolean setForRed = false;
         boolean everSet = false;
         boolean field = false;
+        /** Enabled on this field. */
+        boolean inMatch = false;
+        /** Where it was put by a guess or an auto; null once the cameras had a say. */
+        Translation2d place = null;
+        /** When the cameras last found the heading right, with no enable and no other heading since. */
+        double checkedSecs = Double.NaN;
         /** Restarted in a match less than half a minute ago, with no heading from the driver or cameras since. */
         boolean restarted = false;
         boolean enabled = false;
@@ -810,9 +688,18 @@ class StartPositionTest {
             return Math.abs(Math.IEEEremainder(truthDeg - headingDeg, 360.0)) <= 2.0;
         }
 
+        void set(HeadingSource by, double degrees) {
+            source = by;
+            headingDeg = degrees;
+            setForRed = red != null && red;
+            everSet = true;
+            checkedSecs = Double.NaN;
+        }
+
         void settle() {
             wasEnabled |= enabled;
-            if (!everSet && enabled && field && red != null) {
+            inMatch = field && (inMatch || enabled);
+            if (!everSet && inMatch && red != null) {
                 setForRed = red;
                 everSet = true;
             }
@@ -820,12 +707,10 @@ class StartPositionTest {
                 boolean other = setForRed != red;
                 String basis = red + " " + autoDeg;
                 boolean anew = source == HeadingSource.GUESS && !guessedFrom.equals(basis);
-                if (wasEnabled ? other && field : other || anew) {
-                    source = HeadingSource.GUESS;
+                if (wasEnabled ? other && field && !inMatch : other || anew) {
                     guessedFrom = basis;
-                    everSet = true;
-                    setForRed = red;
-                    headingDeg = (Double.isNaN(autoDeg) ? 0.0 : autoDeg) + (red ? 180.0 : 0.0);
+                    set(HeadingSource.GUESS, (Double.isNaN(autoDeg) ? 0.0 : autoDeg) + (red ? 180.0 : 0.0));
+                    place = Double.isNaN(autoDeg) ? place : startOn(red).getTranslation();
                 }
             }
             if (enabled && restarted && !covered && !disagree) {
@@ -842,7 +727,109 @@ class StartPositionTest {
                 source = right ? confirmed : source;
             }
             restarted &= source == HeadingSource.GUESS || source == HeadingSource.AUTO;
+            place = covered ? place : null;
+            if (enabled) {
+                checkedSecs = Double.NaN;
+            } else if (!covered && !disagree && isRight()) {
+                checkedSecs = Timer.getTimestamp();
+            }
         }
+    }
+
+    private void menu(Rule rule) {
+        menu();
+        HeadingSource by = rule.enabled && rule.auto ? HeadingSource.AUTO : HeadingSource.DRIVER;
+        rule.set(by, rule.red != null && rule.red ? 180.0 : 0.0);
+    }
+
+    /** An auto sets the pose to its start. */
+    private void enableOrNot(Rule rule, boolean auto) {
+        rule.enabled = !rule.enabled;
+        rule.auto = auto;
+        enable(rule.enabled, auto);
+        if (rule.enabled && auto) {
+            Pose2d start = startOn(rule.red != null && rule.red);
+            drive.setPose(start);
+            rule.set(HeadingSource.AUTO, start.getRotation().getDegrees());
+            rule.place = start.getTranslation();
+        }
+    }
+
+    private void assertFollows(Rule rule, String story) {
+        assertEquals(rule.source, drive.headingSource(), story);
+        String said = rule.enabled ? "" : startPosition.light().message();
+        if (!said.startsWith("NOT AT THE")) { // which is said first
+            assertEquals(rule.headingInDoubt(), said.equals("CHECK HEADING"), story);
+        }
+        if (said.equals("READY")) {
+            assertTrue(Timer.getTimestamp() - rule.checkedSecs <= 2.01, story);
+            double fromStart = rule.truthDeg - (rule.red ? 180.0 : 0.0) - rule.autoDeg;
+            assertTrue(Math.abs(Math.IEEEremainder(fromStart, 360.0)) <= 8.0, story);
+        }
+        double off = Math.IEEEremainder(rule.headingDeg - drive.getRotation().getDegrees(), 360.0);
+        assertEquals(0.0, off, 0.5, story);
+        if (rule.place != null) {
+            assertEquals(0.0, rule.place.getDistance(drive.getPose().getTranslation()), 0.01, story);
+        }
+    }
+
+    /**
+     * Every order of four events, none twice in a row, after each start of the code (disabled, enabled in a
+     * match, enabled in practice) with each alliance or none: teleop, auto, either alliance, the field, the
+     * button, and a look at the tags.
+     */
+    @Test
+    void everyOrderOfEventsFollowsTheRule() {
+        int ready = 0;
+        for (int order = 0; order < 9 * 7 * 7 * 7 * 7; order++) {
+            String events = String.format("%4s", Integer.toString(order / 9, 7)).replace(' ', '0');
+            if (events.matches(".*(.)\\1.*")) {
+                continue;
+            }
+            truth = startOn(true);
+            int boot = order % 3;
+            boot(1, boot > 0, boot == 1);
+            cover();
+            Rule rule = new Rule();
+            rule.place = drive.getPose().getTranslation();
+            rule.truthDeg = truth.getRotation().getDegrees();
+            rule.covered = true;
+            rule.enabled = boot > 0;
+            rule.field = boot == 1;
+            rule.restarted = boot == 1;
+            rule.settle();
+            int first = order / 3 % 3;
+            String all = first == 0 ? events : first + 1 + events;
+            for (int i = 0; i < all.length(); i++) {
+                String story = "boot " + boot + ", " + all.substring(0, i + 1);
+                switch (all.charAt(i)) {
+                    case '0', '1' -> enableOrNot(rule, all.charAt(i) == '1');
+                    case '2', '3' -> {
+                        rule.red = all.charAt(i) == '2';
+                        station(stationOn(rule.red));
+                    }
+                    case '4' -> {
+                        rule.field = !rule.field;
+                        field(rule.field);
+                    }
+                    case '5' -> menu(rule);
+                    default -> {
+                        cameras.get(0).covered = false;
+                        rule.covered = false;
+                        loops(40);
+                        rule.settle();
+                        cover();
+                        rule.covered = true;
+                        loops(55); // until those pictures are too old to say anything
+                    }
+                }
+                loops(2);
+                rule.settle();
+                assertFollows(rule, story);
+                ready += !rule.enabled && startPosition.light().message().equals("READY") ? 1 : 0;
+            }
+        }
+        assertTrue(ready > 1000, ready + " ready");
     }
 
     /** Many orders of everything that can happen after a start of the code, also after one in a match. */
@@ -854,8 +841,9 @@ class StartPositionTest {
             boolean inMatch = round % 3 == 2;
             truth = new Pose2d(3.0, 4.0, Rotation2d.ZERO);
             boot(2, inMatch);
-            Rule rule = new Rule();
             cover();
+            Rule rule = new Rule();
+            rule.place = drive.getPose().getTranslation();
             rule.covered = true;
             rule.restarted = inMatch;
             rule.field = inMatch;
@@ -881,11 +869,7 @@ class StartPositionTest {
                         cameras.get(1).wrongDeg = rule.disagree ? 15.0 : 0.0;
                     }
                     case 5 -> {
-                        menu();
-                        rule.source = rule.enabled && rule.auto ? HeadingSource.AUTO : HeadingSource.DRIVER;
-                        rule.setForRed = rule.red != null && rule.red;
-                        rule.everSet = true;
-                        rule.headingDeg = rule.setForRed ? 180.0 : 0.0;
+                        menu(rule);
                     }
                     case 6, 7 -> {
                         boolean noticed = kind == 6;
@@ -921,32 +905,13 @@ class StartPositionTest {
                     }
                     default -> {
                         if (event > 2 || inMatch) {
-                            rule.enabled = !rule.enabled;
-                            rule.auto = kind == 11;
-                            enable(rule.enabled, rule.auto);
-                            if (rule.enabled && rule.auto) {
-                                rule.setForRed = rule.red != null && rule.red;
-                                drive.setPose(startOn(rule.setForRed)); // as an auto does
-                                rule.source = HeadingSource.AUTO;
-                                rule.everSet = true;
-                                rule.headingDeg = startOn(rule.setForRed).getRotation().getDegrees();
-                            }
+                            enableOrNot(rule, kind == 11);
                         }
                     }
                 }
                 loops(75);
                 rule.settle();
-                assertEquals(rule.source, drive.headingSource(), story.toString());
-                String said = rule.enabled ? "" : startPosition.light().message();
-                if (!said.startsWith("NOT AT THE")) { // which is said first
-                    assertEquals(rule.headingInDoubt(), said.equals("CHECK HEADING"), story.toString());
-                }
-                if (said.equals("READY")) {
-                    double fromStart = rule.truthDeg - (rule.red ? 180.0 : 0.0) - rule.autoDeg;
-                    assertTrue(Math.abs(Math.IEEEremainder(fromStart, 360.0)) <= 8.0, story.toString());
-                }
-                double off = Math.IEEEremainder(rule.headingDeg - drive.getRotation().getDegrees(), 360.0);
-                assertEquals(0.0, off, 0.5, story.toString());
+                assertFollows(rule, story.toString());
                 seen.add(rule.source + (rule.enabled ? " enabled" : "") + (rule.wasEnabled ? " later" : ""));
             }
         }

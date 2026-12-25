@@ -28,9 +28,10 @@ import org.wpilib.util.Alert;
  * from the cameras or the driver, and is not made again once the robot has been enabled.
  *
  * <p>A heading that anyone but the cameras set is meant for the alliance of that moment, so if that turns
- * out to be another one, it no longer counts. Once the robot has been enabled, only the field's word replaces
- * it, while disabled: a Driver Station that restarts in a match can say another alliance until the field is
- * back. Without the field the heading then stays, and the light is red.
+ * out to be another one, it no longer counts. Once the robot has been enabled, a new guess replaces it only
+ * before a match: disabled, on a field, and not enabled there yet. In a match the robot is somewhere else than
+ * at its start, and a Driver Station that restarts can say another alliance until the field is back. The
+ * heading then stays, and the light is red.
  *
  * <p>Call {@link #periodic} every loop, from the robot's own {@code periodic()}. It reads only what is
  * logged, so a replay does the same. Logged and shown on the dashboard: {@code Dashboard/Start/Color}, {@code
@@ -51,6 +52,8 @@ public final class StartPosition {
     private final Supplier<Command> chosenAuto;
     private StartLight light = new StartLight(StartLight.Color.RED, "");
     private boolean wasEnabled = false;
+    /** Whether the robot was enabled on the field that is connected now. */
+    private boolean inMatch = false;
     private Optional<Basis> guessedFrom = Optional.empty();
     /** How often the heading had been set when last looked at, and for which alliance. */
     private int headingSetCount;
@@ -81,13 +84,12 @@ public final class StartPosition {
             headingSetCount = drive.headingSetCount();
             setFor = Optional.of(alliance.orElse(Alliance.BLUE)); // as AllianceFlipUtil takes a missing one
         }
-        if (setFor.isEmpty() && RobotState.isEnabled() && RobotState.isFMSAttached()) {
-            // The code restarted in a match: where the robot is by now is no worse than a new guess.
-            setFor = alliance;
-        }
         wasEnabled |= RobotState.isEnabled();
-        boolean newMatch =
-                RobotState.isDisabled() && RobotState.isFMSAttached() && isForAnother(alliance);
+        inMatch = RobotState.isFMSAttached() && (inMatch || RobotState.isEnabled());
+        if (inMatch && setFor.isEmpty()) {
+            setFor = alliance; // the code restarted: what it booted with is no better for either
+        }
+        boolean newMatch = RobotState.isFMSAttached() && !inMatch && isForAnother(alliance);
         if (alliance.isPresent() && (!wasEnabled || newMatch)) {
             guess(new Basis(alliance.get(), start));
         }

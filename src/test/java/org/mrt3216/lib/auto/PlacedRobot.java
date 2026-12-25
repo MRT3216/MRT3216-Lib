@@ -31,12 +31,8 @@ import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
-import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.geometry.Rotation3d;
-import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation2d;
-import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
@@ -49,8 +45,6 @@ abstract class PlacedRobot {
     private static final double TICK = 0.02;
     static final Pose2d START = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(30.0));
     static final Pose2d END = new Pose2d(5.0, 3.0, Rotation2d.fromDegrees(30.0));
-    private static final Transform3d MOUNT =
-            new Transform3d(new Translation3d(0.3, 0.1, 0.4), Rotation3d.ZERO);
     private static int cameraNames = 0;
 
     /** A module that does at once what it is told. */
@@ -103,42 +97,8 @@ abstract class PlacedRobot {
         }
     }
 
-    final class Camera implements VisionIO {
-        boolean covered = true;
-        double wrongDeg = 0.0;
-
-        @Override
-        public void updateInputs(VisionIOInputs inputs) {
-            inputs.connected = true;
-            inputs.frames = new FrameObservation[0];
-            inputs.tags = new TagObservation[0];
-            if (covered) {
-                return;
-            }
-            Rotation2d facing = truth().getRotation().plus(Rotation2d.fromDegrees(wrongDeg));
-            Pose3d camera =
-                    new Pose3d(new Pose2d(truth().getTranslation(), facing)).transformBy(MOUNT);
-            inputs.frames =
-                    new FrameObservation[] {
-                        new FrameObservation(
-                                Timer.getTimestamp() - 0.001,
-                                true,
-                                new Transform3d(camera.getTranslation(), camera.getRotation()),
-                                0.3)
-                    };
-            inputs.tags =
-                    StartPositionTest.FIELD.getTags().stream()
-                            .map(
-                                    tag -> {
-                                        var to = new Transform3d(camera, tag.getPose());
-                                        return new TagObservation(0, tag.getID(), to, to, 0.1, true);
-                                    })
-                            .toArray(TagObservation[]::new);
-        }
-    }
-
     final CommandScheduler scheduler = CommandScheduler.getInstance();
-    final List<Camera> cameras = new ArrayList<>();
+    final List<StartPositionTest.Camera> cameras = new ArrayList<>();
     private Rotation2d bootHeading = Rotation2d.ZERO;
     private boolean red = false;
     Command chosen;
@@ -157,8 +117,9 @@ abstract class PlacedRobot {
         cameras.clear();
         List<CameraConfig> configs = new ArrayList<>();
         for (int i = 0; i < 2; i++) {
-            cameras.add(new Camera());
-            configs.add(new CameraConfig("here-" + cameraNames++, MOUNT));
+            cameras.add(new StartPositionTest.Camera(this::truth));
+            cameras.get(i).covered = true;
+            configs.add(new CameraConfig("here-" + cameraNames++, StartPositionTest.ROBOT_TO_CAMERA));
         }
         drive = null;
         bootHeading = Rotation2d.ZERO;

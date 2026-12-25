@@ -610,6 +610,7 @@ public class Vision extends SubsystemBase {
                 restartHeading.camerasSetHeading();
             } else if (control.turnHeading(new Rotation2d(correction.getAsDouble()))) {
                 headingTurned();
+                disabledHeading.headingConfirmed();
                 Logger.recordOutput(
                         "Vision/DisabledHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
             }
@@ -622,7 +623,7 @@ public class Vision extends SubsystemBase {
         headingCheck.clear();
         restartHeading.camerasSetHeading();
         restartHeading.startOver();
-        disabledHeading.headingTurned();
+        disabledHeading.headingSet();
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */
