@@ -3,9 +3,11 @@
 
 package org.mrt3216.lib.drive;
 
+import java.util.Optional;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
 /**
  * Keeps a module with bad readings out of the pose estimate. A motor that drops off the bus freezes
@@ -137,7 +139,7 @@ final class OdometryGuard {
         if (usedCount < MIN_MODULES) {
             return; // hold: the fused positions stay where they are
         }
-        fillFromTheOthers(moved);
+        headingChangeRad = fillFromTheOthers(modules, moved);
         for (int i = 0; i < n; i++) {
             if (rejects[i] == Reject.NONE) {
                 fused[i] =
@@ -162,35 +164,76 @@ final class OdometryGuard {
     /**
      * Least-squares robot motion from the modules that count: the turn about their center, then the
      * motion of that center. Writes the matching motion into the entries that are null.
+     *
+     * @return how far the robot turned, radians
      */
-    private void fillFromTheOthers(Translation2d[] moved) {
+    private static double fillFromTheOthers(Translation2d[] modules, Translation2d[] moved) {
+        int count = 0;
+        for (Translation2d motion : moved) {
+            count += motion != null ? 1 : 0;
+        }
         Translation2d center = Translation2d.ZERO;
         Translation2d mean = Translation2d.ZERO;
         for (int i = 0; i < modules.length; i++) {
-            if (rejects[i] == Reject.NONE) {
-                center = center.plus(modules[i].div(usedCount));
-                mean = mean.plus(moved[i].div(usedCount));
+            if (moved[i] != null) {
+                center = center.plus(modules[i].div(count));
+                mean = mean.plus(moved[i].div(count));
             }
         }
         double cross = 0.0;
         double squares = 0.0;
         for (int i = 0; i < modules.length; i++) {
-            if (rejects[i] == Reject.NONE) {
+            if (moved[i] != null) {
                 Translation2d arm = modules[i].minus(center);
                 cross += arm.cross(moved[i].minus(mean));
                 squares += arm.getSquaredNorm();
             }
         }
-        headingChangeRad = squares > 1e-9 ? cross / squares : 0.0;
+        double turned = squares > 1e-9 ? cross / squares : 0.0;
         for (int i = 0; i < modules.length; i++) {
-            if (rejects[i] != Reject.NONE) {
+            if (moved[i] == null) {
                 Translation2d arm = modules[i].minus(center);
                 moved[i] =
                         mean.plus(
                                 new Translation2d(
-                                        -headingChangeRad * arm.getY(), headingChangeRad * arm.getX()));
+                                        -turned * arm.getY(), turned * arm.getX()));
             }
         }
+        return turned;
+    }
+
+    /**
+     * The same for the speeds of one moment: a module that does not answer keeps its last speed for
+     * good, so the others stand in for it.
+     *
+     * @param modules module positions relative to the robot center
+     * @param measured what each module measures, or null for one that does not count
+     * @return a speed for every module, or empty if too few count to know how the robot moves
+     */
+    static Optional<SwerveModuleVelocity[]> velocities(
+            Translation2d[] modules, SwerveModuleVelocity[] measured) {
+        Translation2d[] moving = new Translation2d[measured.length];
+        int count = 0;
+        for (int i = 0; i < measured.length; i++) {
+            if (measured[i] != null) {
+                moving[i] = new Translation2d(measured[i].velocity, measured[i].angle);
+                count++;
+            }
+        }
+        if (count < MIN_MODULES) {
+            return Optional.empty();
+        }
+        fillFromTheOthers(modules, moving);
+        SwerveModuleVelocity[] all = measured.clone();
+        for (int i = 0; i < all.length; i++) {
+            if (all[i] == null) {
+                all[i] =
+                        new SwerveModuleVelocity(
+                                moving[i].getNorm(),
+                                new Rotation2d(Math.atan2(moving[i].getY(), moving[i].getX())));
+            }
+        }
+        return Optional.of(all);
     }
 
     /**
