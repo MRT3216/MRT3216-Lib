@@ -43,7 +43,10 @@ final class GyroHeading {
     /** Whether a gyro that returns goes on from the wheels' heading. */
     private boolean keepHeading = false;
 
-    /** What the last return changed, wheels minus gyro, while a late report can still undo it. */
+    /**
+     * What the last return changed, wheels minus gyro, while a late report can still undo it. Several
+     * returns within that time add up: the report can be about any of them.
+     */
     private Rotation2d returnChange = Rotation2d.ZERO;
 
     private int lateReportLoopsLeft = 0;
@@ -58,16 +61,16 @@ final class GyroHeading {
     void startLoop(boolean available, boolean resetOccurred) {
         if (resetOccurred) {
             rebooted = true;
-            if (!outage && lateReportLoopsLeft > 0) {
-                // The jump at its return was the reboot: take it back.
-                offset = offset.plus(returnChange);
+            if (lateReportLoopsLeft > 0) {
+                // The jump at its return may have been this reboot, so take it back. If it was not,
+                // this only undoes the wheels' slip that the gyro had corrected.
                 heading = heading.plus(returnChange);
-            } else {
-                keepHeading = true;
-                outage = true;
-                settled = false; // this loop's first samples can still be from before the reboot
+                lateReportLoopsLeft = 0;
             }
-            lateReportLoopsLeft = 0;
+            // Always: it may also be a second reboot, whose new zero is yet to come.
+            keepHeading = true;
+            outage = true;
+            settled = false; // this loop's first samples can still be from before the reboot
         } else if (lateReportLoopsLeft > 0) {
             lateReportLoopsLeft--;
         }
@@ -103,7 +106,7 @@ final class GyroHeading {
             if (keepHeading || !everRead) {
                 offset = offset.plus(change);
             } else {
-                returnChange = change;
+                returnChange = lateReportLoopsLeft > 0 ? returnChange.plus(change) : change;
                 lateReportLoopsLeft = LATE_REPORT_LOOPS;
             }
             keepHeading = false;

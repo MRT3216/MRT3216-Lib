@@ -108,9 +108,15 @@ class GyroHeadingTest {
             }
             assertEquals(late, fresh.heading().getDegrees(), EPS, "it jumped");
             fresh.startLoop(true, true);
-            fresh.sample(Rotation2d.fromDegrees(late + 1), 0.0);
+            // The loop of the report is on the wheels, which see the robot turn too.
+            fresh.sample(Rotation2d.fromDegrees(late + 1), Math.toRadians(1.0));
             // 100 when the gyro came back at 1, and it has turned by late since.
             assertEquals(100.0 + late, fresh.heading().getDegrees(), EPS, late + " loops late");
+            fresh.startLoop(true, false);
+            fresh.sample(Rotation2d.fromDegrees(late + 2), Math.toRadians(1.0)); // lines up here
+            fresh.startLoop(true, false);
+            fresh.sample(Rotation2d.fromDegrees(late + 3), 0.0);
+            assertEquals(102.0 + late, fresh.heading().getDegrees(), EPS, "on the gyro again");
             assertTrue(fresh.rebooted());
         }
     }
@@ -126,6 +132,74 @@ class GyroHeadingTest {
         heading.startLoop(false, true);
         heading.sample(null, Math.toRadians(3.0));
         assertHeading(103.0);
+    }
+
+    /** The gap healed by itself, and then the gyro really reboots, with no loop missed. */
+    @Test
+    void aRebootSoonAfterAnOrdinaryReturnDoesNotJump() {
+        for (int later : new int[] {1, 24}) {
+            GyroHeading fresh = new GyroHeading();
+            fresh.startLoop(true, false);
+            fresh.sample(Rotation2d.fromDegrees(90.0), 0.0);
+            fresh.startLoop(false, false);
+            fresh.sample(null, Math.toRadians(10.0));
+            for (int i = 0; i < 1 + later; i++) {
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(98.0), 0.0);
+            }
+            assertEquals(98.0, fresh.heading().getDegrees(), EPS, "believed again");
+            fresh.startLoop(true, true);
+            fresh.sample(Rotation2d.fromDegrees(98.0), 0.0); // the report is ahead of the new yaw
+            assertEquals(100.0, fresh.heading().getDegrees(), EPS, "back to the wheels' 10 degrees");
+            fresh.startLoop(true, false);
+            fresh.sample(Rotation2d.fromDegrees(0.0), Math.toRadians(1.0));
+            assertEquals(101.0, fresh.heading().getDegrees(), EPS, "the new zero does not show");
+            fresh.startLoop(true, false);
+            fresh.sample(Rotation2d.fromDegrees(5.0), 0.0);
+            assertEquals(106.0, fresh.heading().getDegrees(), EPS);
+        }
+    }
+
+    /** It rebooted in the first gap; the report comes in a second one, or after it. */
+    @Test
+    void aLateReportAcrossASecondOutageUndoesTheFirstJump() {
+        for (boolean backAgain : new boolean[] {false, true}) {
+            GyroHeading fresh = new GyroHeading();
+            fresh.startLoop(true, false);
+            fresh.sample(Rotation2d.fromDegrees(90.0), 0.0);
+            fresh.startLoop(false, false);
+            fresh.sample(null, 0.0);
+            for (int i = 0; i < 2; i++) {
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(0.0), 0.0);
+            }
+            assertEquals(0.0, fresh.heading().getDegrees(), EPS, "it jumped");
+            fresh.startLoop(false, false);
+            fresh.sample(null, Math.toRadians(4.0));
+            for (int i = 0; backAgain && i < 2; i++) {
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(3.0), 0.0); // the wheels slipped a degree
+            }
+            fresh.startLoop(backAgain, true);
+            fresh.sample(null, 0.0);
+            assertEquals(94.0, fresh.heading().getDegrees(), EPS);
+        }
+    }
+
+    /** Only what changed within the half second: an older return has nothing to do with it. */
+    @Test
+    void aReturnFromLongAgoIsNotUndone() {
+        loop(90.0, 0.0);
+        gone(10.0);
+        for (int i = 0; i < 40; i++) {
+            loop(95.0, 0.0);
+        }
+        gone(3.0);
+        loop(97.0, 0.0);
+        loop(97.0, 0.0);
+        assertHeading(97.0);
+        loop(97.0, 0.0, true);
+        assertHeading(98.0);
     }
 
     /** A second reboot soon after is one of its own: the first jump is not taken back twice. */
