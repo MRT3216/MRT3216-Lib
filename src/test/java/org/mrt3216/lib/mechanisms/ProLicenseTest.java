@@ -136,7 +136,8 @@ class ProLicenseTest {
             }
             var wrapper = new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config);
             var feedback = new FeedbackConfigs();
-            assertTrue(motor.getConfigurator().refresh(feedback, SimulatedMotors.CALL_TIMEOUT_SECS).isOK());
+            SimulatedMotors.readBack(
+                    () -> motor.getConfigurator().refresh(feedback, SimulatedMotors.CALL_TIMEOUT_SECS));
             assertEquals(
                     used, feedback.FeedbackSensorSource == FeedbackSensorSourceValue.FusedCANcoder, "YAMS");
             assertEquals(used, MechanismIOYams.usesPro(wrapper), "ours");

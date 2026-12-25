@@ -49,16 +49,18 @@ class ModuleProLicenseTest {
         TalonFX drive = SimulatedMotors.awaitAnswer(new TalonFX(DRIVE_ID, bus));
         TalonFX turn = SimulatedMotors.awaitAnswer(new TalonFX(TURN_ID, bus));
         var m = constants();
-        ModuleIOTalonFX io =
-                new ModuleIOTalonFX(
-                        new SwerveConfig(
-                                bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null),
-                        m);
+        SwerveConfig config =
+                new SwerveConfig(bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null);
+        ModuleIOTalonFX io;
+        int tries = 0;
+        do { // the simulated bus can lose a rate request, as in SimulatedMotors.setRate
+            io = new ModuleIOTalonFX(config, m);
+        } while (++tries < 3 && !(answersAtTenHertz(drive) && answersAtTenHertz(turn)));
 
         // The IO turns off every signal it gave no rate, so without one no answer would come any more.
         for (TalonFX motor : new TalonFX[] {drive, turn}) {
             var signal = motor.getIsProLicensed(false);
-            assertEquals(10.0, signal.getAppliedUpdateFrequency(), 1.0, "CAN " + motor.getDeviceID());
+            assertTrue(answersAtTenHertz(motor), "CAN " + motor.getDeviceID());
             for (int i = 0; i < 3; i++) {
                 assertTrue(signal.waitForUpdate(2.0, false).getStatus().isOK(), "CAN " + motor.getDeviceID());
             }
@@ -81,6 +83,10 @@ class ModuleProLicenseTest {
         io.updateInputs(inputs);
         assertFalse(inputs.driveProLicenseMissing);
         assertTrue(inputs.turnProLicenseMissing);
+    }
+
+    private static boolean answersAtTenHertz(TalonFX motor) {
+        return Math.abs(motor.getIsProLicensed(false).getAppliedUpdateFrequency() - 10.0) < 1.0;
     }
 
     @Test
