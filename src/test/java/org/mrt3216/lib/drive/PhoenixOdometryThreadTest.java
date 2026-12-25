@@ -101,9 +101,10 @@ class PhoenixOdometryThreadTest {
             thread.registerSignal(faultyPosition);
             Queue<Boolean> liveGood = thread.makeArrivingQueue(livePosition);
             Queue<Boolean> bothGood = thread.makeArrivingQueue(livePosition, faultyPosition);
+            Queue<Boolean> faultyGood = thread.makeArrivingQueue(faultyPosition); // knows of no other
             Queue<Double> timestamps = thread.makeTimestampQueue();
 
-            sampleUntil(thread, bothGood, true, liveGood, timestamps);
+            sampleUntil(thread, bothGood, true, liveGood, faultyGood, timestamps);
 
             SimulatedMotors.setRate(faulty.getPosition(false), 0.0);
             // Late while the other answers: bad at once, not only when it is too old.
@@ -116,6 +117,7 @@ class PhoenixOdometryThreadTest {
                         faultyPosition.getStatus() == StatusCode.CanMessageStale
                                 && livePosition.getStatus().isOK();
                 assertFalse(good && onlyOneLate, "one late motor counted");
+                assertFalse(faultyGood.remove() && onlyOneLate, "one late motor counted by itself");
                 liveGood.clear();
                 timestamps.clear();
             }
@@ -153,7 +155,7 @@ class PhoenixOdometryThreadTest {
             thread.sampleOnce();
             SimulatedMotors.setRate(faulty.getPosition(false), RATE_HZ);
             assertFalse(bothGood.remove(), "the sample taken before the motor was back");
-            sampleUntil(thread, bothGood, true, liveGood, timestamps);
+            sampleUntil(thread, bothGood, true, liveGood, faultyGood, timestamps);
         }
     }
 
@@ -164,7 +166,7 @@ class PhoenixOdometryThreadTest {
     @Test
     void aPauseOfTheWholeBusCountsUntilTheReadingsAreTooOld() throws InterruptedException {
         CANBus bus = new CANBus("");
-        try (TalonFX talon = new TalonFX(54, bus)) {
+        try (TalonFX talon = new TalonFX(9, bus)) {
             StatusSignal<Angle> position = SimulatedMotors.awaitAnswer(talon).getPosition();
             SimulatedMotors.setRate(position, RATE_HZ);
             assertTrue(BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, position).isOK());

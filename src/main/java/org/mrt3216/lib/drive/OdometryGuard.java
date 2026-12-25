@@ -26,7 +26,8 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * <p>The second half of the last rule is for a bus that pauses: every wheel looks stopped, and the
  * first frame afterwards brings the distance of the whole pause in one step. The step is compared with
  * the speed the wheel had just before, not with the most it could travel in that time. So a wheel at
- * rest may still not jump any farther than in a normal sample, and one that moves only onward.
+ * rest may still not jump any farther than in a normal sample, and one that moves only onward. Nor may
+ * the step be farther than the fastest wheel gets in the pause.
  *
  * <p>The baseline is always the newest reading, counted or not. A rejected jump is therefore dropped
  * once, and a module that comes back is used again from its second good sample.
@@ -145,7 +146,7 @@ final class OdometryGuard {
             } else if (!hasBaseline[i]) {
                 reject = Reject.NEW_BASELINE;
             } else if (Math.abs(travel) > maxTravel
-                    && !(Math.abs(travel - pausedTravel(i, timestamp, dt)) <= maxTravel)) {
+                    && !fitsPause(i, timestamp, travel, maxTravel)) {
                 reject = Reject.JUMP;
             } else {
                 reject = Reject.NONE;
@@ -185,16 +186,19 @@ final class OdometryGuard {
     }
 
     /**
-     * How far a wheel would have come at its last speed since its reading stood still. Zero when it did
-     * not stand still for longer than one sample.
+     * Whether a step brings the distance of a pause: about as far as the wheel's last speed would have
+     * taken it since its reading stood still, and no farther than the fastest wheel gets in that time.
+     * Without a pause that is never more than {@code maxTravel}.
      */
-    private double pausedTravel(int module, double timestamp, double dt) {
+    private boolean fitsPause(int module, double timestamp, double travel, double maxTravel) {
         double pause = timestamp - lastMoveTime[module];
-        return pause > dt && pause <= MAX_PAUSE_SECS ? speed[module] * pause : 0.0;
+        return pause <= MAX_PAUSE_SECS
+                && Math.abs(travel - speed[module] * pause) <= maxTravel
+                && Math.abs(travel) <= maxSpeedMetersPerSec * SPEED_MARGIN * pause + SLACK_METERS;
     }
 
     /**
-     * Keeps a wheel's speed for {@link #pausedTravel}. A repeated reading leaves it alone. The first move
+     * Keeps a wheel's speed for {@link #fitsPause}. A repeated reading leaves it alone. The first move
      * after a rest gives a speed near zero, since the rest is part of the time it is measured over.
      */
     private void measureSpeed(int module, double timestamp, boolean counted, boolean changed) {
@@ -207,7 +211,10 @@ final class OdometryGuard {
         if (!counted) {
             speed[module] = 0.0; // a new count: the step to it is not a speed
         } else if (measured >= SPEED_WINDOW_SECS) {
-            speed[module] = (distance - speedStartDistance[module]) / measured;
+            // Single steps may be longer than a wheel can go, within the slack: that is not a speed.
+            double fastest = maxSpeedMetersPerSec * SPEED_MARGIN;
+            speed[module] =
+                    Math.clamp((distance - speedStartDistance[module]) / measured, -fastest, fastest);
         } else {
             return; // not measured long enough yet
         }

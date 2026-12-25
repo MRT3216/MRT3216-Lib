@@ -245,6 +245,45 @@ class OdometryGuardTest {
         }
     }
 
+    /**
+     * At full speed the step after a pause may not be farther than a wheel can go in that time, even
+     * when it is close enough to what its speed says: 4 m/s with a quarter more, and 2 cm.
+     */
+    @Test
+    void aStepAfterAPauseIsNoFartherThanAWheelCanGo() {
+        for (double sign : new double[] {-1.0, 1.0}) {
+            for (int samples = 5; samples <= 12; samples++) {
+                double limit = 5.0 * (samples + 1) * SAMPLE_SECS + 0.02;
+                for (double step : new double[] {limit - 0.001, limit + 0.001}) {
+                    OneWheel wheel = new OneWheel();
+                    wheel.read(0.0, 0.0);
+                    wheel.roll(sign * 4.0, 0.2);
+                    wheel.pause(0.0, samples * SAMPLE_SECS);
+                    assertEquals(
+                            step > limit ? Reject.JUMP : Reject.NONE,
+                            wheel.read(SAMPLE_SECS, wheel.meters + sign * step),
+                            sign * step + " m after " + samples + " samples");
+                }
+            }
+        }
+    }
+
+    /** Steps that each pass the normal limit can add up to a speed no wheel has: it is not believed. */
+    @Test
+    void aSpeedNoWheelHasDoesNotSpoilTheNextPause() {
+        for (double sign : new double[] {-1.0, 1.0}) {
+            OneWheel wheel = new OneWheel();
+            wheel.read(0.0, 0.0);
+            wheel.roll(sign * 4.0, 0.2);
+            for (int i = 0; i < 10; i++) {
+                wheel.meters += sign * 0.1;
+                assertEquals(Reject.NONE, wheel.read(SAMPLE_SECS, wheel.meters));
+            }
+            wheel.pause(sign * 4.0, 0.036);
+            assertEquals(Reject.NONE, wheel.read(SAMPLE_SECS, wheel.meters), "a real pause still counts");
+        }
+    }
+
     /** It drove, then stood still: the speed from before must not make room for a jump now. */
     @Test
     void aSpeedFromBeforeAStopIsForgotten() {
