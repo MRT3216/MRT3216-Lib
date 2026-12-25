@@ -19,6 +19,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoublePredicate;
 import java.util.function.DoubleSupplier;
 import org.wpilib.framework.RobotBase;
+import org.wpilib.system.Timer;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import yams.core.mechanisms.SmartMechanism;
@@ -48,9 +49,6 @@ public class MechanismIOYams implements MechanismIO {
 
     /** The time of the newest position so far; only a later one is new. Never goes back. */
     private double newestPositionTime = Double.NaN;
-
-    /** As often as the motor sends its position. */
-    private static final double SENSOR_FAULT_HZ = 50.0;
 
     /** Whether the times can be known: for a TalonFX always, else from the first one on. */
     private boolean positionTimed;
@@ -150,9 +148,11 @@ public class MechanismIOYams implements MechanismIO {
         return answer.isOK();
     }
 
-    /** When a signal's newest value arrived. Refreshes it. */
-    private static double arrivalTime(BaseStatusSignal signal) {
-        BaseStatusSignal.refreshAll(false, signal);
+    /** When a signal's newest value arrived; NaN when the read fails. Refreshes it. */
+    static double arrivalTime(BaseStatusSignal signal) {
+        if (!BaseStatusSignal.refreshAll(false, signal).isOK()) {
+            return Double.NaN; // whatever it still holds, nobody vouches for it
+        }
         // The robot controller's own clock: the motor's could start over when the motor reboots.
         return signal.getAllTimestamps().getSystemTimestamp().getTime();
     }
@@ -200,17 +200,65 @@ public class MechanismIOYams implements MechanismIO {
         // sends its last position over and over. The motor knows: "the remote sensor disappears from the
         // CAN bus or indicates its data is no longer valid" (CTRE). Phoenix does not simulate an
         // unplugged CANdi, so only the CANcoder's case is tested.
-        StatusSignal<Boolean> invalid = talon.getFault_RemoteSensorDataInvalid(false).clone();
-        // By default it comes 4 times a second: two old positions could count before it does.
-        tryUntilOk(
-                "TalonFX CAN " + talon.getDeviceID() + ": rate of its remote sensor fault",
-                5,
-                () -> invalid.setUpdateFrequency(SENSOR_FAULT_HZ));
-        return Optional.of(
-                () -> {
-                    double time = timeOf(position);
-                    return invalid.refresh(false).getValue() ? Double.NaN : time;
-                });
+        SensorFault fault = new SensorFault(talon);
+        return Optional.of(() -> fault.vouchFor(timeOf(position)));
+    }
+
+    /** The motor's word on whether the data of its external encoder is worth anything. */
+    private static final class SensorFault {
+        /** As often as the motor sends its position. The default, 4 times a second, is too slow. */
+        private static final double RATE_HZ = 50.0;
+
+        /** Without a message for this long the motor has lost the rate, by a reboot most likely. */
+        private static final double RATE_LOST_SECS = 0.1;
+
+        /** The rate is asked for again no more often than this. */
+        private static final double RETRY_SECS = 0.5;
+
+        private final StatusSignal<Boolean> invalid;
+        private final Voucher voucher = new Voucher();
+        private double askedSecs;
+
+        SensorFault(TalonFX talon) {
+            invalid = talon.getFault_RemoteSensorDataInvalid(false).clone();
+            tryUntilOk(
+                    "TalonFX CAN " + talon.getDeviceID() + ": rate of its remote sensor fault",
+                    5,
+                    () -> invalid.setUpdateFrequency(RATE_HZ));
+            askedSecs = Timer.getMonotonicTimestamp();
+        }
+
+        double vouchFor(double positionTime) {
+            double wordTime = arrivalTime(invalid);
+            double now = Timer.getMonotonicTimestamp();
+            if (invalid.getTimestamp().getLatency() > RATE_LOST_SECS && now - askedSecs > RETRY_SECS) {
+                invalid.setUpdateFrequency(RATE_HZ, 0.0); // does not wait for the answer
+                askedSecs = now;
+            }
+            return voucher.vouch(positionTime, wordTime, invalid.getValue());
+        }
+    }
+
+    /**
+     * Pairs each position with a word of the motor that its sensor is fine. One word vouches for one
+     * position: when the word stops coming, an old "fine" is worth nothing.
+     */
+    static final class Voucher {
+        private double usedWordTime = Double.NEGATIVE_INFINITY;
+
+        /**
+         * @param positionTime when the newest position arrived; NaN when it could not be read
+         * @param wordTime the same for the motor's word
+         * @param invalid the motor's word: the data is worth nothing
+         * @return the position's time if it may count as new, else NaN
+         */
+        double vouch(double positionTime, double wordTime, boolean invalid) {
+            if (invalid || !(wordTime > usedWordTime)) { // also when it is NaN
+                return Double.NaN;
+            }
+            usedWordTime = wordTime;
+            return positionTime;
+        }
     }
 
     /** NaN when it is not known which signal it is: that must not look new. */

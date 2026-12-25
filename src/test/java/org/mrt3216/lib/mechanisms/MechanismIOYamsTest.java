@@ -574,6 +574,9 @@ class MechanismIOYamsTest {
             assertTrue(inputs.positionTimed);
             assertTrue(inputs.connected, "the motor itself still answers");
         }
+        var position = encoder.getPosition();
+        assertFalse(position.getStatus().isOK(), "by now Phoenix calls it stale");
+        assertTrue(Double.isNaN(MechanismIOYams.arrivalTime(position)));
     }
 
     /** It still answers and sends a position, but the motor says that it is worth nothing. */
@@ -604,6 +607,202 @@ class MechanismIOYamsTest {
                 assertTrue(inputs.connected);
             }
         }
+    }
+
+    /** What can come from an external encoder and from the motor that judges it, in one loop. */
+    private enum Reading {
+        FRESH,
+        POSITION_OLD,
+        POSITION_FAILED,
+        WORD_OLD,
+        WORD_FAILED,
+        BOTH_OLD,
+        /** The motor says that the data is invalid; new positions keep coming. */
+        FAULTED,
+        /** The same, but the motor needs two loops to say so. */
+        UNPLUGGED
+    }
+
+    /**
+     * Every kind of reading, in every order, five in a row. The rules say what may count as new
+     * without repeating how the code works it out.
+     */
+    @Test
+    void noOrderOfReadingsMakesAnUnvouchedPositionNew() {
+        double[] vouched = {0.0};
+        MechanismIOYams.Voucher voucher = new MechanismIOYams.Voucher();
+        MechanismIOYams io =
+                new MechanismIOYams(
+                        mechanism(29), () -> true, () -> false, r -> true, () -> vouched[0], true);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        Reading[] kinds = Reading.values();
+        int length = 5;
+        double now = 1.0;
+        double position = 1.0; // when each last arrived
+        double word = 1.0;
+        for (int order = 0; order < Math.pow(kinds.length, length); order++) {
+            Reading[] sequence = new Reading[length + 3];
+            sequence[0] = sequence[1] = sequence[2] = Reading.FRESH;
+            for (int i = 0, rest = order; i < length; i++, rest /= kinds.length) {
+                sequence[i + 3] = kinds[rest % kinds.length];
+            }
+            boolean invalid = false; // the word last arrived
+            int newSinceFineWord = 0;
+            int newSincePosition = 0;
+            int unplugged = 0;
+            for (int i = 0; i < sequence.length; i++) {
+                Reading kind = sequence[i];
+                String what = Arrays.toString(sequence) + " at " + i;
+                now += 0.02;
+                boolean positionArrives =
+                        kind != Reading.POSITION_OLD
+                                && kind != Reading.POSITION_FAILED
+                                && kind != Reading.BOTH_OLD;
+                boolean wordArrives =
+                        kind != Reading.WORD_OLD && kind != Reading.WORD_FAILED && kind != Reading.BOTH_OLD;
+                unplugged = kind == Reading.UNPLUGGED ? unplugged + 1 : 0;
+                if (positionArrives) {
+                    position = now;
+                    newSincePosition = 0;
+                }
+                if (wordArrives) {
+                    word = now - 0.005; // the two messages come at different moments
+                    invalid = kind == Reading.FAULTED || unplugged > 2;
+                    newSinceFineWord = 0;
+                }
+                vouched[0] =
+                        voucher.vouch(
+                                kind == Reading.POSITION_FAILED ? Double.NaN : position,
+                                kind == Reading.WORD_FAILED ? Double.NaN : word,
+                                invalid);
+                io.updateInputs(inputs);
+
+                if (inputs.positionFresh) {
+                    assertFalse(invalid, "the motor's last word is that it is worth nothing: " + what);
+                    assertTrue(kind != Reading.POSITION_FAILED && kind != Reading.WORD_FAILED, what);
+                    assertTrue(kind != Reading.BOTH_OLD || i > 0 && sequence[i - 1] != kind, what);
+                    // One may still count after the last message; a goal needs two
+                    assertTrue(++newSinceFineWord <= 1, "one word vouches once: " + what);
+                    assertTrue(++newSincePosition <= 1, "one position counts once: " + what);
+                } else if (i > 0) {
+                    assertFalse(
+                            kind == Reading.FRESH && sequence[i - 1] == Reading.FRESH,
+                            "good again, but it never counts: " + what);
+                }
+            }
+        }
+    }
+
+    /**
+     * The same on the devices that Phoenix simulates, from each state to each other one, for every
+     * kind of sensor. Phoenix cannot simulate an unplugged CANdi, so its motor never reports a fault.
+     */
+    @Test
+    void everySensorCountsAgainAfterEveryKindOfLoss() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        for (int sensor = 0; sensor < 4; sensor++) { // the motor itself, CANcoder, CANdi 1, CANdi 2
+            int canId = 25 + sensor;
+            var talonConfig = new TalonFXConfiguration();
+            CANcoder cancoder = new CANcoder(canId, new CANBus(""));
+            CANdi candi = new CANdi(canId, new CANBus(""));
+            if (sensor >= 2) {
+                talonConfig.Feedback.FeedbackSensorSource =
+                        sensor == 2
+                                ? FeedbackSensorSourceValue.FusedCANdiPWM1
+                                : FeedbackSensorSourceValue.FusedCANdiPWM2;
+            }
+            SmartMechanism mechanism =
+                    sensor == 0
+                            ? mechanism(canId)
+                            : mechanismWithEncoder(
+                                    canId, sensor == 1 ? cancoder : candi, true, talonConfig);
+            MechanismIOYams io = new MechanismIOYams(mechanism);
+            TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+            var position =
+                    sensor == 0
+                            ? talon.getPosition()
+                            : sensor == 1 ? cancoder.getPosition() : candi.getPWM1Position();
+            var otherInput = candi.getPWM2Position(); // in the same message
+            var word = talon.getFault_RemoteSensorDataInvalid();
+            MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+            // 0 good, 1 position silent, 2 word silent, 3 both silent, 4 worth nothing
+            int states = sensor == 1 ? 5 : 4;
+            for (int a = 0; a < states; a++) {
+                for (int b = a + 1; b < states; b++) {
+                    for (int state : new int[] {a, b, a}) {
+                        double positionHz = state == 1 || state == 3 ? 0.0 : 100.0;
+                        double wordHz = state == 2 || state == 3 ? 0.0 : 100.0;
+                        SimulatedMotors.setRate(position, positionHz);
+                        SimulatedMotors.setRate(otherInput, positionHz);
+                        cancoder.getSimState()
+                                .setMagnetHealth(
+                                        state == 4 ? MagnetHealthValue.Magnet_Red : MagnetHealthValue.Magnet_Green);
+                        SimulatedMotors.setRate(word, wordHz);
+                        Thread.sleep(sensor == 1 ? 150 : 50);
+                        io.updateInputs(inputs); // what was still on its way
+                        // The motor vouches for its own position by sending it
+                        boolean good = state == 0 || sensor == 0 && state == 2;
+                        int counted = 0;
+                        for (int i = 0; i < 3; i++) {
+                            SimulatedMotors.setRate(word, wordHz);
+                            Thread.sleep(40);
+                            io.updateInputs(inputs);
+                            counted += inputs.positionFresh ? 1 : 0;
+                        }
+                        String what =
+                                "sensor " + sensor + ", between " + a + " and " + b + ", now " + state;
+                        if (state == 2 && !good) {
+                            // The IO asks for the word again, and one can come before it is silent again
+                            assertTrue(counted <= 1, what + ": " + counted);
+                        } else {
+                            assertEquals(good ? 3 : 0, counted, what);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** A motor that reboots forgets how often to send its fault. No position is new until it does. */
+    @Test
+    void aFaultThatStopsArrivingVouchesForNothingAndIsAskedForAgain() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANcoder encoder = new CANcoder(30, new CANBus(""));
+        SmartMechanism mechanism = mechanismWithEncoder(30, encoder, true);
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        var fault = talon.getFault_RemoteSensorDataInvalid();
+        for (int round = 0; round < 2; round++) {
+            Thread.sleep(700); // it may ask again
+            io.updateInputs(inputs);
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionFresh, "round " + round);
+
+            SimulatedMotors.setRate(fault, 0.0);
+            Thread.sleep(150);
+            io.updateInputs(inputs); // what was still on its way; and it asks again
+            var position = encoder.getPosition();
+            double was = position.getAllTimestamps().getSystemTimestamp().getTime();
+            SimulatedMotors.setRate(fault, 0.0);
+            Thread.sleep(50);
+            io.updateInputs(inputs); // the last of those
+            for (int i = 0; i < 3; i++) {
+                Thread.sleep(100);
+                io.updateInputs(inputs);
+                assertFalse(inputs.positionFresh, "round " + round + ", loop " + i);
+            }
+            double is = position.refresh().getAllTimestamps().getSystemTimestamp().getTime();
+            assertTrue(is > was, "the CANcoder still sends its position");
+
+            Thread.sleep(300);
+            io.updateInputs(inputs); // asks again
+        }
+        Thread.sleep(200);
+        assertTrue(fault.getAppliedUpdateFrequency() >= 50.0);
+        io.updateInputs(inputs);
+        assertTrue(inputs.positionFresh);
     }
 
     /**
