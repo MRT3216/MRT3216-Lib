@@ -44,13 +44,15 @@ record StartLight(Color color, String message) {
      * @param autoChosen whether an auto is chosen
      * @param start where that auto starts for our alliance, if it has such a place
      * @param source where the heading comes from
+     * @param pose where we take the robot to be, which follows it also when it is turned by hand
      * @param seen where the cameras see the robot now, if they do
      * @param camerasDisagree whether two cameras say different headings
      * @param autoRan whether an auto was cut off and nobody has driven since: {@code seen} is then where that
      *     left the robot, and the next auto goes by it
      * @param restarted whether the code started while the robot was enabled, and nobody has driven since
      * @param turnsItself whether the auto begins where the robot stands, also when that is turned
-     * @param camerasContradictHeading whether the cameras say another heading and may not change ours
+     * @param headingInDoubt whether the cameras say another heading and may not change ours, or ours was set
+     *     for the other alliance
      */
     record Known(
             Optional<Alliance> alliance,
@@ -58,12 +60,13 @@ record StartLight(Color color, String message) {
             boolean autoChosen,
             Optional<Pose2d> start,
             HeadingSource source,
+            Pose2d pose,
             Optional<Pose2d> seen,
             boolean camerasDisagree,
             boolean autoRan,
             boolean restarted,
             boolean turnsItself,
-            boolean camerasContradictHeading) {}
+            boolean headingInDoubt) {}
 
     static StartLight of(Known known) {
         if (known.alliance().isEmpty()) {
@@ -74,7 +77,7 @@ record StartLight(Color color, String message) {
         if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
         }
-        if (known.camerasContradictHeading()) {
+        if (known.headingInDoubt()) {
             // Ours stays, and teleop would drive by it too.
             return new StartLight(Color.RED, "CHECK HEADING");
         }
@@ -82,10 +85,13 @@ record StartLight(Color color, String message) {
             // In practice that is often on purpose.
             return new StartLight(known.onField() ? Color.RED : Color.YELLOW, "NO AUTO CHOSEN");
         }
-        if (checked
-                && known.start().isPresent()
-                && isTooFar(known.seen().get(), known.start().get())) {
-            return new StartLight(Color.RED, tooFar(known.seen().get(), known.start().get()));
+        if (checked && known.start().isPresent()) {
+            // The last picture may be a little old, and the robot moved since: both have to be right.
+            for (Pose2d pose : new Pose2d[] {known.seen().get(), known.pose()}) {
+                if (isTooFar(pose, known.start().get())) {
+                    return new StartLight(Color.RED, tooFar(pose, known.start().get()));
+                }
+            }
         }
         if (known.restarted() && !checked && known.start().isPresent()) {
             return new StartLight(Color.RED, NOT_KNOWN);
@@ -94,14 +100,15 @@ record StartLight(Color color, String message) {
             return new StartLight(Color.YELLOW, "CAMERAS DISAGREE");
         }
         if (!checked) {
-            return new StartLight(Color.YELLOW, "NO TAG SEEN");
+            // The gyro still knows how far a robot was turned that the cameras saw before.
+            return known.source() == HeadingSource.CAMERAS && isTurned(known, known.pose())
+                    ? new StartLight(Color.RED, "TURN TO START")
+                    : new StartLight(Color.YELLOW, "NO TAG SEEN");
         }
         if (known.start().isEmpty()) {
             return new StartLight(Color.YELLOW, "START NOT KNOWN");
         }
-        double turnedDeg =
-                known.seen().get().getRotation().minus(known.start().get().getRotation()).getDegrees();
-        if (!known.turnsItself() && !(Math.abs(turnedDeg) <= MAX_TURNED_DEG)) {
+        if (isTurned(known, known.seen().get()) || isTurned(known, known.pose())) {
             return new StartLight(Color.RED, "TURN TO START");
         }
         return new StartLight(Color.GREEN, "READY");
@@ -115,6 +122,16 @@ record StartLight(Color color, String message) {
     static String tooFar(Pose2d robot, Pose2d start) {
         double meters = robot.getTranslation().getDistance(start.getTranslation());
         return String.format(Locale.ROOT, "%.1f M FROM START", meters);
+    }
+
+    /** Whether the robot is turned too far from the start of its auto, if that is known and matters. */
+    private static boolean isTurned(Known known, Pose2d pose) {
+        if (known.turnsItself() || known.start().isEmpty()) {
+            return false;
+        }
+        double turnedDeg = pose.getRotation().minus(known.start().get().getRotation()).getDegrees();
+        // A computed angle is off by its last digits; one that is not a real number is too far.
+        return !(Math.abs(turnedDeg) <= MAX_TURNED_DEG + 1e-9);
     }
 
     private static boolean atOtherEnd(Pose2d seen, Alliance alliance) {

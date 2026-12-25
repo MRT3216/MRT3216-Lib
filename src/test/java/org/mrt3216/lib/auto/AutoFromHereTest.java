@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.pathplanner.lib.auto.AutoBuilder;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.vision.HeadingSource;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
@@ -140,6 +141,27 @@ class AutoFromHereTest extends PlacedRobot {
                 }
             }
         }
+    }
+
+    /** An auto was tried on blue, and then the robot stands on the field as red, without a restart. */
+    @Test
+    void anAutoThatRanForTheOtherAllianceDoesNotSayWhereItIs() {
+        enableAuto();
+        loops(90);
+        disable();
+        loops(5);
+        DriverStationSim.setAllianceStationId(AllianceStationID.RED_1);
+        loops(5);
+        assertEquals(StartLight.Color.RED, startPosition.light().color(), "the field has not said so");
+        DriverStationSim.setFmsAttached(true);
+        Pose2d redStart = AllianceFlipUtil.apply(START, true);
+        drive.setSimTruePose(redStart);
+        loops(100);
+        assertEquals("NO TAG SEEN", startPosition.light().message());
+        assertNear(redStart, drive.getPose(), 0.01, "placed at the start for red");
+        enableAuto();
+        loops(300);
+        assertNear(AllianceFlipUtil.apply(END, true), truth(), 0.06, "from there");
     }
 
     /** Less than a meter from its start it runs again, but from where it is. */
@@ -518,6 +540,20 @@ class AutoFromHereTest extends PlacedRobot {
         }
     }
 
+    /** Zero degrees is a guess for blue, so on red the heading is guessed anew: still nobody knows. */
+    @Test
+    void afterARestartWhileEnabledOnRedItStandsStillToo() {
+        restartEnabled(true, true);
+        DriverStationSim.setFmsAttached(true);
+        place(offStart(1.7, 0.0, 0.0));
+        Pose2d there = truth();
+        loops(20);
+        disable();
+        loops(100);
+        assertEquals("POSITION NOT KNOWN", startPosition.light().message());
+        assertStandsStillAgain(there);
+    }
+
     private void assertStandsStillAgain(Pose2d there) {
         enableAuto();
         loops(50);
@@ -542,7 +578,11 @@ class AutoFromHereTest extends PlacedRobot {
 
     /** A new start position on a robot that is already enabled in auto. */
     private void restartEnabled(boolean periodicFirst) {
-        boot(false);
+        restartEnabled(periodicFirst, false);
+    }
+
+    private void restartEnabled(boolean periodicFirst, boolean red) {
+        boot(red);
         DriverStationSim.setEnabled(true);
         DriverStationSim.notifyNewData();
         startPosition = new StartPosition(drive, vision, () -> chosen);

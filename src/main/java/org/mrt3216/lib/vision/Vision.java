@@ -323,8 +323,8 @@ public class Vision extends SubsystemBase {
     /**
      * Lets vision correct the robot's heading once if the robot code restarted during a match, even
      * while enabled. Off unless this is called, at boot. It needs about a second of steady views of
-     * two or more tags, within half a minute of the restart, and does nothing once the driver has set
-     * the heading. Logged under {@code Vision/RestartHeading}.
+     * two or more tags while enabled, within half a minute of the restart, and does nothing once the
+     * driver or the cameras have set the heading. Logged under {@code Vision/RestartHeading}.
      * Call it after the robot code has set its own starting pose, if it does.
      *
      * <p>A command that holds a heading or follows a path at that moment turns the robot by the
@@ -574,11 +574,12 @@ public class Vision extends SubsystemBase {
     }
 
     private void updateRestartHeading() {
-        OptionalDouble correction =
-                correctsAfterRestart ? restartHeading.correction() : OptionalDouble.empty();
+        // From the cameras already: they were as right before the first contact as they are now.
+        boolean mayCorrect =
+                correctsAfterRestart && headingControl.get().headingSource() != HeadingSource.CAMERAS;
+        OptionalDouble correction = mayCorrect ? restartHeading.correction() : OptionalDouble.empty();
         if (correction.isPresent()
                 && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
-            restartHeading.corrected();
             headingTurned();
             Logger.recordOutput(
                     "Vision/RestartHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
@@ -595,6 +596,7 @@ public class Vision extends SubsystemBase {
             OptionalDouble correction = disabledHeading.correction();
             if (correction.isEmpty()) {
                 control.confirmHeading();
+                restartHeading.camerasSetHeading();
             } else if (control.turnHeading(new Rotation2d(correction.getAsDouble()))) {
                 headingTurned();
                 Logger.recordOutput(
@@ -607,6 +609,7 @@ public class Vision extends SubsystemBase {
     /** What was seen so far says how far off the heading was. */
     private void headingTurned() {
         headingCheck.clear();
+        restartHeading.camerasSetHeading();
         restartHeading.startOver();
         disabledHeading.startOver();
     }

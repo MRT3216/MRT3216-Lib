@@ -23,6 +23,8 @@ class StartLightTest {
     private Optional<Alliance> alliance = Optional.of(Alliance.BLUE);
     private Optional<Pose2d> start = Optional.of(START);
     private Optional<Pose2d> seen = Optional.of(START);
+    /** Where the drive takes the robot to be: where it was seen, unless a test says otherwise. */
+    private Pose2d pose = null;
     private HeadingSource source = HeadingSource.CAMERAS;
     private boolean onField = true;
     private boolean autoChosen = true;
@@ -46,7 +48,9 @@ class StartLightTest {
                 new StartLight(color, message),
                 StartLight.of(
                         new StartLight.Known(
-                                alliance, onField, autoChosen, start, source, seen, disagree, autoRan, restarted, turnsItself, contradicted)));
+                                alliance, onField, autoChosen, start, source,
+                                pose != null ? pose : seen.orElse(START), seen, disagree, autoRan, restarted,
+                                turnsItself, contradicted)));
     }
 
     @Test
@@ -58,10 +62,10 @@ class StartLightTest {
     @Test
     void turnedByMoreThanFiveDegreesIsRed() {
         for (double facing : new double[] {20.0, 179.0, -179.0}) {
-            for (double off : new double[] {4.9, -4.9, 5.1, -5.1, 90.0, 180.0}) {
+            for (double off : new double[] {4.9, -4.9, 5.0, -5.0, 5.001, -5.001, 90.0, 180.0}) {
                 start = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(facing)));
                 seen = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(facing + off)));
-                boolean ready = Math.abs(off) < 5.0;
+                boolean ready = Math.abs(off) <= 5.0;
                 assertLight(ready ? Color.GREEN : Color.RED, ready ? "READY" : "TURN TO START");
             }
         }
@@ -83,15 +87,47 @@ class StartLightTest {
     }
 
     @Test
-    void oneMeterFromTheStartIsTooFar() {
-        seen = Optional.of(at(2.0, 3.99));
-        assertLight(Color.GREEN, "READY");
+    void moreThanOneMeterFromTheStartIsRed() {
+        for (Pose2d near : new Pose2d[] {at(2.0, 3.99), at(2.0, 4.0), at(1.0, 3.0)}) { // the last two: 1 m
+            seen = Optional.of(near);
+            assertLight(Color.GREEN, "READY");
+        }
+        seen = Optional.of(at(2.0, 4.001));
+        assertLight(Color.RED, "1.0 M FROM START");
         seen = Optional.of(at(1.0, 3.2));
         assertLight(Color.RED, "1.0 M FROM START");
         seen = Optional.of(at(2.0, 5.44));
         assertLight(Color.RED, "2.4 M FROM START");
         seen = Optional.of(at(Double.NaN, 3.0));
         assertLight(Color.RED, "NaN M FROM START");
+    }
+
+    /** Seen at its start a moment ago, and moved since, with its wheels or its gyro noticing. */
+    @Test
+    void movedSinceItWasSeenItIsNotReady() {
+        pose = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(110.0));
+        assertLight(Color.RED, "TURN TO START");
+        seen = Optional.empty();
+        assertLight(Color.RED, "TURN TO START"); // nor when that was longer ago
+        source = HeadingSource.GUESS;
+        assertLight(Color.YELLOW, "NO TAG SEEN");
+        source = HeadingSource.CAMERAS;
+        start = Optional.empty();
+        assertLight(Color.YELLOW, "NO TAG SEEN");
+        start = Optional.of(START);
+        turnsItself = true;
+        assertLight(Color.YELLOW, "NO TAG SEEN");
+        seen = Optional.of(START);
+        assertLight(Color.GREEN, "READY");
+        turnsItself = false;
+        pose = at(2.0, 4.5);
+        assertLight(Color.RED, "1.5 M FROM START");
+        pose = START;
+        assertLight(Color.GREEN, "READY");
+        seen = Optional.of(at(2.0, 4.5)); // carried: the wheels did not notice
+        assertLight(Color.RED, "1.5 M FROM START");
+        seen = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(110.0)));
+        assertLight(Color.RED, "TURN TO START");
     }
 
     @Test

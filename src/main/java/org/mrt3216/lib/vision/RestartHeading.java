@@ -14,8 +14,8 @@ import java.util.OptionalDouble;
  * few disabled seconds between auto and teleop looks like a normal start, so it is not corrected.
  *
  * <p>The correction needs steady views, see {@link AgreedHeading}, of all cameras together. It can come
- * until {@link #ALLOWED_SECS} after the restart, and never once the driver has set the heading. Pictures
- * taken before the first contact do not count.
+ * until {@link #ALLOWED_SECS} after the restart, and never once the driver or the cameras have set the
+ * heading. Only pictures of an enabled robot count: while it is disabled, {@link DisabledHeading} decides.
  *
  * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -28,7 +28,7 @@ final class RestartHeading {
         BOOTING,
         /** Restarted during a match: waiting for steady views. */
         WATCHING,
-        /** Corrected, too late, or never needed. */
+        /** Corrected, also while disabled, too late, or never needed. */
         DONE
     }
 
@@ -50,6 +50,9 @@ final class RestartHeading {
         }
         if (state == State.WATCHING && now - restartSecs > ALLOWED_SECS) {
             state = State.DONE;
+        }
+        if (!enabled) {
+            views.startOver();
         }
     }
 
@@ -73,9 +76,14 @@ final class RestartHeading {
         }
     }
 
-    /** Call once the heading was really turned: it happens only once. */
-    void corrected() {
-        state = State.DONE;
+    /**
+     * The cameras turned or confirmed the heading: it happens only once. Before the first contact it says
+     * nothing, as an auto that starts over at that contact sets a wrong heading again.
+     */
+    void camerasSetHeading() {
+        if (state == State.WATCHING) {
+            state = State.DONE;
+        }
     }
 
     /** How far to turn the robot's heading, radians. Empty when it must stay. */
