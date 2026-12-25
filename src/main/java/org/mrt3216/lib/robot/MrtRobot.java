@@ -8,6 +8,7 @@ package org.mrt3216.lib.robot;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import org.littletonrobotics.junction.LogFileUtil;
 import org.littletonrobotics.junction.LoggedRobot;
@@ -53,6 +54,10 @@ public abstract class MrtRobot extends LoggedRobot {
     private final MatchSummary summary = MatchSummary.shared();
     private double lastLoopSecs = Double.NaN;
     private Command autonomousCommand;
+    private final AutoGuard autoGuard = new AutoGuard();
+    /** Why auto stands still, until teleop; empty when it does not. */
+    private Optional<String> autoHeld = Optional.empty();
+    private final Alert autoHeldAlert = new Alert("Robot/AutoHeld", "", Alert.Level.HIGH);
 
     /** @param setup this robot's start-up settings */
     protected MrtRobot(RobotSetup setup) {
@@ -163,6 +168,8 @@ public abstract class MrtRobot extends LoggedRobot {
         LoggedTracer.reset();
         // Before any subsystem reports, so a new match's first sample is not cleared by the reset.
         readSummaryInputs();
+        // Before the scheduler, so that an auto never runs a step for the wrong alliance.
+        checkAuto();
         // Runs the scheduler: polls buttons, runs commands and calls every subsystem's periodic().
         CommandScheduler.getInstance().run();
         LoggedTracer.record("Commands");
@@ -221,6 +228,10 @@ public abstract class MrtRobot extends LoggedRobot {
     }
 
     /** Identifies the FMS match: event, match type, number and replay number. */
+    private static String knownMatchKey() {
+        return MatchState.getMatchNumber() > 0 ? matchKey() : "";
+    }
+
     private static String matchKey() {
         String event = MatchState.getEventName();
         return (event.isEmpty() ? "match" : event)
@@ -264,24 +275,71 @@ public abstract class MrtRobot extends LoggedRobot {
 
     @Override
     public void autonomousInit() {
+        cancelAuto();
+        autoHeld =
+                autoGuard.start(
+                        RobotState.isFMSAttached(),
+                        knownMatchKey(),
+                        MatchState.getAlliance(),
+                        body.repeatsAutoInMatch());
+        if (autoHeld.isPresent()) {
+            return;
+        }
         autonomousCommand = body.getAutonomousCommand();
         if (autonomousCommand != null) {
             CommandScheduler.getInstance().schedule(autonomousCommand);
         }
     }
 
+    /** Stops an auto that must not go on, and says why auto stands still, or would. */
+    private void checkAuto() {
+        if (RobotState.isAutonomousEnabled()) {
+            Optional<String> stop =
+                    autoGuard.check(
+                            RobotState.isFMSAttached(), knownMatchKey(), MatchState.getAlliance());
+            if (stop.isPresent()) {
+                cancelAuto();
+                autoHeld = stop;
+            }
+        }
+        if (RobotState.isDisabled()
+                && (autoHeld.isEmpty() || autoHeld.get().equals(AutoGuard.NO_ALLIANCE))) {
+            // Said ahead, while there is time to fix it, and no longer once it is fixed.
+            boolean missing = RobotState.isDSAttached() && MatchState.getAlliance().isEmpty();
+            autoHeld = missing ? Optional.of(AutoGuard.NO_ALLIANCE) : Optional.empty();
+        }
+        String text = autoHeld.orElse("");
+        Logger.recordOutput("Robot/AutoHeld", text);
+        autoHeldAlert.setText(text);
+        autoHeldAlert.set(!text.isEmpty());
+        summary.recordAlert("Robot/AutoHeld", !text.isEmpty());
+    }
+
+    /** What the alert about a held auto says, or empty, for tests. */
+    String autoHeldText() {
+        return autoHeldAlert.get() ? autoHeldAlert.getText() : "";
+    }
+
+    private void cancelAuto() {
+        if (autonomousCommand != null) {
+            autonomousCommand.cancel();
+            autonomousCommand = null;
+        }
+    }
+
     @Override
     public void teleopInit() {
         // Stop the auto when teleop starts.
-        if (autonomousCommand != null) {
-            autonomousCommand.cancel();
-        }
+        cancelAuto();
+        autoGuard.teleopStarted();
+        autoHeld = Optional.empty();
     }
 
     /** Utility mode (was Test mode before 2027). */
     @Override
     public void utilityInit() {
         CommandScheduler.getInstance().cancelAll();
+        autoHeld = Optional.empty();
     }
 
     @Override

@@ -78,6 +78,13 @@ sets up AdvantageKit logging for real, sim and replay; records robot and Lib git
 wrong-robot serial check, command logging, `LoggedTracer` and a low-battery alert. Design:
 `docs/design/robot-base.md`.
 
+When auto stands still, the alert and the log value `Robot/AutoHeld` say why. That lasts until teleop:
+
+- With the field connected, an auto that was cut off does not start over in the same match, so the robot
+  keeps its position and heading. A robot that wants otherwise overrides `repeatsAutoInMatch()` in its
+  `RobotContainer`. Without the field, auto starts over each time.
+- Auto does not start while the alliance is unknown, and stops if the alliance changes.
+
 `mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to
 deploy while `tuningMode` is true (`-PallowTuningMode` overrides) or while `lib/` has uncommitted
 changes (`-PallowDirtyLib` overrides), then commits the robot repo's changes before deploying.

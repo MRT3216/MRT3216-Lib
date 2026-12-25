@@ -16,4 +16,14 @@ public interface RobotBody {
      * @return the auto command, or null for none
      */
     Command getAutonomousCommand();
+
+    /**
+     * Whether an auto that was cut off on a field starts over when auto is enabled again in the same
+     * match. False (the default): the robot stands still until teleop and keeps its position and
+     * heading. An auto that starts over usually sets both back to the starting line, where the robot no
+     * longer is. Off a field an auto always starts over.
+     */
+    default boolean repeatsAutoInMatch() {
+        return false;
+    }
 }
