@@ -211,48 +211,55 @@ class AutoOrdersTest {
         }
     }
 
-    /**
-     * Five loops: field on or off, match number missing, one or another, and disabled, auto or teleop, in
-     * every combination in every loop, with and without a long wait before the last enable.
-     */
+    /** Field on or off, and the match number missing, one or another. */
     @Test
     void everyOrderOfFieldNumberAndMode() {
-        String[] numbers = {"", "Q1", "Q2"};
+        everyOrder(List.of("", "Q1", "Q2"), List.of(RED));
+    }
+
+    /** Field on or off, and the alliance known, lost or another. */
+    @Test
+    void everyOrderOfFieldAllianceAndMode() {
+        everyOrder(List.of("Q1"), List.of(RED, BLUE, Optional.empty()));
+    }
+
+    /**
+     * Five loops, the first of which enables auto: in each, every combination of the given values with
+     * disabled, auto or teleop; for each kind of auto, and with and without a long wait before the last.
+     */
+    private static void everyOrder(List<String> numbers, List<Optional<Alliance>> alliances) {
         List<Step> choices = new ArrayList<>();
         for (Mode mode : new Mode[] {Mode.AUTO, Mode.DISABLED, Mode.TELEOP}) {
             for (boolean onField : new boolean[] {false, true}) {
                 for (String number : numbers) {
-                    choices.add(new Step(0.0, mode, onField, number, RED, Kind.RUNS));
+                    for (Optional<Alliance> alliance : alliances) {
+                        choices.add(new Step(0.0, mode, onField, number, alliance, Kind.RUNS));
+                    }
                 }
             }
         }
-        int played = 0;
-        for (Kind first : new Kind[] {Kind.RUNS, Kind.FINISHES, Kind.ENDS_AT_ONCE, Kind.REFUSED}) {
+        assertEquals(18, choices.size());
+        for (Kind kind : Kind.values()) {
             for (double wait : new double[] {0.02, 31.0}) {
-                int count = (int) Math.pow(choices.size(), 3);
-                for (int order = 0; order < count; order++) {
-                    int rest = order;
-                    List<Step> middle = new ArrayList<>();
-                    for (int i = 0; i < 3; i++) {
-                        middle.add(choices.get(rest % choices.size()));
-                        rest /= choices.size();
-                    }
-                    for (int ends = 0; ends < 36; ends++) {
-                        Step start = choices.get(ends % 6);
-                        Step end = choices.get(ends / 6);
-                        List<Step> steps = new ArrayList<>();
-                        steps.add(at(10.0, start, first));
-                        for (int i = 0; i < 3; i++) {
-                            steps.add(at(10.02 + 0.02 * i, middle.get(i), Kind.RUNS));
+                for (Step first : choices.subList(0, 6)) { // those with auto enabled
+                    for (Step second : choices) {
+                        for (Step third : choices) {
+                            for (Step fourth : choices) {
+                                for (Step last : choices) {
+                                    compare(
+                                            List.of(
+                                                    at(10.00, first, kind),
+                                                    at(10.02, second, Kind.RUNS),
+                                                    at(10.04, third, Kind.RUNS),
+                                                    at(10.06, fourth, Kind.RUNS),
+                                                    at(10.06 + wait, last, Kind.RUNS)));
+                                }
+                            }
                         }
-                        steps.add(at(10.06 + wait, end, Kind.RUNS));
-                        compare(steps);
-                        played++;
                     }
                 }
             }
         }
-        assertEquals(4 * 2 * 18 * 18 * 18 * 36, played);
     }
 
     private static Step at(double now, Step step, Kind kind) {
@@ -266,10 +273,12 @@ class AutoOrdersTest {
         for (Step step : steps) {
             rule.next(step);
             guard.next(step);
-            if (rule.starts != guard.starts || rule.running != guard.running) {
+            boolean sameReason = step.mode() != Mode.AUTO || rule.held.equals(guard.held);
+            if (rule.starts != guard.starts || rule.running != guard.running || !sameReason) {
                 throw new AssertionError(
-                        "rule: starts " + rule.starts + ", runs " + rule.running + "; robot: starts "
-                                + guard.starts + ", runs " + guard.running + " after " + steps);
+                        "rule: starts " + rule.starts + ", runs " + rule.running + " " + rule.held
+                                + "; robot: starts " + guard.starts + ", runs " + guard.running + " "
+                                + guard.held + " after " + steps);
             }
         }
     }

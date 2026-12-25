@@ -118,10 +118,10 @@ class AutoGuardTest {
             now += 1000.0;
             assertEquals(MAY_RUN, enable(true, "Q12", RED, false));
             now += 10.0;
-            assertEquals(MAY_RUN, check(true, "Q12", RED)); // it is this moment that counts
+            assertEquals(MAY_RUN, check(true, "Q12", RED));
             now += 4.0;
-            assertEquals(MAY_RUN, check(false, "", RED));
-            now += 25.9;
+            assertEquals(MAY_RUN, check(false, "", RED)); // it is this moment that counts
+            now += 29.9;
             assertEquals(Optional.of(AutoGuard.ALREADY_RAN), enable(false, key, RED, false));
             assertEquals(Optional.of(AutoGuard.ALREADY_RAN), enable(true, key, RED, false));
             assertEquals(MAY_RUN, enable(false, key, RED, true));

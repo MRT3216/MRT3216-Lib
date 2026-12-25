@@ -132,6 +132,5 @@ final class AutoGuard {
     void teleopStarted() {
         lastAutoSecs = Double.NaN;
         ranOnField = false;
-        ranIn.clear();
     }
 }
