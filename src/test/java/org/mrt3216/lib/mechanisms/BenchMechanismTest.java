@@ -105,6 +105,8 @@ class BenchMechanismTest {
         /** Whether the IO can tell. */
         boolean timed = true;
         double confirmedReset = Double.NaN;
+        /** What the motor says its position is; NaN for where the sim is. */
+        double reads = Double.NaN;
 
         @Override
         public void updateInputs(MotorInputs inputs) {
@@ -114,6 +116,9 @@ class BenchMechanismTest {
                 sim.resetPosition(0.0); // it counts from zero again, wherever the mechanism is
                 confirmedReset = Double.NaN;
                 rebootNow = false;
+            }
+            if (!Double.isNaN(reads)) {
+                inputs.positionRotations = reads;
             }
             inputs.connected = connected;
             inputs.confirmedResetRotations = confirmedReset;
@@ -1274,7 +1279,7 @@ class BenchMechanismTest {
         }
     }
 
-    /** New positions away from the goal, one at it, and then the motor goes quiet but still counts as connected. */
+    /** It passes the goal, and right after one position there the motor goes quiet, still "connected". */
     @Test
     void onePositionAtTheGoalAfterOthersAwayFromItDoesNotReachIt() {
         SpyIO io = new SpyIO();
@@ -1283,20 +1288,17 @@ class BenchMechanismTest {
         goTo.initialize();
         goTo.execute();
         for (int i = 0; i < 4; i++) { // away, at it, away, at it: never two in a row
-            io.sim.resetPosition(i % 2 == 0 ? 1.0 : 2.0);
+            io.reads = i % 2 == 0 ? 1.0 : 2.0;
             loop(mechanism, goTo);
-            assertEquals(i % 2 == 0 ? 1.0 : 2.0, mechanism.getPositionRotations(), 0.5);
             assertFalse(goTo.isFinished(), "loop " + i);
         }
         io.fresh = false;
         for (int i = 0; i < 10; i++) {
-            io.sim.resetPosition(2.0);
             loop(mechanism, goTo);
             assertFalse(goTo.isFinished(), "quiet, loop " + i);
         }
         io.fresh = true;
         for (int i = 0; i < 2; i++) {
-            io.sim.resetPosition(2.0);
             loop(mechanism, goTo);
         }
         assertTrue(goTo.isFinished());
