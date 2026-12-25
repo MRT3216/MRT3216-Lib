@@ -352,7 +352,7 @@ class SwerveDrivePeriodicTest {
         for (double facing : new double[] {90.0, -120.0}) {
             flush();
             int before = rebootsInSummary();
-            gyroLoops(facing, 2);
+            gyroLoops(facing, 30); // a jump, so believed after half a second
             assertEquals(facing, drive.getRotation().getDegrees(), EPS);
             assertFalse(isRebootAlertOn());
 
@@ -364,13 +364,13 @@ class SwerveDrivePeriodicTest {
             gyroLoops(0.0, 3);
             assertEquals(facing, drive.getRotation().getDegrees(), EPS);
             assertTrue(drive.isGyroYawFromGyro(), "it is used again");
-            gyroLoops(25.0, 1);
-            assertEquals(facing + 25.0, drive.getRotation().getDegrees(), EPS, "and still turns it");
+            gyroLoops(8.0, 1);
+            assertEquals(facing + 8.0, drive.getRotation().getDegrees(), EPS, "and still turns it");
             assertTrue(isRebootAlertOn());
             assertEquals(before + 1, rebootsInSummary());
 
             drive.setPose(new Pose2d(1.0, 2.0, Rotation2d.fromDegrees(10.0)));
-            gyroLoops(30.0, 1);
+            gyroLoops(13.0, 1);
             assertEquals(15.0, drive.getRotation().getDegrees(), EPS);
             assertFalse(isRebootAlertOn());
         }
@@ -380,7 +380,7 @@ class SwerveDrivePeriodicTest {
     @Test
     void aGyroThatWasGoneAndRebootedGoesOnFromTheWheels() {
         flush();
-        gyroLoops(90.0, 2);
+        gyroLoops(90.0, 30);
         gyro.connected = false;
         gyro.yawPositions = new Rotation2d[] {};
         spinInPlace(0.2);
@@ -430,6 +430,17 @@ class SwerveDrivePeriodicTest {
         reportReboot(0.0);
         driveLoops(40, 0.0);
         assertDrovePerfectly(80);
+    }
+
+    /** It never misses a loop: only its yaw gives it away until the report comes. */
+    @Test
+    void aZeroBeforeItsReportWhileDrivingMovesNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(20, 0.0);
+        reportReboot(0.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(66);
     }
 
     private void startFacing90() {

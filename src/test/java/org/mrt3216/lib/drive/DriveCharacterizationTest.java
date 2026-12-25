@@ -153,8 +153,8 @@ class DriveCharacterizationTest {
         SwerveDrive drive = newDrive(gyro, wheels);
         Command radius = DriveCommands.wheelRadiusCharacterization(drive);
         double baseRadius = drive.getConfig().driveBaseRadiusMeters();
-        // Per loop: the gyro turns 0.2 rad and each wheel turns enough for a 0.05 m wheel.
-        double gyroStep = 0.2;
+        // Per loop: the gyro turns 0.15 rad and each wheel turns enough for a 0.05 m wheel.
+        double gyroStep = 0.15;
         double wheelStep = gyroStep * baseRadius / 0.05;
 
         schedule(radius);

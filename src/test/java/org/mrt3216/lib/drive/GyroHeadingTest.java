@@ -40,8 +40,8 @@ class GyroHeadingTest {
     void theGyroDecidesFromTheFirstLoopWhateverTheWheelsSay() {
         loop(30.0, 5.0);
         assertHeading(30.0);
-        loop(42.0, -5.0);
-        assertHeading(42.0);
+        loop(36.0, -3.0);
+        assertHeading(36.0);
         assertFalse(heading.rebooted());
     }
 
@@ -138,6 +138,77 @@ class GyroHeadingTest {
         for (int i = 0; i < 40; i++) {
             loop(0.0, 0.0);
             assertHeading(103.0);
+        }
+    }
+
+    /** No loop missed and no report yet: only the jump of the yaw shows that it rebooted. */
+    @Test
+    void aZeroThatComesBeforeItsReportDoesNotShow() {
+        for (double facing : new double[] {90.0, -90.0, 170.0}) {
+            for (int late : new int[] {1, 25}) {
+                GyroHeading fresh = new GyroHeading();
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(facing), 0.0);
+                for (int i = 0; i < late + 40; i++) {
+                    fresh.startLoop(true, i == late);
+                    fresh.sample(Rotation2d.fromDegrees(0.0), 0.0);
+                    assertEquals(facing, fresh.heading().getDegrees(), EPS, late + " late, loop " + i);
+                }
+                assertTrue(fresh.rebooted());
+            }
+        }
+    }
+
+    /** A hard hit turns the robot 40 degrees at once and the wheels slip: the gyro is right. */
+    @Test
+    void aHealthyGyroIsBelievedAgainAfterAHardHit() {
+        loop(30.0, 0.0);
+        loop(70.0, 1.0);
+        assertHeading(31.0);
+        for (int i = 1; i < 25; i++) {
+            loop(70.0 + i, 0.0);
+            assertHeading(31.0 + i); // it still turns with the gyro
+        }
+        for (int i = 25; i < 80; i++) {
+            loop(70.0 + i, 0.0);
+            assertHeading(70.0 + i); // and what it knew is not lost
+        }
+        assertFalse(heading.rebooted());
+    }
+
+    @Test
+    void onlyMoreThanTenDegreesBetweenSamplesIsAJump() {
+        for (double turn : new double[] {9.9, -9.9, 10.1, -10.1}) {
+            for (double wheels : new double[] {0.0, 20.0, -20.0}) { // both turning is no jump
+                GyroHeading fresh = new GyroHeading();
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(50.0), 0.0);
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(50.0 + wheels + turn), Math.toRadians(wheels));
+                double expected = 50.0 + wheels + (Math.abs(turn) < 10.0 ? turn : 0.0);
+                assertEquals(expected, fresh.heading().getDegrees(), EPS, turn + " and " + wheels);
+            }
+        }
+    }
+
+    /** The half second does not run out while it is gone again. */
+    @Test
+    void aSecondOutageLongerThanTheHalfSecondDoesNotJumpEither() {
+        loop(90.0, 0.0);
+        gone(0.0);
+        loop(0.0, 0.0); // it rebooted, not reported yet
+        loop(0.0, 0.0);
+        for (int i = 0; i < 30; i++) {
+            gone(0.0);
+            assertHeading(90.0);
+        }
+        for (int i = 0; i < 5; i++) {
+            loop(0.0, 0.0);
+            assertHeading(90.0);
+        }
+        for (int i = 0; i < 40; i++) {
+            loop(0.0, 0.0, i == 0);
+            assertHeading(90.0);
         }
     }
 
@@ -355,10 +426,10 @@ class GyroHeadingTest {
 
     @Test
     void theHeadingGoesOnAcrossHalfATurn() {
-        loop(170.0, 0.0);
+        loop(175.0, 0.0);
         loop(0.0, 0.0, true);
         loop(0.0, 0.0);
-        loop(20.0, 0.0);
-        assertHeading(-170.0);
+        loop(9.0, 0.0);
+        assertHeading(-176.0);
     }
 }
