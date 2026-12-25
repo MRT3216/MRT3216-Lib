@@ -26,7 +26,8 @@ import org.wpilib.math.system.DCMotor;
  *
  * @param canBus CAN bus that all drivetrain devices share (a Systemcore port or a CANivore)
  * @param pigeonId CAN ID of the Pigeon 2
- * @param pigeonConfigs Pigeon 2 configs to apply, or null to apply the factory defaults
+ * @param pigeonConfigs Pigeon 2 configs to apply, or null to keep what is stored in it, such as the
+ *     mount calibration from Tuner X. Configs given here replace that calibration too
  * @param frontLeft Tuner X module constants for the front-left module
  * @param frontRight Tuner X module constants for the front-right module
  * @param backLeft Tuner X module constants for the back-left module
