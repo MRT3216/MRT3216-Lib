@@ -24,6 +24,7 @@ import org.wpilib.command2.Command;
 import org.wpilib.command2.Command.InterruptionBehavior;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.Commands;
+import org.wpilib.command2.Subsystem;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchType;
 import org.wpilib.hardware.hal.AllianceStationID;
@@ -50,8 +51,18 @@ class AutoOrdersTest {
         FINISHES,
         ENDS_AT_ONCE,
         REFUSED,
-        NONE
+        NONE,
+        // Those above are all the guard can tell apart. The robot must treat these like one of them.
+        RUNS_WHILE_DISABLED,
+        /** Another command takes its mechanism after two steps. */
+        INTERRUPTED,
+        /** Runs beside a command that would refuse it if it needed that mechanism. */
+        NEEDS_NOTHING,
+        COMPOSED,
+        SAME_COMMAND_AGAIN
     }
+
+    private static final List<Kind> TOLD_APART = List.of(Kind.values()).subList(0, 5);
 
     private static final Optional<Alliance> RED = Optional.of(Alliance.RED);
     private static final Optional<Alliance> BLUE = Optional.of(Alliance.BLUE);
@@ -71,6 +82,7 @@ class AutoOrdersTest {
         private int lastStart = -1;
         private int stepsLeft = 0;
         int starts = 0;
+        int executed = 0;
         boolean running = false;
         String held = "";
 
@@ -107,8 +119,13 @@ class AutoOrdersTest {
                 }
             }
             ran.add(running);
-            if (running && steps.get(lastStart).kind() == Kind.FINISHES && --stepsLeft == 0) {
-                running = false;
+            if (running) {
+                executed++;
+                Kind kind = steps.get(lastStart).kind();
+                boolean isShort = kind == Kind.FINISHES || kind == Kind.INTERRUPTED;
+                if (isShort && --stepsLeft == 0) {
+                    running = false;
+                }
             }
         }
 
@@ -239,7 +256,7 @@ class AutoOrdersTest {
             }
         }
         assertEquals(18, choices.size());
-        for (Kind kind : Kind.values()) {
+        for (Kind kind : TOLD_APART) {
             for (double wait : new double[] {0.02, 31.0}) {
                 for (Step first : choices.subList(0, 6)) { // those with auto enabled
                     for (Step second : choices) {
@@ -288,10 +305,14 @@ class AutoOrdersTest {
     @Test
     void aWholeRobotFollowsTheRuleAndAReplayOfItsLogDoesTheSame(@TempDir Path folder) throws Exception {
         Path log = folder.resolve("orders.wpilog");
-        String text = AutoRunsOnceTest.runProcess(PlayProcess.class, "", log.toString());
+        Path oldLog = folder.resolve("orders-old.wpilog");
+        String text =
+                AutoRunsOnceTest.runProcess(PlayProcess.class, "", log.toString(), oldLog.toString());
         assertTrue(text.contains("followed the rule"), text);
         String replay = AutoRunsOnceTest.runProcess(ReplayProcess.class, log.toString());
         assertTrue(replay.contains("replayed the same"), replay);
+        String oldReplay = AutoRunsOnceTest.runProcess(ReplayProcess.class, oldLog.toString());
+        assertTrue(oldReplay.contains("replayed the same"), oldReplay);
     }
 
     static final class PlayProcess {
@@ -304,6 +325,7 @@ class AutoOrdersTest {
                 SimHooks.pauseTiming();
                 Logger.AdvancedHooks.disableRobotBaseCheck();
                 Logger.addDataReceiver(new WPILOGWriter(args[0]));
+                Logger.addDataReceiver(new OlderLog(new WPILOGWriter(args[1])));
                 play(new AutoRunsOnceTest.TestRobot());
                 Logger.end();
                 System.out.println("followed the rule");
@@ -322,6 +344,8 @@ class AutoOrdersTest {
             Auto auto = new Auto(robot);
             Rule rule = new Rule();
             Set<String> outcomes = new HashSet<>();
+            Set<Kind> kinds = new HashSet<>();
+            int starts = 0;
             double now = 0.0;
             for (int i = 0; i < LOOPS; i++) {
                 Step step = script.next();
@@ -337,11 +361,17 @@ class AutoOrdersTest {
                 String where = "in loop " + i + ", " + step;
                 assertEquals(rule.held, robot.autoHeldText(), where);
                 assertEquals(rule.starts, robot.starts, where);
+                assertEquals(rule.executed, robot.steps, where);
                 assertEquals(rule.running, robot.auto != null && robot.auto.isScheduled(), where);
+                if (rule.starts > starts || rule.held.equals(AutoGuard.REFUSED) || step.kind() == Kind.NONE) {
+                    kinds.add(step.kind());
+                }
+                starts = rule.starts;
                 outcomes.add(rule.held + (rule.running ? "runs" : ""));
             }
             // Each of the four reasons, nothing to say, and an auto that runs.
             assertEquals(6, outcomes.size(), outcomes.toString());
+            assertEquals(Set.of(Kind.values()), kinds, "each kind was asked for");
         }
 
         private static void send(Step step) {
@@ -361,6 +391,38 @@ class AutoOrdersTest {
                             : step.alliance().equals(RED)
                                     ? AllianceStationID.RED_1
                                     : AllianceStationID.BLUE_1);
+        }
+    }
+
+    /** Leaves out what logs from before this decision do not have. */
+    private record OlderLog(WPILOGWriter writer) implements LogDataReceiver {
+        @Override
+        public void start() {
+            writer.start();
+        }
+
+        @Override
+        public void putTable(LogTable table) throws InterruptedException {
+            LogTable older = new LogTable(table.getTimestamp());
+            int left = 0;
+            for (var entry : table.getAll(false).entrySet()) {
+                String key = entry.getKey();
+                if (key.endsWith("Summary/Inputs/Alliance")
+                        || key.endsWith("Summary/Inputs/MatchNumberKnown")) {
+                    left++;
+                } else {
+                    older.put(key.replaceFirst("^/", ""), entry.getValue());
+                }
+            }
+            if (left != 2 && table.getAll(false).keySet().stream().anyMatch(k -> k.contains("Summary/Inputs"))) {
+                throw new IllegalStateException("left out " + left);
+            }
+            writer.putTable(older);
+        }
+
+        @Override
+        public void end() {
+            writer.end();
         }
     }
 
@@ -393,7 +455,7 @@ class AutoOrdersTest {
                 now += LONG_WAIT_SECS;
             }
             return new Step(
-                    now, mode, onField, number, alliance, Kind.values()[pick(40, 25, 10, 15, 10)]);
+                    now, mode, onField, number, alliance, Kind.values()[pick(20, 10, 10, 10, 10, 10, 10, 5, 5, 10)]);
         }
 
         /** Picks an index, each as often as its share of 100. */
@@ -412,10 +474,14 @@ class AutoOrdersTest {
      * that is in its way. What kind it is comes out of the log in a replay, like any choice of an auto.
      */
     private static final class Auto {
+        private final AutoRunsOnceTest.TestRobot robot;
         private final Command holds;
+        private int stepsBefore = 0;
+        private Kind chosen = Kind.NONE;
         private Kind kind = Kind.NONE;
 
         Auto(AutoRunsOnceTest.TestRobot robot) {
+            this.robot = robot;
             holds =
                     Commands.idle(robot.mechanism)
                             .withInterruptBehavior(InterruptionBehavior.CANCEL_INCOMING)
@@ -426,14 +492,29 @@ class AutoOrdersTest {
                         robot.hasAuto = kind != Kind.NONE;
                         robot.endsAtOnce = kind == Kind.ENDS_AT_ONCE;
                         robot.maxSteps = kind == Kind.FINISHES ? 2 : Integer.MAX_VALUE;
-                        if (kind == Kind.REFUSED) {
+                        robot.runsDisabled = kind == Kind.RUNS_WHILE_DISABLED;
+                        robot.composed = kind == Kind.COMPOSED;
+                        robot.reuses = kind == Kind.SAME_COMMAND_AGAIN;
+                        robot.needs =
+                                kind == Kind.NEEDS_NOTHING
+                                        ? new Subsystem[0]
+                                        : new Subsystem[] {robot.mechanism};
+                        chosen = kind;
+                        stepsBefore = robot.steps;
+                        if (kind == Kind.REFUSED || kind == Kind.NEEDS_NOTHING) {
                             CommandScheduler.getInstance().schedule(holds);
                         }
                     };
         }
 
+        /** Call after each loop. */
         void release() {
             holds.cancel();
+            if (chosen == Kind.INTERRUPTED && robot.steps == stepsBefore + 2) {
+                CommandScheduler.getInstance()
+                        .schedule(Commands.runOnce(() -> {}, robot.mechanism).ignoringDisable(true));
+                chosen = Kind.NONE;
+            }
         }
 
         private final class Chosen implements LoggableInputs {
@@ -487,7 +568,11 @@ class AutoOrdersTest {
             String replayed = table.get("ReplayOutputs/Robot/AutoHeld", "none");
             loops++;
             held += logged.isEmpty() ? 0 : 1;
-            different += logged.equals(replayed) ? 0 : 1;
+            boolean same = logged.equals(replayed);
+            for (String key : new String[] {"Test/Starts", "Test/Steps"}) {
+                same &= table.get("RealOutputs/" + key, -1) == table.get("ReplayOutputs/" + key, -2);
+            }
+            different += same ? 0 : 1;
         }
 
         @Override

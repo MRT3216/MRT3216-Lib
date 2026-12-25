@@ -160,6 +160,48 @@ class AutoRunsOnceTest {
                 field.expect(2, false, AutoGuard.ALREADY_RAN);
             }
         },
+        RUNS_WHILE_DISABLED {
+            @Override
+            void play(Field field) {
+                for (AllianceStationID other :
+                        new AllianceStationID[] {
+                            field.station, field.otherStation, AllianceStationID.UNKNOWN
+                        }) {
+                    field.teleop(1);
+                    DriverStationSim.setAllianceStationId(field.station);
+                    field.disabled(2);
+                    field.robot.starts = 0;
+                    field.robot.runsDisabled = true;
+                    field.auto(5);
+                    int steps = field.robot.steps;
+                    DriverStationSim.setAllianceStationId(other);
+                    field.disabled(5);
+                    field.expect(
+                            1, false, other == AllianceStationID.UNKNOWN ? AutoGuard.NO_ALLIANCE : "");
+                    assertEquals(steps, field.robot.steps, "not one more step");
+                }
+            }
+        },
+        ALREADY_SCHEDULED_BY_SOMEONE_ELSE {
+            @Override
+            void play(Field field) {
+                field.robot.reuses = true;
+                field.robot.runsDisabled = true;
+                field.robot.kept = null;
+                Command auto = field.robot.body().getAutonomousCommand();
+                CommandScheduler.getInstance().schedule(auto);
+                field.disabled(2);
+                field.auto(5);
+                field.expect(1, true, ""); // it runs, so it is the auto
+                DriverStationSim.setAllianceStationId(field.otherStation);
+                field.auto(1);
+                field.expect(1, false, AutoGuard.ALLIANCE_CHANGED);
+                DriverStationSim.setAllianceStationId(field.station);
+                field.disabled(1);
+                field.auto(5);
+                field.expect(1, false, AutoGuard.ALREADY_RAN);
+            }
+        },
         ENDS_ITSELF_AT_ONCE {
             @Override
             void play(Field field) {
@@ -254,10 +296,15 @@ class AutoRunsOnceTest {
         boolean runsDisabled = false;
         boolean hasAuto = true;
         boolean endsAtOnce = false;
+        boolean composed = false;
+        /** Gives the same command object each time, as a chooser does. */
+        boolean reuses = false;
+        private Command kept;
         int maxSteps = Integer.MAX_VALUE;
         /** Runs when the robot asks for its auto. */
         Runnable choosesAuto = () -> {};
         final Subsystem mechanism = new Subsystem() {};
+        Subsystem[] needs = {mechanism};
         Command auto;
 
         TestRobot() {
@@ -278,6 +325,10 @@ class AutoRunsOnceTest {
                         auto = null;
                         return null;
                     }
+                    if (reuses && kept != null) {
+                        auto = kept;
+                        return kept;
+                    }
                     int stepsBefore = steps;
                     auto =
                             Commands.startRun(
@@ -289,9 +340,15 @@ class AutoRunsOnceTest {
                                         }
                                     },
                                     () -> steps++,
-                                    mechanism)
+                                    needs)
                                     .until(() -> steps - stepsBefore >= maxSteps)
                                     .ignoringDisable(runsDisabled);
+                    if (composed) {
+                        auto = Commands.sequence(auto, Commands.idle(needs)).ignoringDisable(runsDisabled);
+                    }
+                    if (reuses) {
+                        kept = auto;
+                    }
                     return auto;
                 }
 
@@ -311,13 +368,13 @@ class AutoRunsOnceTest {
         void replayLoop() {
             Logger.AdvancedHooks.invokePeriodicBeforeUser();
             loopFunc();
+            Logger.recordOutput("Test/Starts", starts);
+            Logger.recordOutput("Test/Steps", steps);
             Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
         }
 
         void loopWithoutPacket() {
-            Logger.AdvancedHooks.invokePeriodicBeforeUser();
-            loopFunc();
-            Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
+            replayLoop();
             SimHooks.stepTiming(0.02);
         }
     }
@@ -344,6 +401,7 @@ class AutoRunsOnceTest {
             robot.runsDisabled = false;
             robot.hasAuto = true;
             robot.endsAtOnce = false;
+            robot.reuses = false;
             robot.maxSteps = Integer.MAX_VALUE;
             DriverStationSim.setDsAttached(true);
             DriverStationSim.setFmsAttached(true);

@@ -84,6 +84,7 @@ When auto stands still, the alert and the log value `Robot/AutoHeld` say why. Th
   keeps its position and heading. A robot that wants otherwise overrides `repeatsAutoInMatch()` in its
   `RobotContainer`. Without the field, auto starts over each time. The Driver Station can be late to report
   the field, so it counts from the start of an auto until 30 seconds after it.
+- An auto ends when the robot is disabled, also one whose command may run while disabled.
 - Another match number, or teleop, allows the next auto. Only an auto that really started counts.
 - Auto does not start while the alliance is unknown, and stops if the alliance changes while it runs.
 - Auto does not start when a running command that can't be interrupted holds a mechanism it needs.

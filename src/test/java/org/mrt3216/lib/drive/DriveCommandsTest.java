@@ -16,6 +16,7 @@ import org.wpilib.command2.CommandScheduler;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.simulation.DriverStationSim;
 
@@ -112,6 +113,13 @@ class DriveCommandsTest {
                         DriveCommands.joystickDriveAtAngle(
                                 drive, config, () -> x, () -> y, () -> Rotation2d.fromDegrees(90.0)));
                 assertTrue(drive.lastCommand.omega > 0.0, "an auto may use it to turn");
+
+                // Straight ahead of the robot, so that it need not turn.
+                runOnce(
+                        DriveCommands.joystickDriveFacingPoint(
+                                drive, config, () -> x, () -> y, () -> new Translation2d(100.0, 0.0)));
+                assertEquals(
+                        auto || axis == 2, still(drive.lastCommand), mode + ", at a point, axis " + axis);
             }
         }
     }

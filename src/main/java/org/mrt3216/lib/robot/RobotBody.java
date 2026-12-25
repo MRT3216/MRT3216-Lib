@@ -13,6 +13,9 @@ public interface RobotBody {
     /**
      * The command to run in autonomous.
      *
+     * <p>It is cancelled as soon as auto is no longer enabled, also when it may run while disabled, and when
+     * the alliance changes. That stops only this command: one that it schedules by itself goes on.
+     *
      * @return the auto command, or null for none
      */
     Command getAutonomousCommand();

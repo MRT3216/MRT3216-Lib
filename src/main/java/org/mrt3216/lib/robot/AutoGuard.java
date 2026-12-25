@@ -101,16 +101,15 @@ final class AutoGuard {
     /**
      * Call every loop, enabled or not, before the commands run.
      *
-     * @param running whether the auto's command runs
+     * @param running whether the auto's command runs. It never may outside auto.
      * @return why it must stop now, or empty
      */
     Optional<String> check(Loop loop, boolean running) {
-        boolean autoRuns = running && loop.autoEnabled();
         if (sameEnable && loop.autoEnabled()) {
             lastAutoSecs = loop.now();
         }
-        noteField(loop, autoRuns);
-        return autoRuns && !loop.alliance().equals(startedAs)
+        noteField(loop, running);
+        return running && !loop.alliance().equals(startedAs)
                 ? Optional.of(ALLIANCE_CHANGED)
                 : Optional.empty();
     }
@@ -119,10 +118,10 @@ final class AutoGuard {
         return loop.now() - lastAutoSecs <= FIELD_SECS;
     }
 
-    private void noteField(Loop loop, boolean autoRuns) {
+    private void noteField(Loop loop, boolean running) {
         if (loop.onField() && justRan(loop)) {
             ranOnField = true;
-            if (!loop.matchKey().isEmpty() && (autoRuns || ranIn.isEmpty())) {
+            if (!loop.matchKey().isEmpty() && (running || ranIn.isEmpty())) {
                 ranIn.add(loop.matchKey());
             }
         }

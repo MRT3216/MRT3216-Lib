@@ -281,7 +281,6 @@ public abstract class MrtRobot extends LoggedRobot {
 
     @Override
     public void autonomousInit() {
-        cancelAuto();
         // Started in robotPeriodic(), later in this same loop, where the inputs to decide from are logged.
         autoWanted = true;
     }
@@ -297,6 +296,10 @@ public abstract class MrtRobot extends LoggedRobot {
                         summaryInputs.alliance.isEmpty()
                                 ? Optional.empty()
                                 : Optional.of(Alliance.valueOf(summaryInputs.alliance)));
+        if (!loop.autoEnabled()) {
+            // Also one that may run while disabled: the alliance can change then, and nobody expects it.
+            cancelAuto();
+        }
         if (autoWanted) {
             autoWanted = false;
             autoHeld = startAuto(loop);
