@@ -104,6 +104,18 @@ class GyroStatusFilterTest {
         assertArrayEquals(new boolean[] {false, false, true}, inputs.odometryYawIsNew);
     }
 
+    /** Phoenix gives the last frame's time for as long as the Pigeon is silent; this does not rely on it. */
+    @Test
+    void aFrameTimeThatGoesBackDoesNotMakeOldSamplesNew() {
+        loop(0.1, true, true); // the newest frame: 0.095
+        for (double failedRead : new double[] {0.095, 0.0}) {
+            filter.update(
+                    inputs, false, false, false, timestamps, yawDegrees, frameTimes, failedRead);
+        }
+        frames(0.09, 0.095, 0.3);
+        assertArrayEquals(new boolean[] {false, false, true}, inputs.odometryYawIsNew);
+    }
+
     /** A good loop with one sample of each frame. */
     private void frames(double... times) {
         for (double time : times) {

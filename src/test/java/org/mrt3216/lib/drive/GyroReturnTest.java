@@ -51,12 +51,16 @@ class GyroReturnTest {
      * The thread samples the yaw from before the outage twice more, and only then a new frame comes in.
      * The loop that reads both must not turn the robot back, not for one sample: the robot drives, so a
      * wrong heading also shows in its position. Small turns count too: they are no jump. One of the old
-     * samples can also be queued only after that loop, when the thread was in the middle of it.
+     * samples can also be queued only after that loop, when the thread was in the middle of it. In a
+     * long silence Phoenix reports the reads as failed; the time of the last frame must not move then.
      */
     @ParameterizedTest
-    @CsvSource({"60, 0, 0", "60, 1, 0", "6, 0, 0", "6, 1, 0", "60, 0, 1", "6, 0, 1"})
+    @CsvSource({
+        "60, 0, 0, 0", "60, 1, 0, 0", "6, 0, 0, 0", "6, 1, 0, 0", "60, 0, 1, 0", "6, 0, 1, 0",
+        "60, 0, 1, 1.5", "6, 1, 0, 1.5"
+    })
     void samplesFromBeforeAnOutageDoNotTurnTheRobotBack(
-            double turnDegrees, int freshSamples, int lateSamples)
+            double turnDegrees, int freshSamples, int lateSamples, double silentSecs)
             throws InterruptedException, ReflectiveOperationException {
         assertTrue(HAL.initialize());
         CANBus bus = new CANBus("");
@@ -78,6 +82,14 @@ class GyroReturnTest {
                 sample(1, turnDegrees / 20, 0.0);
                 drive.periodic();
             }
+            double lastFrame = PhoenixOdometryThread.frameTime(yaw.refresh(false));
+            for (long end = System.nanoTime() + (long) (silentSecs * 1e9); System.nanoTime() < end; ) {
+                sample(1, 0.0, 0.0);
+                drive.periodic();
+                assertEquals(lastFrame, PhoenixOdometryThread.frameTime(yaw.refresh(false)));
+                assertEquals(lastFrame, PhoenixOdometryThread.frameTime(pigeon.getYaw()), "a second copy");
+            }
+            assertEquals(silentSecs < 1.0, yaw.getStatus().isOK(), "a long silence is a failed read");
             assertEquals(turnDegrees, drive.getRotation().getDegrees(), 0.01, "the wheels turned it");
 
             sample(2, 0.0, METERS_PER_SAMPLE);
