@@ -179,8 +179,6 @@ class VisionRecoveryTest {
     private final List<CameraIO> cameras = new ArrayList<>();
     private SwerveDrive drive;
     private Vision vision;
-    /** Where the robot really stands, for a heading reset that is wrong; null: where the sim says. */
-    private Pose2d standingAt = null;
 
     @BeforeEach
     void start() {
@@ -219,6 +217,7 @@ class VisionRecoveryTest {
                         Arrays.stream(names).map(name -> new CameraConfig(name, ROBOT_TO_CAMERA)).toList(),
                         cameras.toArray(new VisionIO[0]));
         drive.periodic();
+        drive.setSimTruePose(START);
         drive.setPose(START);
     }
 
@@ -239,9 +238,7 @@ class VisionRecoveryTest {
                 wheel.meters += metersPerTick;
             }
             drive.periodic();
-            truths.add(
-                    new Truth(
-                            Timer.getTimestamp(), standingAt != null ? standingAt : drive.getSimTruePose()));
+            truths.add(new Truth(Timer.getTimestamp(), drive.getSimTruePose()));
             vision.periodic();
         }
     }
@@ -338,7 +335,6 @@ class VisionRecoveryTest {
         double lastFrame = Timer.getTimestamp() - cameras.get(0).ageSecs;
         cameras.get(0).dark = true;
         ticks(5, 0.0);
-        standingAt = START;
         drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(90.0)));
         ticks(60, 0.0);
         cameras.get(0).dark = false;
