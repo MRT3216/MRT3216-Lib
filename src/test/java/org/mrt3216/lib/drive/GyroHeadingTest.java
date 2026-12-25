@@ -256,8 +256,10 @@ class GyroHeadingTest {
         loop(-60.0, 0.0);
         loop(-60.0, 0.0);
         assertHeading(20.0);
-        loop(-55.0, 0.0);
-        assertHeading(25.0);
+        for (int i = 0; i < 40; i++) { // its own heading never means anything
+            loop(-55.0, 0.0);
+            assertHeading(25.0);
+        }
         assertFalse(heading.rebooted());
     }
 

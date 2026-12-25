@@ -109,7 +109,6 @@ final class GyroHeading {
     private void stayLinedUp() {
         offset = offset.plus(linedUp);
         linedUp = Rotation2d.ZERO;
-        linedUpLoopsLeft = 0;
     }
 
     /** Whether {@link #sample} takes this yaw in this loop, not the wheels' turn. */
