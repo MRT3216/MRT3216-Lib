@@ -43,7 +43,8 @@ import org.wpilib.util.Alert;
  * wrong. The mechanism stops, ends the running command, and takes no new goal until {@link
  * #setHome} is called and the motor confirms that position; {@link #runVoltsCommand} still works, for
  * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
- * but needs no new homing when it comes back without a reboot. Both raise an alert.
+ * but needs no new homing when it comes back without a reboot. It takes a moment to be sure that a
+ * motor is silent, so a goal is reached only on positions sent after it was set. Both raise an alert.
  */
 public class BenchMechanism extends SubsystemBase {
     private final String logName;
@@ -73,6 +74,18 @@ public class BenchMechanism extends SubsystemBase {
      * its way since before the motor took the home position, so one is not enough.
      */
     static final int HOME_FRESH_READINGS = 5;
+
+    /**
+     * New positions since a goal was set before it can count as reached. The first may have arrived
+     * just before the goal, so one is not enough.
+     */
+    static final int GOAL_FRESH_READINGS = 2;
+
+    /** Loops without an answer (0.5 s at 20 ms) before the alert: rides out a short CAN hiccup. */
+    static final int DISCONNECTED_ALERT_LOOPS = 25;
+
+    private int goalFreshReadings = 0;
+    private int silentLoops = 0;
 
     /** Where {@link #setHome} said the mechanism is, until that is confirmed; NaN when not homing. */
     private double pendingHomeRotations = Double.NaN;
@@ -124,7 +137,10 @@ public class BenchMechanism extends SubsystemBase {
         Logger.processInputs(logName, inputs);
         MatchSummary.shared().recordMotorTemperature(logName, inputs.temperatureCelsius);
 
-        MatchSummary.shared().recordConnection(logName, inputs.connected);
+        // Only the alert and the summary wait; every decision below uses the answer of this loop.
+        silentLoops = inputs.connected ? 0 : silentLoops + 1;
+        boolean disconnected = silentLoops >= DISCONNECTED_ALERT_LOOPS;
+        MatchSummary.shared().recordConnection(logName, !disconnected);
 
         if (inputs.resetOccurred) {
             // Not only the goal: a group would go on to its next step without the mechanism.
@@ -137,7 +153,7 @@ public class BenchMechanism extends SubsystemBase {
             release();
         }
         positionLostAlert.set(resetMonitor.positionLost());
-        disconnectedAlert.set(!inputs.connected);
+        disconnectedAlert.set(disconnected);
 
         // A disabled robot drops any held goal, so re-enabling never resumes a stale one.
         if (RobotState.isDisabled()) {
@@ -154,7 +170,11 @@ public class BenchMechanism extends SubsystemBase {
             release();
         }
 
-        atSetpoint = isAtSetpoint(goalRotations, inputs, toleranceRotations);
+        if (inputs.positionFresh) {
+            goalFreshReadings++;
+        }
+        boolean heardSinceGoal = !inputs.positionTimed || goalFreshReadings >= GOAL_FRESH_READINGS;
+        atSetpoint = heardSinceGoal && isAtSetpoint(goalRotations, inputs, toleranceRotations);
 
         Logger.recordOutput(logName + "/GoalRotations", goalRotations);
         Logger.recordOutput(logName + "/AtSetpoint", atSetpoint);
@@ -266,7 +286,11 @@ public class BenchMechanism extends SubsystemBase {
                 // The scheduler already lists the command (or the group it runs in) as this
                 // subsystem's owner. Claiming a hold left by an earlier command here keeps periodic
                 // from stopping the motor in the loop before the first setGoal.
-                () -> goalOwner = getCurrentCommand(),
+                () -> {
+                    goalOwner = getCurrentCommand();
+                    // Also for a goal that is held already: the motor may have gone silent since.
+                    startGoal();
+                },
                 () -> setGoal(rotations),
                 interrupted -> {
                     if (interrupted) {
@@ -292,12 +316,17 @@ public class BenchMechanism extends SubsystemBase {
         return Commands.run(() -> setVoltage(volts), this).finallyDo(interrupted -> release());
     }
 
+    private void startGoal() {
+        atSetpoint = false;
+        goalFreshReadings = 0;
+    }
+
     private void setGoal(double rotations) {
         if (positionLost() || !inputs.connected) {
             return;
         }
         if (rotations != goalRotations) {
-            atSetpoint = false;
+            startGoal();
         }
         goalRotations = rotations;
         // Always with the goal: a goal without its owner would look like another command's hold.

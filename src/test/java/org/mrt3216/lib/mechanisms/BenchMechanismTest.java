@@ -102,6 +102,8 @@ class BenchMechanismTest {
         boolean acknowledges = true;
         /** Whether each loop brings a new position. */
         boolean fresh = true;
+        /** Whether the IO can tell. */
+        boolean timed = true;
         double confirmedReset = Double.NaN;
 
         @Override
@@ -116,6 +118,7 @@ class BenchMechanismTest {
             inputs.connected = connected;
             inputs.confirmedResetRotations = confirmedReset;
             inputs.positionFresh = fresh;
+            inputs.positionTimed = timed;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
         }
@@ -1150,8 +1153,21 @@ class BenchMechanismTest {
         mechanism.periodic();
         assertFalse(isAlertOn(alert));
 
+        for (int outage = 0; outage < 2; outage++) { // a second hiccup does not add to the first
+            io.connected = false;
+            for (int i = 0; i < 24; i++) {
+                mechanism.periodic();
+                assertFalse(isAlertOn(alert), "a short hiccup, loop " + i);
+            }
+            io.connected = true;
+            mechanism.periodic();
+        }
+        assertFalse(MatchSummary.shared().toJson().contains("\"Test/Unplugged\":1"));
+
         io.connected = false;
-        mechanism.periodic();
+        for (int i = 0; i < 25; i++) {
+            mechanism.periodic();
+        }
         assertTrue(isAlertOn(alert));
         String summary = MatchSummary.shared().toJson();
         assertTrue(summary.contains("\"Test/Unplugged\":1"), summary);
@@ -1184,8 +1200,93 @@ class BenchMechanismTest {
         io.rebootNow = true;
         scheduler.run();
         assertFalse(scheduler.isScheduled(group));
+        assertFalse(nextStepRan[0], "not in the loop of the reboot either");
         assertStaysStopped(mechanism, io, "after the reboot");
         assertFalse(nextStepRan[0], "the group does not go on without the mechanism");
+    }
+
+    /** The step would have ended in this very loop, and the next one begun. */
+    @Test
+    void aRebootInTheLoopOfTheArrivalDoesNotStartTheNextStep() {
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        int arrival = 0;
+        for (boolean reboot : new boolean[] {false, true}) {
+            SpyIO io = new SpyIO();
+            BenchMechanism mechanism = simMechanism(io);
+            boolean[] nextStepRan = {false};
+            Command group =
+                    Commands.sequence(
+                            mechanism.goToCommand(2.0),
+                            Commands.run(() -> nextStepRan[0] = true));
+            scheduler.schedule(group);
+            if (!reboot) {
+                while (!mechanism.atSetpoint() && arrival < LOOPS) {
+                    scheduler.run();
+                    arrival++;
+                }
+                assertTrue(mechanism.atSetpoint());
+                scheduler.run();
+                assertTrue(nextStepRan[0]);
+                scheduler.cancel(group);
+                scheduler.unregisterSubsystem(mechanism);
+                continue;
+            }
+            runLoops(arrival - 1);
+            assertFalse(mechanism.atSetpoint(), "one loop to go");
+            io.rebootNow = true;
+            scheduler.run();
+            assertEquals(2.0, mechanism.getPositionRotations(), TOLERANCE, "the reading is at the goal");
+            assertFalse(scheduler.isScheduled(group));
+            assertFalse(nextStepRan[0]);
+            runLoops(10);
+            assertFalse(nextStepRan[0]);
+        }
+    }
+
+    /** Everything else says yes: only no position has come since the goal, or just one. */
+    @Test
+    void aGoalIsReachedOnlyOnTwoPositionsSentAfterIt() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        for (int again = 0; again < 2; again++) { // the goal still held from last time counts anew
+            Command goTo = mechanism.goToCommand(0.0);
+            io.fresh = true;
+            for (int i = 0; i < 5; i++) {
+                mechanism.periodic(); // from before the goal
+            }
+            goTo.initialize();
+            goTo.execute();
+            assertFalse(goTo.isFinished(), "in the loop of the goal");
+            boolean[] fresh = {false, false, true, false, false, true};
+            for (int i = 0; i < fresh.length; i++) {
+                io.fresh = fresh[i];
+                loop(mechanism, goTo);
+                assertEquals(i == 5, goTo.isFinished(), "loop " + i);
+                assertEquals(i == 5, mechanism.atSetpoint(), "loop " + i);
+            }
+            goTo.end(false);
+        }
+    }
+
+    @Test
+    void aMotorWhosePositionsHaveNoTimeStillArrives() {
+        SpyIO io = new SpyIO();
+        io.fresh = false;
+        io.timed = false;
+        driveToAndFinish(simMechanism(io), 2.0);
+    }
+
+    @Test
+    void aHeldGoalIsDroppedInTheFirstLoopWithoutAnAnswer() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+        mechanism.periodic();
+        assertTrue(mechanism.atSetpoint());
+        io.connected = false;
+        mechanism.periodic();
+        assertFalse(mechanism.atSetpoint());
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()));
     }
 
     @Test

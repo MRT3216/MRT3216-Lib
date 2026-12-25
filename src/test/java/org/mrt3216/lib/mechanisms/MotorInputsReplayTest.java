@@ -27,6 +27,7 @@ class MotorInputsReplayTest {
         recorded.connected = false;
         recorded.confirmedResetRotations = 0.75;
         recorded.positionFresh = true;
+        recorded.positionTimed = true;
 
         LogTable table = new LogTable(0);
         recorded.toLog(table);
@@ -44,6 +45,7 @@ class MotorInputsReplayTest {
         assertFalse(replayed.connected);
         assertEquals(0.75, replayed.confirmedResetRotations);
         assertTrue(replayed.positionFresh);
+        assertTrue(replayed.positionTimed);
     }
 
     @Test
@@ -51,6 +53,7 @@ class MotorInputsReplayTest {
         MotorInputs inputs = new MotorInputs();
         assertTrue(Double.isNaN(inputs.confirmedResetRotations));
         assertFalse(inputs.positionFresh);
+        assertFalse(inputs.positionTimed);
     }
 
     @Test

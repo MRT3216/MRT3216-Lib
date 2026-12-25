@@ -15,7 +15,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoublePredicate;
 import java.util.function.DoubleSupplier;
 import org.wpilib.framework.RobotBase;
-import org.wpilib.math.filter.Debouncer;
 import org.wpilib.units.measure.Angle;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
@@ -35,20 +34,11 @@ public class MechanismIOYams implements MechanismIO {
     private final DoublePredicate writePosition;
     private final DoubleSupplier positionTime;
 
-    /** Rides out a short CAN hiccup, like the drive modules. */
-    private final Debouncer connectedDebounce =
-            new Debouncer(0.5, Debouncer.DebounceType.FALLING);
-
     private boolean resetBaselineTaken = false;
     private double confirmedResetRotations = Double.NaN;
 
-    /**
-     * The time of the newest position so far; only a later one is new. Never goes back, except to
-     * start over for the first homing after a reboot, which may have restarted the clock.
-     */
+    /** The time of the newest position so far; only a later one is new. Never goes back. */
     private double newestPositionTime = Double.NaN;
-
-    private boolean clockMayHaveRestarted = false;
 
     /**
      * For a TalonFX, the motor's connection, reboots and position resets are read too. For any other
@@ -78,9 +68,10 @@ public class MechanismIOYams implements MechanismIO {
      *     answer is ignored, because it reports the boot itself
      * @param writePosition writes a mechanism position, in rotations, to the motor controller and
      *     says whether it answered that it took it. False when that cannot be known
-     * @param positionTime when the newest position arrived from the motor controller, seconds on any
-     *     clock that only goes up, or starts over only with a reboot that {@code resetOccurred}
-     *     reports; NaN when that cannot be known
+     * @param positionTime when the newest position arrived from the motor controller, seconds; NaN when
+     *     that cannot be known. Use a clock that never starts over, like the robot controller's: after
+     *     a jump back no position counts as new until the old time is passed, so the mechanism arrives
+     *     nowhere and can't be homed. The motor controller's own clock starts over when it reboots
      */
     public MechanismIOYams(
             SmartMechanism mechanism,
@@ -136,13 +127,13 @@ public class MechanismIOYams implements MechanismIO {
         resetBaselineTaken = true;
         if (reset) {
             confirmedResetRotations = Double.NaN; // whatever it took, it has forgotten
-            clockMayHaveRestarted = true;
         }
         inputs.confirmedResetRotations = confirmedResetRotations;
         // Read before the position itself, which is then at least this new.
         inputs.positionFresh = sawNewPosition();
+        inputs.positionTimed = !Double.isNaN(newestPositionTime);
         MotorInputs.update(inputs, motor, reset);
-        inputs.connected = connectedDebounce.calculate(connected.getAsBoolean());
+        inputs.connected = connected.getAsBoolean();
     }
 
     @Override
@@ -177,10 +168,6 @@ public class MechanismIOYams implements MechanismIO {
         motor.setEncoderPosition(Rotations.of(rotations));
         if (writePosition.test(rotations)) {
             confirmedResetRotations = rotations;
-        }
-        if (clockMayHaveRestarted) {
-            clockMayHaveRestarted = false;
-            newestPositionTime = Double.NaN;
         }
         sawNewPosition(); // what is there already is not an answer to this reset
     }

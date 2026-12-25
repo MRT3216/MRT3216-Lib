@@ -13,11 +13,13 @@ import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
+import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.system.DCMotor;
+import org.wpilib.simulation.DriverStationSim;
 import yams.commands2.config.SmartMotorControllerConfig;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
@@ -86,19 +88,46 @@ class MechanismIOYamsTest {
     }
 
     @Test
-    void aMotorThatStaysSilentIsDisconnectedAndAShortHiccupIsNot() throws InterruptedException {
+    void aMotorThatDoesNotAnswerIsDisconnectedInThatVeryLoop() {
         boolean[] answers = {true};
         MechanismIOYams io = new MechanismIOYams(mechanism(51), () -> answers[0], () -> false, r -> true, () -> 0.0);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        io.updateInputs(inputs);
-        assertTrue(inputs.connected);
+        for (boolean answer : new boolean[] {true, false, true, false, false, true}) {
+            answers[0] = answer;
+            io.updateInputs(inputs);
+            assertEquals(answer, inputs.connected);
+        }
+    }
 
-        answers[0] = false;
-        io.updateInputs(inputs);
-        assertTrue(inputs.connected, "one missed loop is not an outage");
-        Thread.sleep(600);
-        io.updateInputs(inputs);
-        assertFalse(inputs.connected);
+    /** The goal is where the motor last said it is, and it goes silent before it can take the goal. */
+    @Test
+    void aGoalThatMatchesTheLastPositionOfASilentMotorIsNotReached() {
+        DriverStationSim.setEnabled(true); // a disabled mechanism has no goal
+        DriverStationSim.notifyNewData();
+        for (boolean saysItIsConnected : new boolean[] {false, true}) { // true: not noticed yet
+            try (ScriptedTimes motor = new ScriptedTimes(saysItIsConnected ? 45 : 46)) {
+                motor.see(5.0, 5.02, 5.04);
+                Command goTo = motor.mechanism.goToCommand(0.0);
+                goTo.initialize();
+                goTo.execute();
+                motor.answers = saysItIsConnected;
+                motor.time = 5.05; // one more had arrived before the goal was set
+                for (int i = 0; i < 40; i++) {
+                    motor.mechanism.periodic();
+                    goTo.execute();
+                    assertFalse(motor.mechanism.atSetpoint(), "loop " + i);
+                    assertFalse(goTo.isFinished(), "loop " + i);
+                }
+                // It answers again, still where it was.
+                motor.answers = true;
+                motor.see(5.9);
+                goTo.execute();
+                motor.see(5.92, 5.94);
+                assertTrue(goTo.isFinished());
+            }
+        }
+        DriverStationSim.resetData();
+        DriverStationSim.notifyNewData();
     }
 
     /** The whole way to a TalonFX and back: homing is confirmed by what the motor itself reports. */
@@ -193,11 +222,12 @@ class MechanismIOYamsTest {
     private static final class ScriptedTimes implements AutoCloseable {
         double time = Double.NaN;
         boolean reset = false;
+        boolean answers = true;
         final BenchMechanism mechanism;
 
         ScriptedTimes(int canId) {
             MechanismIOYams io =
-                    new MechanismIOYams(mechanism(canId), () -> true, () -> reset, r -> true, () -> time);
+                    new MechanismIOYams(mechanism(canId), () -> answers, () -> reset, r -> true, () -> time);
             mechanism = new BenchMechanism("Test/YamsTimes", owner -> io, 0.02);
         }
 
@@ -325,44 +355,36 @@ class MechanismIOYamsTest {
         }
     }
 
-    /** A clock that starts over with the motor must not lock the mechanism for good. */
+    /** A reboot does not restart the robot controller's clock, so what was seen before stays old. */
     @Test
-    void aClockThatStartsOverWithARebootCanStillBeHomed() {
-        for (int seenSince : new int[] {0, 3}) { // loops between the reboot and homing again
-            try (ScriptedTimes motor = new ScriptedTimes(48 + seenSince)) {
-                motor.see(100.0, 100.01);
-                motor.mechanism.setHome(0.0);
-                assertFalse(motor.homesOn(100.02, 100.03, 100.04));
-                motor.reset = true;
-                assertFalse(motor.homesOn(100.05)); // this loop still shows a time from before
-                motor.reset = false;
-                assertFalse(motor.homesOn(0.01, 0.02, 0.03, 0.04, 0.05, 0.06), "the reboot ended homing");
-                for (int i = 0; i < seenSince; i++) {
-                    motor.see(0.07 + 0.01 * i);
-                }
-
-                motor.mechanism.setHome(0.0);
-                assertFalse(motor.homesOn(0.11, 0.12, 0.13, 0.14));
-                assertFalse(motor.homesOn(0.11, 0.12, 0.13, 0.14), "old ones do not count here either");
-                assertTrue(motor.homesOn(0.15));
-
-                // Only for the first homing after a reboot: from then on nothing goes back.
-                motor.time = 0.09; // an old one is back at the very moment of the reset
-                motor.mechanism.setHome(0.0);
-                assertFalse(motor.homesOn(0.10, 0.11, 0.12, 0.13, 0.14, 0.15));
-            }
+    void oldPositionsPlayedBackAfterARebootDoNotHome() {
+        try (ScriptedTimes motor = new ScriptedTimes(48)) {
+            motor.see(100.0, 100.01, 100.02, 100.03, 100.04);
+            motor.reset = true;
+            motor.see(100.05);
+            motor.reset = false;
+            motor.time = 100.0; // an old one is back at the very moment of the reset
+            motor.mechanism.setHome(0.0);
+            assertFalse(motor.homesOn(100.01, 100.02, 100.03, 100.04, 100.05));
+            assertFalse(motor.homesOn(100.06, 100.07, 100.08, 100.09));
+            assertTrue(motor.homesOn(100.10));
         }
     }
 
-    /** With no reboot reported a clock that jumps back proves nothing, so it stays locked. */
+    /** A clock that jumps back proves nothing, so it stays locked, with a reboot or without. */
     @Test
-    void aClockThatStartsOverWithoutARebootDoesNotHome() {
-        try (ScriptedTimes motor = new ScriptedTimes(49)) {
-            motor.see(100.0);
-            motor.mechanism.setHome(0.0);
-            assertFalse(motor.homesOn(100.01, 100.02, 100.03, 100.04));
-            for (int i = 0; i < 40; i++) {
-                assertFalse(motor.homesOn(0.01 * i));
+    void aClockThatStartsOverDoesNotHome() {
+        for (boolean reboot : new boolean[] {false, true}) {
+            try (ScriptedTimes motor = new ScriptedTimes(reboot ? 44 : 49)) {
+                motor.see(100.0, 100.01);
+                motor.reset = reboot;
+                motor.see(100.02);
+                motor.reset = false;
+                motor.time = 0.0;
+                motor.mechanism.setHome(0.0);
+                for (int i = 1; i < 40; i++) {
+                    assertFalse(motor.homesOn(0.01 * i));
+                }
             }
         }
     }
@@ -388,6 +410,7 @@ class MechanismIOYamsTest {
             Thread.sleep(100);
             io.updateInputs(inputs);
             assertFalse(inputs.positionFresh, "loop " + i);
+            assertTrue(inputs.positionTimed);
         }
     }
 
@@ -411,6 +434,7 @@ class MechanismIOYamsTest {
             assertTrue(inputs.connected);
             assertFalse(inputs.resetOccurred);
             assertFalse(inputs.positionFresh);
+            assertFalse(inputs.positionTimed);
             io.resetPosition(3.0); // nobody can say whether it took this
             assertTrue(Double.isNaN(inputs.confirmedResetRotations));
             Thread.sleep(300); // three loops outlast the half second that hides a hiccup

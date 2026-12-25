@@ -78,6 +78,7 @@ public class MechanismIOSim implements MechanismIO {
         inputs.temperatureCelsius = SIM_TEMPERATURE_CELSIUS;
         inputs.confirmedResetRotations = confirmedResetRotations;
         inputs.positionFresh = true;
+        inputs.positionTimed = true;
     }
 
     @Override
