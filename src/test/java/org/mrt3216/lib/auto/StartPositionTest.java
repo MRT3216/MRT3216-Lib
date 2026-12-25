@@ -359,6 +359,20 @@ class StartPositionTest {
         assertEquals("READY", startPosition.light().message());
     }
 
+    /** An alliance that changes in the very next loop is not the one the guess was made for. */
+    @Test
+    void aGuessIsForTheAllianceItWasMadeFor() {
+        cover();
+        station(AllianceStationID.BLUE_1);
+        loops(1);
+        station(AllianceStationID.RED_1);
+        teleop(true);
+        loops(5);
+        teleop(false);
+        loops(5);
+        assertAt(startOn(false), HeadingSource.GUESS, "CHECK HEADING");
+    }
+
     /** The robot has moved since its start, so it stays where it was, whatever alliance comes back first. */
     @Test
     void aFieldLinkThatDropsInAMatchDoesNotMoveTheRobot() {
