@@ -25,10 +25,11 @@ import org.wpilib.math.geometry.Rotation2d;
  * its own heading is used again after the half second.
  *
  * <p>A reported reboot is certain, but its new zero can come later than the report, and nothing says how
- * much later. So no countdown ends the wait for it, only the new zero itself: a jump to a yaw near zero.
- * Until then a jump to near zero stays lined up, and so does every return. Any other jump is a hit, also
- * then. If the new zero is not recognized (the old yaw was near zero too, or the robot turned while the
- * gyro was gone), the wheels go on measuring the turn during later outages.
+ * much later. So no countdown ends the wait for it, only the new zero itself: the yaw, and not just the
+ * wheels, jumps to near zero from one loop with the gyro to the next. Until then every return stays lined
+ * up. Any other jump is a hit or slip, also then. A new zero that comes in an outage is not told apart from
+ * a robot that turned while the wheels slipped, so the wait goes on. All that costs is that the wheels
+ * measure the turn during later outages too.
  *
  * <p>Not covered, and the heading is then wrong until it is reset. Issue #173 measures on a robot
  * whether a Pigeon ever does either:
@@ -38,6 +39,9 @@ import org.wpilib.math.geometry.Rotation2d;
  *       loop than the first one with a yaw after the report. The heading is off by the jump.
  *   <li>A report later than half a second after the return or the jump, or none. That includes a second
  *       jump to zero after one report: only one new zero is expected of each.
+ *   <li>While a new zero is waited for: a hit that turns the robot by more than {@link #JUMP_DEGREES}
+ *       between two samples and leaves the gyro's yaw near zero. It looks the same. The heading is off by
+ *       what the wheels missed, and a real new zero after it counts as never reported.
  * </ul>
  *
  * <p>Refusing a gyro that disagrees with the wheels after the half second would cover the second, but
@@ -81,6 +85,10 @@ final class GyroHeading {
      * one. Unlike {@link #rebooted}, a reset of the robot's heading does not end it.
      */
     private boolean newZeroDue = false;
+    /** The gyro's yaw when it was last used, and whether a loop without the gyro came since. */
+    private Rotation2d lastYaw = Rotation2d.ZERO;
+
+    private boolean goneSinceLastYaw = false;
     /** Whether the yaw jumped to near zero, unannounced, in the last half second: a report may come. */
     private boolean zeroSeen = false;
 
@@ -100,6 +108,7 @@ final class GyroHeading {
             zeroSeen = false;
         }
         outage |= resetOccurred || !available;
+        goneSinceLastYaw |= !available;
         useGyro = available;
         if (linedUpLoopsLeft > 0) {
             linedUpLoopsLeft--; // running out changes nothing by itself: see sample
@@ -132,10 +141,14 @@ final class GyroHeading {
         Rotation2d disagreement = fromWheels.minus(yaw.plus(offset).plus(linedUp));
         boolean jumped = everRead && Math.abs(disagreement.getDegrees()) > JUMP_DEGREES;
         if (outage || jumped) {
-            boolean jumpedToZero = jumped && Math.abs(yaw.getDegrees()) <= JUMP_DEGREES;
-            boolean mayBeNewZero = newZeroDue && (outage || jumpedToZero);
+            boolean newZero =
+                    jumped
+                            && !goneSinceLastYaw
+                            && Math.abs(yaw.minus(lastYaw).getDegrees()) > JUMP_DEGREES
+                            && Math.abs(yaw.getDegrees()) <= JUMP_DEGREES;
+            boolean mayBeNewZero = newZeroDue && (outage || newZero);
             outage = false;
-            if (jumpedToZero) {
+            if (newZero) {
                 zeroSeen = !newZeroDue; // each report is owed one new zero, before it or after it
                 newZeroDue = false;
             }
@@ -146,6 +159,8 @@ final class GyroHeading {
             }
         }
         everRead = true;
+        lastYaw = yaw;
+        goneSinceLastYaw = false;
         heading = yaw.plus(offset).plus(linedUp);
         return heading;
     }
