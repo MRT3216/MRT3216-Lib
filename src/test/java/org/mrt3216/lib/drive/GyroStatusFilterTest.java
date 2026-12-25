@@ -80,6 +80,44 @@ class GyroStatusFilterTest {
     }
 
     @Test
+    void aGyroThatWasNeverReadIsNotConnected() {
+        GyroIO.GyroIOInputs unread = new GyroIO.GyroIOInputs();
+        assertFalse(unread.connected);
+        assertFalse(unread.connectedRaw);
+    }
+
+    /** A wire that fails for one loop at a time never clears the debounced flag. */
+    @Test
+    void theRawLinkShowsEveryDropout() {
+        int dropouts = 0;
+        for (int i = 0; i < 20; i++) {
+            boolean ok = i % 5 != 4;
+            loop(i * 0.02, ok, ok);
+            assertTrue(inputs.connected);
+            assertEquals(ok, inputs.connectedRaw);
+            dropouts += inputs.connectedRaw ? 0 : 1;
+        }
+        assertEquals(4, dropouts);
+    }
+
+    /** The overall check, not the yaw's or the turn rate's own: each differs from it once here. */
+    @Test
+    void theRawLinkFollowsTheOverallCheckOnly() {
+        loop(0.0, true, true, true);
+        loop(0.02, false, true, true);
+        assertFalse(inputs.connectedRaw);
+        assertTrue(inputs.connected);
+        assertTrue(inputs.yawVelocityValid);
+        assertEquals(2, inputs.odometryYawPositions.length);
+
+        loop(0.04, true, false, false);
+        assertTrue(inputs.connectedRaw);
+        assertTrue(inputs.connected);
+        assertFalse(inputs.yawVelocityValid);
+        assertEquals(0, inputs.odometryYawPositions.length);
+    }
+
+    @Test
     void sustainedFailureDisconnectsAfterHalfASecond() {
         loop(0.0, true, true);
         loop(0.02, false, true);
