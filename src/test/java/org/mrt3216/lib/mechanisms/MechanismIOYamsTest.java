@@ -16,6 +16,7 @@ import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.CANdi;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
+import com.ctre.phoenix6.signals.MagnetHealthValue;
 import java.util.Arrays;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -572,6 +573,36 @@ class MechanismIOYamsTest {
             assertFalse(inputs.positionFresh, "loop " + i);
             assertTrue(inputs.positionTimed);
             assertTrue(inputs.connected, "the motor itself still answers");
+        }
+    }
+
+    /** It still answers and sends a position, but the motor says that it is worth nothing. */
+    @Test
+    void aPositionTheMotorDoesNotTrustIsNotNew() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANcoder encoder = new CANcoder(31, new CANBus(""));
+        SmartMechanism mechanism = mechanismWithEncoder(31, encoder, true);
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        assertTrue(talon.getFault_RemoteSensorDataInvalid().getAppliedUpdateFrequency() >= 50.0);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        encoder.getSimState().setRawPosition(0.25);
+        for (boolean good : new boolean[] {true, false, true}) {
+            encoder.getSimState()
+                    .setMagnetHealth(good ? MagnetHealthValue.Magnet_Green : MagnetHealthValue.Magnet_Red);
+            Thread.sleep(400);
+            io.updateInputs(inputs);
+            var position = encoder.getPosition();
+            for (int i = 0; i < 4; i++) {
+                double was = position.refresh().getAllTimestamps().getSystemTimestamp().getTime();
+                Thread.sleep(100);
+                double is = position.refresh().getAllTimestamps().getSystemTimestamp().getTime();
+                assertTrue(is > was, "the CANcoder still sends its position");
+                io.updateInputs(inputs);
+                assertEquals(good, inputs.positionFresh, "loop " + i);
+                assertTrue(inputs.positionTimed);
+                assertTrue(inputs.connected);
+            }
         }
     }
 

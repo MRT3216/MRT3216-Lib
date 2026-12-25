@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.mechanisms;
 
+import static org.mrt3216.lib.util.PhoenixUtil.tryUntilOk;
 import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.RotationsPerSecond;
 import static org.wpilib.units.Units.Volts;
@@ -48,6 +49,9 @@ public class MechanismIOYams implements MechanismIO {
     /** The time of the newest position so far; only a later one is new. Never goes back. */
     private double newestPositionTime = Double.NaN;
 
+    /** As often as the motor sends its position. */
+    private static final double SENSOR_FAULT_HZ = 50.0;
+
     /** Whether the times can be known: for a TalonFX always, else from the first one on. */
     private boolean positionTimed;
 
@@ -57,8 +61,8 @@ public class MechanismIOYams implements MechanismIO {
      * {@link BenchMechanism#setHome} is never confirmed. Use the full constructor to supply them.
      *
      * <p>With an external CANcoder or CANdi the position is that sensor's, so it is new only while the
-     * sensor itself sends it. A CANdi that still answers but whose own sensor is unplugged is not
-     * noticed here. With any other external encoder no position counts as new.
+     * sensor itself sends it and the motor trusts it. With any other external encoder no position
+     * counts as new.
      *
      * @param mechanism the YAMS mechanism to drive; its motor controller is read for the logged inputs
      */
@@ -67,7 +71,7 @@ public class MechanismIOYams implements MechanismIO {
     }
 
     private MechanismIOYams(SmartMechanism mechanism, Optional<TalonFX> talon) {
-        Optional<DoubleSupplier> encoderTime = talon.flatMap(motor -> externalEncoderTime(mechanism));
+        Optional<DoubleSupplier> encoderTime = talon.flatMap(motor -> externalEncoderTime(mechanism, motor));
         Optional<TalonPosition> talonPosition =
                 encoderTime.isPresent() ? Optional.empty() : talon.map(TalonPosition::new);
         DoubleSupplier positionTime =
@@ -184,14 +188,29 @@ public class MechanismIOYams implements MechanismIO {
      * When the external encoder that YAMS reads the position from last sent it. Empty when YAMS reads
      * the motor's own position.
      */
-    private static Optional<DoubleSupplier> externalEncoderTime(SmartMechanism mechanism) {
+    private static Optional<DoubleSupplier> externalEncoderTime(
+            SmartMechanism mechanism, TalonFX talon) {
         var config = mechanism.getMotorController().getConfig();
         if (!config.getUseExternalFeedback() || config.getExternalEncoder().isEmpty()) {
             return Optional.empty();
         }
         Optional<StatusSignal<Angle>> position =
                 externalPosition(mechanism.getMotorController(), config.getExternalEncoder().get());
-        return Optional.of(() -> timeOf(position));
+        // A CANcoder with its magnet out of range, or a CANdi with nothing plugged in, still answers and
+        // sends its last position over and over. The motor knows: "the remote sensor disappears from the
+        // CAN bus or indicates its data is no longer valid" (CTRE). Phoenix does not simulate an
+        // unplugged CANdi, so only the CANcoder's case is tested.
+        StatusSignal<Boolean> invalid = talon.getFault_RemoteSensorDataInvalid(false).clone();
+        // By default it comes 4 times a second: two old positions could count before it does.
+        tryUntilOk(
+                "TalonFX CAN " + talon.getDeviceID() + ": rate of its remote sensor fault",
+                5,
+                () -> invalid.setUpdateFrequency(SENSOR_FAULT_HZ));
+        return Optional.of(
+                () -> {
+                    double time = timeOf(position);
+                    return invalid.refresh(false).getValue() ? Double.NaN : time;
+                });
     }
 
     /** NaN when it is not known which signal it is: that must not look new. */
