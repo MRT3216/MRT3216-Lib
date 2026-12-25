@@ -1,0 +1,211 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.OptionalDouble;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.vision.RestartHeading.State;
+
+/** Vision may correct the heading once after a restart during a match, and never otherwise. */
+class RestartHeadingTest {
+    private static final double TICK = 0.05;
+
+    private RestartHeading restart = new RestartHeading();
+    private double now = 100.0;
+
+    /** A loop of an enabled robot on a field. */
+    private void loop() {
+        now += TICK;
+        restart.update(now, true, true, true);
+    }
+
+    /** Loops with one solve each, all this far off, starting at a robot heading of 170 degrees. */
+    private void solves(int count, double errorDeg) {
+        for (int i = 0; i < count; i++) {
+            loop();
+            double robotDeg = 170.0 + i; // turning, over the half turn too
+            restart.addSample(now, Math.toRadians(robotDeg + errorDeg), Math.toRadians(robotDeg));
+        }
+    }
+
+    private void assertNone(String why) {
+        assertTrue(restart.takeCorrection().isEmpty(), why);
+    }
+
+    private void assertTurns(double degrees) {
+        OptionalDouble correction = restart.takeCorrection();
+        assertTrue(correction.isPresent());
+        assertEquals(degrees, Math.toDegrees(correction.getAsDouble()), 1e-6);
+    }
+
+    @Test
+    void steadyViewsAfterARestartCorrectTheHeadingOnce() {
+        for (double error : new double[] {90.0, -135.0, 3.0, 179.0, -179.0}) {
+            restart = new RestartHeading();
+            solves(15, error);
+            assertEquals(State.WATCHING, restart.state());
+            assertTurns(error);
+            assertEquals(State.DONE, restart.state());
+            solves(30, error);
+            assertNone("a second time");
+        }
+    }
+
+    @Test
+    void anyOtherStartIsLeftAlone() {
+        boolean[][] starts = { // field, enabled
+            {true, false}, {false, true}, {false, false}
+        };
+        for (boolean[] start : starts) {
+            restart = new RestartHeading();
+            restart.update(now, true, start[0], start[1]);
+            assertEquals(State.DONE, restart.state());
+            solves(30, 90.0);
+            assertNone("field " + start[0] + ", enabled " + start[1]);
+        }
+    }
+
+    /** Before the Driver Station answers, field and enabled say nothing. */
+    @Test
+    void itIsTheFirstContactThatCounts() {
+        for (boolean said : new boolean[] {false, true}) {
+            restart = new RestartHeading();
+            for (int i = 0; i < 100; i++) {
+                now += 1.0;
+                restart.update(now, false, said, said);
+            }
+            assertEquals(State.BOOTING, restart.state());
+            solves(15, 40.0);
+            assertTurns(40.0);
+        }
+    }
+
+    @Test
+    void solvesFromBeforeTheFirstContactDoNotCount() {
+        for (int i = 0; i < 15; i++) {
+            now += TICK;
+            restart.update(now, false, false, false);
+            restart.addSample(now, 1.0, 0.0);
+        }
+        solves(9, 30.0);
+        assertNone("only nine since");
+        solves(3, 30.0);
+        assertTurns(30.0);
+    }
+
+    @Test
+    void aDisabledMomentOrALostStationAfterwardsChangesNothing() {
+        loop();
+        restart.update(now, true, true, false);
+        restart.update(now, false, false, false);
+        assertEquals(State.WATCHING, restart.state());
+        solves(15, 40.0);
+        assertTurns(40.0);
+    }
+
+    @Test
+    void itTakesTenSolves() {
+        loop();
+        double start = now;
+        for (int i = 0; i < 9; i++) {
+            restart.addSample(start + 0.06 * i, 0.5, 0.0);
+            assertNone("solve " + i);
+        }
+        restart.addSample(start + 0.6, 0.5, 0.0);
+        assertTurns(Math.toDegrees(0.5));
+    }
+
+    /** Several cameras can give ten solves at once, all of the same bad moment. */
+    @Test
+    void itTakesHalfASecond() {
+        loop();
+        for (int i = 0; i < 20; i++) {
+            restart.addSample(now + 0.49 * i / 19, 0.5, 0.0);
+        }
+        assertNone("0.49 s");
+        restart.addSample(now + 0.51, 0.5, 0.0);
+        assertTurns(Math.toDegrees(0.5));
+    }
+
+    @Test
+    void solvesOlderThanASecondAreForgotten() {
+        solves(9, 30.0);
+        double last = now;
+        now = last + 1.02;
+        restart.update(now, true, true, true);
+        solves(9, 30.0);
+        assertNone("nine then and nine now");
+
+        restart = new RestartHeading();
+        solves(9, 30.0); // the first of them is 0.98 s old below, so still counts
+        now += 0.98 - 8 * TICK - TICK;
+        solves(1, 30.0);
+        assertTurns(30.0);
+    }
+
+    @Test
+    void solvesThatDisagreeDoNotCorrect() {
+        for (double off : new double[] {2.5, -2.5, 180.0, Double.NaN, Double.POSITIVE_INFINITY}) {
+            restart = new RestartHeading();
+            solves(7, 90.0);
+            solves(1, 90.0 + off);
+            solves(7, 90.0);
+            assertNone("one is off by " + off);
+            solves(21, 90.0); // it has left the window
+            assertTurns(90.0);
+        }
+    }
+
+    @Test
+    void theMiddleOfSolvesThatNearlyAgreeIsUsed() {
+        solves(5, 91.5);
+        solves(6, 90.0);
+        solves(5, 88.5);
+        assertTurns(90.0);
+    }
+
+    @Test
+    void itStopsHalfAMinuteAfterTheRestart() {
+        loop();
+        double start = now;
+        now = start + 29.0;
+        solves(19, 90.0);
+        assertEquals(State.WATCHING, restart.state());
+        restart.update(start + 30.01, true, true, true);
+        assertEquals(State.DONE, restart.state());
+        assertNone("too late");
+    }
+
+    @Test
+    void theDriversOwnResetWins() {
+        solves(15, 90.0);
+        restart.headingWasSet(false);
+        assertEquals(State.DONE, restart.state());
+        solves(30, 90.0);
+        assertNone("the driver set it");
+    }
+
+    /** An auto that starts over sets a heading too, and after a restart it is wrong as well. */
+    @Test
+    void anAutoResetOnlyStartsTheViewsOver() {
+        solves(15, 90.0);
+        restart.headingWasSet(true);
+        assertNone("measured against the heading before it");
+        solves(9, -20.0);
+        assertNone("nine since");
+        solves(3, -20.0);
+        assertTurns(-20.0);
+    }
+
+    /** A pose set while booting, or in the loop of the first contact, is the code's own start. */
+    @Test
+    void aResetBeforeTheFirstContactIsNotTheDriver() {
+        restart.headingWasSet(false);
+        solves(15, 90.0);
+        assertTurns(90.0);
+    }
+}

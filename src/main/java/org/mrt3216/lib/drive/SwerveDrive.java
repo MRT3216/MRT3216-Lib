@@ -90,6 +90,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     private final Translation2d[] moduleTranslations;
     private final SwerveDriveKinematics kinematics;
+    private int headingSetCount = 0;
     private final GyroHeading gyroHeading = new GyroHeading();
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
     private boolean yawFromWheelsThisLoop = false;
@@ -508,12 +509,29 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Resets the estimated pose. */
     public void setPose(Pose2d pose) {
-        gyroHeading.headingReset();
-        poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
-        visionCorrections.reset();
+        headingSetCount++;
+        resetEstimate(pose);
         if (simTruePose != null) {
             simTruePose.reset(getModulePositions(), pose);
         }
+    }
+
+    private void resetEstimate(Pose2d pose) {
+        gyroHeading.headingReset();
+        poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
+        visionCorrections.reset();
+    }
+
+    /** Only the estimate turns: unlike {@link #setPose}, it does not move the simulated robot. */
+    @Override
+    public void turnHeading(Rotation2d by) {
+        Pose2d pose = getPose();
+        resetEstimate(new Pose2d(pose.getTranslation(), pose.getRotation().plus(by)));
+    }
+
+    @Override
+    public int headingSetCount() {
+        return headingSetCount;
     }
 
     /**

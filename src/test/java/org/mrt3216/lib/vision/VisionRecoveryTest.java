@@ -26,6 +26,7 @@ import org.wpilib.command2.CommandScheduler;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -35,6 +36,7 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
+import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 
@@ -154,6 +156,17 @@ class VisionRecoveryTest {
         }
 
         @Override
+        public void turnHeading(Rotation2d by) {
+            headingTurns++;
+            drive.turnHeading(by);
+        }
+
+        @Override
+        public int headingSetCount() {
+            return drive.headingSetCount();
+        }
+
+        @Override
         public Optional<Rotation2d> headingAt(double timestampSeconds) {
             return drive.headingAt(timestampSeconds);
         }
@@ -177,6 +190,7 @@ class VisionRecoveryTest {
     private final List<CameraIO> cameras = new ArrayList<>();
     private SwerveDrive drive;
     private Vision vision;
+    private int headingTurns = 0;
 
     @BeforeEach
     void start() {
@@ -190,6 +204,7 @@ class VisionRecoveryTest {
     @AfterEach
     void stop() {
         SimHooks.resumeTiming();
+        driverStation(false, false, false);
         CommandScheduler.getInstance().unregisterSubsystem(drive);
         CommandScheduler.getInstance().unregisterSubsystem(vision);
     }
@@ -401,6 +416,117 @@ class VisionRecoveryTest {
         cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(15.0));
         ticks(5, 0.0);
         assertEquals(5, fused.size());
+    }
+
+    private static void driverStation(boolean field, boolean enabled, boolean autonomous) {
+        DriverStationSim.setDsAttached(field);
+        DriverStationSim.setFmsAttached(field);
+        DriverStationSim.setRobotMode(autonomous ? RobotMode.AUTONOMOUS : RobotMode.TELEOPERATED);
+        DriverStationSim.setEnabled(enabled);
+        DriverStationSim.notifyNewData();
+    }
+
+    /** The code restarted with the robot turned from where it thinks it faces. */
+    private void restarted(String camera, double turnedDeg) {
+        addCameras(camera);
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(turnedDeg));
+    }
+
+    @Test
+    void aRestartDuringAMatchGetsItsHeadingBackFromTheCamerasOnce() {
+        for (double turned : new double[] {90.0, -30.0}) {
+            headingTurns = 0;
+            cameras.clear();
+            driverStation(true, true, false);
+            restarted("restart" + turned, turned);
+            vision.correctHeadingAfterRestart();
+            Pose2d truth = drive.getSimTruePose();
+            ticks(20, 0.0);
+            assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9, "not after 0.4 s");
+            ticks(15, 0.0);
+            assertEquals(1, headingTurns);
+            assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
+            assertFalse(vision.isHeadingMismatched());
+            assertEquals(truth, drive.getSimTruePose(), "the simulated robot itself does not turn");
+            ticks(10, 0.0);
+            assertFalse(vision.isHeadingMismatched());
+
+            // Once: the next time it is off, only the alert says so.
+            cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(turned + 20.0));
+            ticks(100, 0.0);
+            assertEquals(1, headingTurns);
+            assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
+            assertTrue(vision.isHeadingMismatched());
+            CommandScheduler.getInstance().unregisterSubsystem(vision);
+        }
+    }
+
+    @Test
+    void theHeadingIsLeftAloneUnlessTheRobotAsksForIt() {
+        driverStation(true, true, false);
+        restarted("restart-off", 90.0);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+        assertTrue(vision.isHeadingMismatched());
+    }
+
+    @Test
+    void aNormalStartLeavesTheHeadingToTheDriver() {
+        driverStation(true, false, false);
+        restarted("restart-normal", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        driverStation(true, true, false);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    @Test
+    void enabledAwayFromAFieldLeavesTheHeadingAlone() {
+        driverStation(true, true, false);
+        DriverStationSim.setFmsAttached(false);
+        DriverStationSim.notifyNewData();
+        restarted("restart-shop", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    @Test
+    void theDriverSettingTheHeadingAfterARestartEndsIt() {
+        driverStation(true, true, false);
+        restarted("restart-driver", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        drive.setPose(START);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    @Test
+    void anAutoThatStartsOverAfterARestartIsStillCorrected() {
+        driverStation(true, true, true);
+        restarted("restart-auto", 40.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
+        ticks(20, 0.0);
+        assertEquals(0, headingTurns, "only 0.4 s since");
+        ticks(20, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(65.0, drive.getRotation().getDegrees(), 1e-6);
+    }
+
+    /** One tag cannot measure the heading by itself. */
+    @Test
+    void singleTagsNeverCorrectTheHeadingAfterARestart() {
+        driverStation(true, true, false);
+        restarted("restart-single", 20.0);
+        vision.correctHeadingAfterRestart();
+        cameras.get(0).multiTag = false;
+        ticks(75, 0.02);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
     }
 
     private static SwerveConfig config() {

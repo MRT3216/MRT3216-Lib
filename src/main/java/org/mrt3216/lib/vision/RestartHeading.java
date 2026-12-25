@@ -1,0 +1,113 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.vision;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalDouble;
+import org.wpilib.math.util.MathUtil;
+
+/**
+ * Decides whether vision may correct the heading, once, because the robot code restarted during a
+ * match. The heading is then zero wherever the robot faces, and only the driver could fix it.
+ *
+ * <p>A restart during a match is a first contact with the Driver Station, on a field, in which the
+ * robot is already enabled. In any other start the robot is seen disabled first. A restart in the
+ * few disabled seconds between auto and teleop looks like a normal start, so it is not corrected.
+ *
+ * <p>The correction needs {@link #MIN_SAMPLES} solves of two or more tags within {@link
+ * #WINDOW_SECS}, spread over {@link #MIN_SPAN_SECS}, that all agree with each other. It can come
+ * until {@link #ALLOWED_SECS} after the restart, and never once the driver has set the heading.
+ *
+ * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
+ */
+final class RestartHeading {
+    /** How long after the restart a correction may still come: cameras may have to boot too. */
+    static final double ALLOWED_SECS = 30.0;
+
+    static final double WINDOW_SECS = 1.0;
+    static final double MIN_SPAN_SECS = 0.5;
+    static final int MIN_SAMPLES = 10;
+    /** Farthest any solve may be from the middle one. */
+    static final double MAX_SPREAD_RAD = Math.toRadians(2.0);
+
+    enum State {
+        /** No Driver Station yet. */
+        BOOTING,
+        /** Restarted during a match: waiting for steady views. */
+        WATCHING,
+        /** Corrected, too late, or never needed. */
+        DONE
+    }
+
+    private record Sample(double timestamp, double errorRad) {}
+
+    private final List<Sample> samples = new ArrayList<>();
+    private State state = State.BOOTING;
+    private double restartSecs = Double.NaN;
+
+    State state() {
+        return state;
+    }
+
+    /** Call once per loop, before {@link #addSample}. */
+    void update(double now, boolean dsAttached, boolean fmsAttached, boolean enabled) {
+        if (state == State.BOOTING && dsAttached) {
+            state = fmsAttached && enabled ? State.WATCHING : State.DONE;
+            restartSecs = now;
+        }
+        if (state == State.WATCHING && now - restartSecs > ALLOWED_SECS) {
+            state = State.DONE;
+        }
+        samples.removeIf(sample -> now - sample.timestamp() > WINDOW_SECS);
+    }
+
+    /**
+     * Call when something else set the robot's heading. What was seen before no longer says how far
+     * off it is.
+     *
+     * @param autonomous true if it was during auto. That is not the driver but the auto itself, which
+     *     starts by assuming the robot is at its starting place. After a restart it is not.
+     */
+    void headingWasSet(boolean autonomous) {
+        samples.clear();
+        if (state == State.WATCHING && !autonomous) {
+            state = State.DONE;
+        }
+    }
+
+    /** Takes the robot yaw from one solve of two or more tags, and the robot's heading back then. */
+    void addSample(double timestamp, double visionYawRad, double robotYawRad) {
+        if (state == State.WATCHING) {
+            samples.add(new Sample(timestamp, MathUtil.angleModulus(visionYawRad - robotYawRad)));
+        }
+    }
+
+    /** How far to turn the robot's heading, radians, given at most once. Empty when it must stay. */
+    OptionalDouble takeCorrection() {
+        if (state != State.WATCHING || samples.size() < MIN_SAMPLES) {
+            return OptionalDouble.empty();
+        }
+        double first = samples.stream().mapToDouble(Sample::timestamp).min().orElseThrow();
+        double last = samples.stream().mapToDouble(Sample::timestamp).max().orElseThrow();
+        if (last - first < MIN_SPAN_SECS) {
+            return OptionalDouble.empty();
+        }
+        // Measured from one of them, so that errors around 180 degrees do not split into two groups.
+        double reference = samples.get(0).errorRad();
+        double[] offsets =
+                samples.stream()
+                        .mapToDouble(sample -> MathUtil.angleModulus(sample.errorRad() - reference))
+                        .sorted()
+                        .toArray();
+        double middle = offsets[offsets.length / 2];
+        // Written so that a solve that is not a real number refuses the correction too.
+        if (!(middle - offsets[0] <= MAX_SPREAD_RAD
+                && offsets[offsets.length - 1] - middle <= MAX_SPREAD_RAD)) {
+            return OptionalDouble.empty();
+        }
+        state = State.DONE;
+        return OptionalDouble.of(MathUtil.angleModulus(reference + middle));
+    }
+}

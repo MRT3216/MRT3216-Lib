@@ -12,6 +12,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
@@ -27,6 +28,7 @@ import org.mrt3216.lib.vision.VisionProcessor.Rejection;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.SubsystemBase;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.fields.Field;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
@@ -49,8 +51,9 @@ import org.wpilib.util.Alert;
  *
  * <p>It also compares the robot's heading with the heading multi-tag solves give ({@link
  * HeadingCheck}), logged under {@code Vision/HeadingCheck}, and raises an alert when they disagree
- * by more than {@link #HEADING_MISMATCH_LIMIT_DEG}: vision never corrects heading, so a robot that
- * booted facing the wrong way is otherwise only noticed when field-relative driving goes wrong.
+ * by more than {@link #HEADING_MISMATCH_LIMIT_DEG}: vision does not correct heading, so a robot that
+ * booted facing the wrong way is otherwise only noticed when field-relative driving goes wrong. The
+ * one exception is {@link #correctHeadingAfterRestart}.
  *
  * <p>It compares each PhotonVision camera's own tag map with the robot's as far as multi-tag frames
  * show it ({@link TagMapCheck}, logged under {@code Vision/Camera<i>/TagMapCheck}) and raises an
@@ -96,6 +99,9 @@ public class Vision extends SubsystemBase {
     private final double[] lastFrameTimestamps;
     private final VisionProcessor processor;
     private final HeadingCheck headingCheck = HeadingCheck.defaults();
+    private final RestartHeading restartHeading = new RestartHeading();
+    private boolean correctsHeadingAfterRestart = false;
+    private int headingSetCount = 0;
     /** Static because an alert name can be used once per program, and tests build several of these. */
     private static final Alert HEADING_MISMATCH_ALERT =
             new Alert("Vision/HeadingMismatch", "", Alert.Level.HIGH);
@@ -281,6 +287,16 @@ public class Vision extends SubsystemBase {
     }
 
     /**
+     * Lets vision correct the robot's heading once if the robot code restarted during a match, even
+     * while enabled. Off unless this is called, at boot. It needs about a second of steady views of
+     * two or more tags, within half a minute of the restart, and does nothing once the driver has set
+     * the heading. Logged under {@code Vision/RestartHeading}.
+     */
+    public void correctHeadingAfterRestart() {
+        correctsHeadingAfterRestart = true;
+    }
+
+    /**
      * Precision mode trusts single-tag solves more on cameras with {@link
      * CameraConfig#allowConstrained()}. It changes trust, not which cameras are used.
      */
@@ -306,6 +322,13 @@ public class Vision extends SubsystemBase {
 
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
+        int headingSets = consumer.headingSetCount();
+        if (headingSets != headingSetCount) {
+            headingSetCount = headingSets;
+            restartHeading.headingWasSet(RobotState.isAutonomous());
+        }
+        restartHeading.update(
+                now, RobotState.isDSAttached(), RobotState.isFMSAttached(), RobotState.isEnabled());
         boolean headingTrusted = now - lastHeadingAgreement <= HEADING_TRUST_SECS;
         List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
@@ -404,6 +427,7 @@ public class Vision extends SubsystemBase {
                     measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
         }
 
+        updateRestartHeading();
         updateHeadingCheck(now);
 
         Logger.recordOutput("Vision/Summary/TagPoses", allTagPoses.toArray(new Pose3d[0]));
@@ -452,9 +476,23 @@ public class Vision extends SubsystemBase {
     private void addHeadingSample(double timestamp, Pose3d pose) {
         consumer.headingAt(timestamp)
                 .ifPresent(
-                        heading ->
-                                headingCheck.addSample(
-                                        timestamp, pose.getRotation().getZ(), heading.getRadians()));
+                        heading -> {
+                            double visionYaw = pose.getRotation().getZ();
+                            headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
+                            restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
+                        });
+    }
+
+    private void updateRestartHeading() {
+        OptionalDouble correction =
+                correctsHeadingAfterRestart ? restartHeading.takeCorrection() : OptionalDouble.empty();
+        if (correction.isPresent()) {
+            consumer.turnHeading(new Rotation2d(correction.getAsDouble()));
+            headingCheck.clear();
+            Logger.recordOutput(
+                    "Vision/RestartHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
+        }
+        Logger.recordOutput("Vision/RestartHeading/State", restartHeading.state().name());
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */
