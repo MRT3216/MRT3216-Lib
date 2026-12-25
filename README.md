@@ -56,13 +56,18 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
 `GUESS`, `DRIVER` and `AUTO` are meant for one alliance. If ours turns out to be the other one, such a heading no
 longer counts and becomes a new guess. Once the robot was enabled, that happens only on a field on which it was not
 enabled yet: enabled in the pit on blue and then on the field as red, it starts over. Otherwise the heading stays and
-the light is red. In a match the robot is not at its start any more, also not after a restart of the code, and a
-Driver Station that restarts can say the wrong alliance for a while.
+the light is red. In a match the robot is not at its start any more, also not after a restart of the code while
+enabled, and a Driver Station that restarts can say the wrong alliance for a while.
+
+If the code restarts while the robot is disabled in the middle of a match, that looks like before a match: the robot
+is taken to be at its auto's start. The cameras can correct the heading only while it is still disabled. In teleop the
+driver has to press the heading button.
 
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there:
 
 - Green, `READY`: the cameras saw the robot within 1 m and 5 degrees of its start in the last 2 seconds, while disabled, and
-  by its wheels and gyro it is still there. No view since then is more than 4 degrees from our heading. One camera that
+  by its wheels and gyro it is still there. Turned with the cameras covered and without the gyro noticing, it can stay
+  green for up to 2 seconds. No view since then is more than 4 degrees from our heading. One camera that
   is steadily wrong is believed.
 - Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet
   (`CHECKING HEADING`, about a second after the robot was turned), or the auto is no PathPlanner auto with a start
