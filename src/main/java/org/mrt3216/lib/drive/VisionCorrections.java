@@ -44,8 +44,11 @@ final class VisionCorrections {
     /** Measurements from before this are about the pose from before the last reset. */
     private double usableFrom = Double.NEGATIVE_INFINITY;
 
-    /** From a reset until the first odometry after it. */
+    /** From a reset until a later loop. */
     private boolean justReset = false;
+
+    /** The time of the loop in which the last reset was. */
+    private double resetLoopTime = Double.NaN;
 
     VisionCorrections(Estimator estimator) {
         this.estimator = estimator;
@@ -54,28 +57,33 @@ final class VisionCorrections {
     /**
      * Call once per loop, after the estimator got the loop's odometry samples.
      *
-     * @param timestamps when each was taken, oldest first; may be none
+     * @param loopTime when this loop began, on the clock of the samples and camera frames
+     * @param timestamps when each sample was taken, oldest first; may be none
      */
-    void odometryUpdated(double... timestamps) {
+    void odometryUpdated(double loopTime, double[] timestamps) {
+        if (justReset && loopTime > resetLoopTime) {
+            // The reset was in an earlier loop, so before this one began. The samples can't tell:
+            // all of them can still be from before the reset.
+            usableFrom = loopTime;
+            justReset = false;
+        }
         if (timestamps.length == 0) {
             return;
         }
         newestOdometry = timestamps[timestamps.length - 1];
-        if (justReset) {
-            // The last one: samples taken just before the reset can still have been waiting.
-            usableFrom = newestOdometry;
-            justReset = false;
-        }
         recent.removeIf(measurement -> newestOdometry - measurement.timestamp() > KEEP_SECS);
     }
 
     /**
      * Call when the estimator's pose is reset. Corrections to the old pose must not come back, and a
      * camera frame taken before the reset, still on its way, must not pull the new pose to the old one.
+     *
+     * @param loopTime when this loop began
      */
-    void reset() {
+    void reset(double loopTime) {
         newestOdometry = Double.NaN;
         justReset = true;
+        resetLoopTime = loopTime;
         recent.clear();
     }
 
@@ -91,7 +99,7 @@ final class VisionCorrections {
             // could only take newer corrections away.
             return;
         }
-        if (timestamp < usableFrom) {
+        if (justReset || timestamp < usableFrom) {
             return;
         }
         estimator.addVisionMeasurement(pose, timestamp, stdDevs);

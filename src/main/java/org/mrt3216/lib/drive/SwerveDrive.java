@@ -313,7 +313,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                 simTruePose.update(modulePositions);
             }
         }
-        visionCorrections.odometryUpdated(Arrays.copyOf(sampleTimestamps, sampleCount));
+        // AdvantageKit logs this time once per loop, so a replay ignores the same camera frames.
+        visionCorrections.odometryUpdated(Timer.getTimestamp(), Arrays.copyOf(sampleTimestamps, sampleCount));
         if (simTruePose != null) {
             Logger.recordOutput("Drive/SimTruePose", simTruePose.getPose());
             Logger.recordOutput("Drive/SimSlipFraction", simTruePose.getSlipFraction());
@@ -520,7 +521,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private void resetEstimate(Pose2d pose) {
         gyroHeading.headingReset();
         poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
-        visionCorrections.reset();
+        visionCorrections.reset(Timer.getTimestamp());
     }
 
     /** Only the estimate turns: unlike {@link #setPose}, it does not move the simulated robot. */
