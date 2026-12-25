@@ -42,7 +42,7 @@ public final class PhoenixOdometryThread extends Thread {
     /**
      * A position older than this is too old for odometry. Looser than {@link #MAX_SIGNAL_AGE_SECS},
      * so a short hiccup of the whole bus does not throw away the distance driven during it: see {@link
-     * #isWholeBusLate}.
+     * OdometryGuard}.
      */
     static final double MAX_POSITION_AGE_SECS = 0.04;
 
@@ -64,8 +64,8 @@ public final class PhoenixOdometryThread extends Thread {
     private double frequencyHz = 250.0;
     private boolean canFd = true;
 
-    private final List<BaseStatusSignal[]> arrivingSignals = new ArrayList<>();
-    private final List<Queue<Boolean>> arrivingQueues = new ArrayList<>();
+    private final List<BaseStatusSignal[]> arrivalSignals = new ArrayList<>();
+    private final List<Queue<Arrival>> arrivalQueues = new ArrayList<>();
 
     private final List<BaseStatusSignal> frameTimeSignals = new ArrayList<>();
     private final List<Queue<Double>> frameTimeQueues = new ArrayList<>();
@@ -156,16 +156,15 @@ public final class PhoenixOdometryThread extends Thread {
     }
 
     /**
-     * Returns a new queue that receives, for each sample, whether all of these signals were still
-     * arriving. Pass the same objects given to {@link #registerSignal(StatusSignal)}: the thread
-     * refreshes those.
+     * Returns a new queue that receives, for each sample, what these signals are worth. Pass the
+     * same objects given to {@link #registerSignal(StatusSignal)}: the thread refreshes those.
      */
-    public Queue<Boolean> makeArrivingQueue(BaseStatusSignal... signals) {
-        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
+    Queue<Arrival> makeArrivalQueue(BaseStatusSignal... signals) {
+        Queue<Arrival> queue = new ArrayBlockingQueue<>(20);
         ODOMETRY_LOCK.lock();
         try {
-            arrivingSignals.add(signals.clone());
-            arrivingQueues.add(queue);
+            arrivalSignals.add(signals.clone());
+            arrivalQueues.add(queue);
         } finally {
             ODOMETRY_LOCK.unlock();
         }
@@ -209,43 +208,34 @@ public final class PhoenixOdometryThread extends Thread {
         return signal.getStatus().isOK() && signal.getTimestamp().getLatency() <= maxAgeSecs;
     }
 
-    /**
-     * Whether a read failed only because no frame came in time. The value is then the last one that
-     * did, not a wrong one.
-     */
-    private static boolean isLate(BaseStatusSignal signal) {
-        return signal.getStatus() == StatusCode.CanMessageStale;
+    /** What one sample of some signals is worth. */
+    enum Arrival {
+        /** All of them were arriving. */
+        GOOD,
+        /**
+         * For at least one no frame came in time, but none is older than {@link #MAX_POSITION_AGE_SECS}.
+         * The values are the last true ones. Phoenix calls a signal stale within two sample periods.
+         */
+        LATE,
+        /** At least one is too old, or its read failed for another reason. */
+        BAD
     }
 
-    /**
-     * Whether the read found nothing new from any device: the bus itself paused. Phoenix calls the
-     * signals stale within two sample periods. Their values may count until {@link
-     * #MAX_POSITION_AGE_SECS} even so: the robot looks stopped, and the first frame afterwards brings
-     * the whole distance. Marked bad, that distance would be lost for good.
-     *
-     * <p>One late device among others that answer is different, on purpose. It may be dead, and the
-     * others say how the robot moved, so its samples are bad at once.
-     */
-    private static boolean isWholeBusLate(BaseStatusSignal[] signals) {
+    static Arrival arrival(BaseStatusSignal... signals) {
+        Arrival worst = Arrival.GOOD;
         for (BaseStatusSignal signal : signals) {
-            if (!isLate(signal)) {
-                return false;
+            if (isArriving(signal)) {
+                continue;
             }
-        }
-        return signals.length > 0;
-    }
-
-    private static boolean allArriving(BaseStatusSignal[] signals, boolean wholeBusLate) {
-        for (BaseStatusSignal signal : signals) {
             boolean justLate =
-                    wholeBusLate
-                            && isLate(signal)
+                    signal.getStatus() == StatusCode.CanMessageStale
                             && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
-            if (!isArriving(signal) && !justLate) {
-                return false;
+            if (!justLate) {
+                return Arrival.BAD;
             }
+            worst = Arrival.LATE;
         }
-        return true;
+        return worst;
     }
 
     /**
@@ -350,10 +340,9 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < genericValues.length; i++) {
                 genericValues[i] = genericSignals.get(i).getAsDouble();
             }
-            boolean wholeBusLate = isWholeBusLate(phoenixSignals);
-            boolean[] arriving = new boolean[arrivingSignals.size()];
-            for (int i = 0; i < arriving.length; i++) {
-                arriving[i] = allArriving(arrivingSignals.get(i), wholeBusLate);
+            Arrival[] arrivals = new Arrival[arrivalSignals.size()];
+            for (int i = 0; i < arrivals.length; i++) {
+                arrivals[i] = arrival(arrivalSignals.get(i));
             }
             double[] frameTimes = new double[frameTimeSignals.size()];
             for (int i = 0; i < frameTimes.length; i++) {
@@ -366,8 +355,8 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < genericValues.length; i++) {
                 genericQueues.get(i).offer(genericValues[i]);
             }
-            for (int i = 0; i < arriving.length; i++) {
-                arrivingQueues.get(i).offer(arriving[i]);
+            for (int i = 0; i < arrivals.length; i++) {
+                arrivalQueues.get(i).offer(arrivals[i]);
             }
             for (int i = 0; i < frameTimes.length; i++) {
                 frameTimeQueues.get(i).offer(frameTimes[i]);

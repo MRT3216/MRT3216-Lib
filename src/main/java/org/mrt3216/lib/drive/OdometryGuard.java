@@ -25,10 +25,21 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  *
  * <p>The second half of the last rule is for a bus that pauses: every wheel looks stopped, and the
  * first frame afterwards brings the distance of the whole pause in one step. The step is compared with
- * the speed the wheel had just before, not with the most it could travel in that time. So a wheel at
- * rest may still not jump any farther than in a normal sample, and one that moves only onward. Nor may
- * the step be farther than the fastest wheel gets in the pause. One wheel whose reading stands still
- * while others change is not a pause of the bus, so its next step gets no such room.
+ * the speed the wheel had just before, not with the most it could travel in that time. So a wheel that
+ * has been at rest for longer than {@link #MAX_PAUSE_SECS} may not jump any farther than in a normal
+ * sample, and one that moves only onward. Nor may the step be farther than the fastest wheel gets in the
+ * pause. One wheel whose reading stands still while others change is not a pause of the bus, so its next
+ * step gets no such room.
+ *
+ * <p>A pause does not begin and end in the same sample for every message. While a module is only late,
+ * the others stand in for it if two of them are good. If not, nobody knows how the robot moves right
+ * now, so the guard waits: every reading stays where it is, no module gets a new baseline, and the next
+ * sample with two good ones brings the whole distance.
+ *
+ * <p>Known limit: right after a stop the repeated readings of a wheel at rest look like those of a
+ * pause. If all four wheels stop from speed at once and one encoder jumps onward within {@link
+ * #MAX_PAUSE_SECS}, about as far as the wheel would have rolled, the jump counts (at most 0.32 m at 4
+ * m/s, for one module of four). An encoder that jumps in just that moment has not been seen.
  *
  * <p>Known limit: a wheel's speed is known about 20 ms after its first good sample. When the bus pauses
  * before that, the step is called a jump. For one module that just came back nothing is lost, because
@@ -51,6 +62,8 @@ final class OdometryGuard {
         NONE,
         /** A drive or turn motor was not answering. */
         NOT_ANSWERING,
+        /** It was only late, or it was good but waits for others that are. Not a bad reading. */
+        LATE,
         /** Its first reading, or the first after readings that did not count: a baseline only. */
         NEW_BASELINE,
         /** The position or angle is NaN or infinite. */
@@ -108,6 +121,7 @@ final class OdometryGuard {
     private double lastTimestamp = Double.NaN;
     private double headingChangeRad = 0.0;
     private int usedCount = 0;
+    private boolean waiting = false;
 
     /**
      * @param modules module positions relative to the robot center
@@ -139,9 +153,11 @@ final class OdometryGuard {
      *
      * @param timestamp when it was taken, seconds
      * @param answering for each module, whether both motors were answering
+     * @param late for each module that was not, whether it was only late
      * @param raw for each module, the wheel distance and angle it reported
      */
-    void update(double timestamp, boolean[] answering, SwerveModulePosition[] raw) {
+    void update(
+            double timestamp, boolean[] answering, boolean[] late, SwerveModulePosition[] raw) {
         double dt = timestamp - lastTimestamp;
         if (!(dt > MIN_DT_SECS)) { // also NaN: the first sample
             dt = MIN_DT_SECS;
@@ -153,11 +169,13 @@ final class OdometryGuard {
         measureStillness(timestamp, answering, raw);
         Translation2d[] moved = new Translation2d[n];
         usedCount = 0;
+        boolean someLate = false;
         for (int i = 0; i < n; i++) {
             double travel = raw[i].distance - lastRaw[i].distance;
             Reject reject;
             if (!answering[i]) {
-                reject = Reject.NOT_ANSWERING;
+                reject = late[i] ? Reject.LATE : Reject.NOT_ANSWERING;
+                someLate |= late[i] && hasBaseline[i]; // else it has nothing to bring
             } else if (!isFinite(raw[i])) {
                 reject = Reject.NOT_FINITE;
             } else if (!hasBaseline[i]) {
@@ -171,11 +189,28 @@ final class OdometryGuard {
                 usedCount++;
             }
             rejects[i] = reject;
-            if (reject != Reject.NONE && reject != Reject.NEW_BASELINE) {
+        }
+
+        waiting = usedCount < MIN_MODULES && someLate;
+        for (int i = 0; i < n; i++) {
+            if (waiting && (rejects[i] == Reject.NONE || rejects[i] == Reject.LATE)) {
+                rejects[i] = Reject.LATE;
+                // The same as a pause: the time since its last reading that counted
+                longestStill[i] = timestamp - lastMoveTime[i];
+                continue; // the baseline stays: the next good reading brings all of the distance
+            }
+            Reject reject = rejects[i];
+            if (reject != Reject.NONE && reject != Reject.NEW_BASELINE && reject != Reject.LATE) {
                 rejectCounts[i]++;
             }
-            hasBaseline[i] = reject != Reject.NOT_ANSWERING && reject != Reject.NOT_FINITE;
+            // A baseline from the middle of a wait would miss what the others are about to bring
+            hasBaseline[i] =
+                    !waiting
+                            && (reject == Reject.NONE
+                                    || reject == Reject.NEW_BASELINE
+                                    || reject == Reject.JUMP);
             if (hasBaseline[i]) {
+                double travel = raw[i].distance - lastRaw[i].distance;
                 lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
                 measureSpeed(i, timestamp, reject == Reject.NONE, travel != 0.0);
             }
@@ -225,9 +260,9 @@ final class OdometryGuard {
     }
 
     /**
-     * Whether a step brings the distance of a pause of the whole bus: about as far as the wheel's last speed would have
-     * taken it since its reading stood still, and no farther than the fastest wheel gets in that time.
-     * Without a pause that is never more than {@code maxTravel}.
+     * Whether a step brings the distance of a pause of the whole bus: about as far as the wheel's last
+     * speed would have taken it since its reading stood still, and no farther than the fastest wheel
+     * gets in that time. Without a pause that is never more than {@code maxTravel}.
      */
     private boolean fitsPause(int module, double timestamp, double travel, double maxTravel) {
         double pause = timestamp - lastMoveTime[module];
@@ -360,9 +395,12 @@ final class OdometryGuard {
         return headingChangeRad;
     }
 
-    /** Whether too few modules counted in the last sample to know how the robot moved. */
+    /**
+     * Whether too few modules counted in the last sample to know how the robot moved. Not while it only
+     * waits for a late one: then nothing is lost yet.
+     */
     boolean isHolding() {
-        return usedCount < MIN_MODULES;
+        return usedCount < MIN_MODULES && !waiting;
     }
 
     /** Why a module did not count in the last sample. */

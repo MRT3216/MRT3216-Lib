@@ -79,7 +79,7 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     // Timestamp inputs from the odometry thread
     private final Queue<Double> timestampQueue;
-    private final Queue<Boolean> odometryValidQueue;
+    private final Queue<PhoenixOdometryThread.Arrival> odometryArrivalQueue;
 
     // Inputs from drive motor
     private final StatusSignal<Angle> drivePosition;
@@ -230,8 +230,8 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnPosition = turnTalon.getPosition();
         StatusSignal<Angle> odometryTurnPosition = turnPosition.clone();
         turnPositionQueue = odometryThread.registerSignal(odometryTurnPosition);
-        odometryValidQueue =
-                odometryThread.makeArrivingQueue(odometryDrivePosition, odometryTurnPosition);
+        odometryArrivalQueue =
+                odometryThread.makeArrivalQueue(odometryDrivePosition, odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
@@ -361,9 +361,12 @@ public class ModuleIOTalonFX implements ModuleIO {
                     Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
         }
-        inputs.odometryValid = new boolean[odometryValidQueue.size()];
+        inputs.odometryValid = new boolean[odometryArrivalQueue.size()];
+        inputs.odometryLate = new boolean[inputs.odometryValid.length];
         for (int i = 0; i < inputs.odometryValid.length; i++) {
-            inputs.odometryValid[i] = odometryValidQueue.remove();
+            PhoenixOdometryThread.Arrival arrival = odometryArrivalQueue.remove();
+            inputs.odometryValid[i] = arrival == PhoenixOdometryThread.Arrival.GOOD;
+            inputs.odometryLate[i] = arrival == PhoenixOdometryThread.Arrival.LATE;
         }
         timestampQueue.clear();
         drivePositionQueue.clear();

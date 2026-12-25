@@ -50,6 +50,8 @@ class OdometryGuardTest {
         double reportOffsetMeters = 0.0;
         double turnRad = 0.0;
         boolean answering = true;
+        /** Not answering, but only late. */
+        boolean late = false;
         /** The first sample of a loop that has data again, for a motor that comes back mid-loop. */
         int firstGoodSample = 0;
         /** What a module that does not answer reports: its last value, or zero. */
@@ -73,6 +75,10 @@ class OdometryGuardTest {
             inputs.turnConnected = true;
             inputs.turnEncoderConnected = true;
             inputs.odometryValid = valid;
+            inputs.odometryLate = new boolean[valid.length];
+            for (int i = 0; i < valid.length; i++) {
+                inputs.odometryLate[i] = late && !valid[i];
+            }
             inputs.odometryTimestamps = timestamps;
             inputs.odometryDrivePositionsRad =
                     Arrays.stream(positions).map(meters -> meters / WHEEL_RADIUS).toArray();
@@ -150,7 +156,7 @@ class OdometryGuardTest {
             time += seconds;
             SwerveModulePosition[] raw = new SwerveModulePosition[4];
             Arrays.setAll(raw, i -> new SwerveModulePosition(reading, Rotation2d.ZERO));
-            guard.update(time, new boolean[] {true, true, true, true}, raw);
+            guard.update(time, ALL, NONE, raw);
             return guard.reject(0);
         }
 
@@ -382,6 +388,7 @@ class OdometryGuardTest {
         final double[] truth = new double[4];
         final double[] reported = new double[4];
         final boolean[] answering = {true, true, true, true};
+        final boolean[] late = {false, false, false, false};
         double time = 0.0;
         double sampleSecs = SAMPLE_SECS;
         double angle = 0.0;
@@ -398,7 +405,7 @@ class OdometryGuardTest {
                 }
                 raw[i] = new SwerveModulePosition(reported[i], new Rotation2d(angle));
             }
-            guard.update(time, answering, raw);
+            guard.update(time, answering, late, raw);
         }
 
         void samples(int count, int... still) {
@@ -473,6 +480,155 @@ class OdometryGuardTest {
         wheels.sample(2);
         wheels.sample();
         assertEquals(wheels.truth[2] - 0.04, wheels.guard.positions()[2].distance, 1e-9);
+    }
+
+    /** One sample in which some modules are late: they repeat what they said last. */
+    private static void sampleWithLate(FourWheels wheels, boolean[] late) {
+        int[] still = new int[4];
+        for (int i = 0; i < 4; i++) {
+            boolean dead = !wheels.answering[i] && !wheels.late[i];
+            still[i] = late[i] && !dead ? i : -1;
+            if (!dead) {
+                wheels.late[i] = late[i];
+                wheels.answering[i] = !late[i];
+            }
+        }
+        wheels.sample(still);
+    }
+
+    /**
+     * A pause of the bus in which every module goes late and comes back at its own time: all 6,561 ways
+     * of being up to two samples apart at each end. No distance may get lost, with one module dead or not.
+     */
+    @Test
+    void aPauseThatStartsAndEndsUnevenlyLosesNothing() {
+        for (boolean oneDead : new boolean[] {false, true}) {
+            for (int way = 0; way < 6561; way++) {
+                FourWheels wheels = new FourWheels();
+                wheels.samples(12);
+                if (oneDead) {
+                    wheels.answering[3] = false;
+                    wheels.samples(2);
+                }
+                String what = "way " + way + (oneDead ? ", one dead" : "");
+                for (int sample = 0; sample < 12; sample++) {
+                    boolean[] late = new boolean[4];
+                    for (int i = 0, rest = way; i < 4; i++, rest /= 9) {
+                        late[i] = sample >= rest % 3 && sample < 8 + rest / 3 % 3;
+                    }
+                    sampleWithLate(wheels, late);
+                    assertFalse(wheels.guard.isHolding(), "nothing is lost yet: no alert, " + what);
+                }
+                wheels.samples(3);
+                double counted = wheels.truth[0] - 4.0 * SAMPLE_SECS;
+                for (int i = 0; i < 4; i++) {
+                    assertEquals(counted, wheels.guard.positions()[i].distance, 1e-9, i + ", " + what);
+                }
+            }
+        }
+    }
+
+    /** Only one module goes on for the whole pause. Alone it says nothing, but its distance counts too. */
+    @Test
+    void theOneModuleThatIsNotLateWaitsForTheOthers() {
+        for (int samples = 1; samples <= 9; samples++) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(20);
+            double before = wheels.guard.positions()[0].distance;
+            for (int i = 0; i < samples; i++) {
+                sampleWithLate(wheels, new boolean[] {false, true, true, true});
+                assertEquals(before, wheels.guard.positions()[0].distance, "it waits");
+                assertEquals(Reject.LATE, wheels.guard.reject(0));
+            }
+            sampleWithLate(wheels, NONE);
+            for (int i = 0; i < 4; i++) {
+                assertEquals(
+                        before + 4.0 * (samples + 1) * SAMPLE_SECS,
+                        wheels.guard.positions()[i].distance,
+                        1e-9,
+                        i + " after " + samples);
+                assertEquals(0, wheels.guard.rejectCount(i), "late is not bad");
+            }
+        }
+    }
+
+    /** While two others are good they stand in for a late module, so its own distance must not count too. */
+    @Test
+    void aModuleThatIsLateAloneDoesNotCountTwice() {
+        for (int samples = 1; samples <= 10; samples++) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(20);
+            for (int i = 0; i < samples; i++) {
+                sampleWithLate(wheels, new boolean[] {true, false, false, true});
+            }
+            sampleWithLate(wheels, NONE);
+            assertEquals(Reject.NEW_BASELINE, wheels.guard.reject(0));
+            assertEquals(0, wheels.guard.rejectCount(0), "late is not bad");
+            wheels.samples(3);
+            double counted = wheels.truth[0] - 4.0 * SAMPLE_SECS;
+            for (int i = 0; i < 4; i++) {
+                assertEquals(counted, wheels.guard.positions()[i].distance, 1e-9, i + " after " + samples);
+            }
+        }
+    }
+
+    /** A module that was never heard has nothing to bring: the others don't wait for it. */
+    @Test
+    void nobodyWaitsForAModuleThatWasNeverHeard() {
+        FourWheels wheels = new FourWheels();
+        boolean[] last = {false, false, false, true};
+        sampleWithLate(wheels, last);
+        sampleWithLate(wheels, last);
+        assertEquals(Reject.NONE, wheels.guard.reject(0));
+        assertEquals(4.0 * SAMPLE_SECS, wheels.guard.positions()[0].distance, 1e-9);
+    }
+
+    /** Waiting makes no room for a count that starts anew, nor for a pause that was too long. */
+    @Test
+    void whatComesAfterTheWaitCanStillBeAJump() {
+        for (int samples : new int[] {4, 9, 15}) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(20);
+            for (int i = 0; i < samples; i++) {
+                sampleWithLate(wheels, new boolean[] {true, true, true, true});
+            }
+            wheels.truth[2] = -0.25;
+            sampleWithLate(wheels, NONE);
+            assertEquals(Reject.JUMP, wheels.guard.reject(2), samples + " samples");
+            assertEquals(samples > 14 ? Reject.JUMP : Reject.NONE, wheels.guard.reject(0));
+        }
+    }
+
+    /** When the late ones turn out to be dead, the guard holds and says so. */
+    @Test
+    void modulesThatAreLateForTooLongAreDead() {
+        FourWheels wheels = new FourWheels();
+        wheels.samples(20);
+        for (int i = 0; i < 10; i++) {
+            sampleWithLate(wheels, new boolean[] {false, true, true, true});
+        }
+        assertFalse(wheels.guard.isHolding());
+        Arrays.fill(wheels.late, false);
+        wheels.sample(1, 2, 3);
+        assertTrue(wheels.guard.isHolding());
+        assertEquals(Reject.NOT_ANSWERING, wheels.guard.reject(1));
+        assertEquals(1, wheels.guard.rejectCount(1));
+    }
+
+    /**
+     * The known limit: right after a stop, a jump onward looks like the end of a pause. It ends with the
+     * longest pause.
+     */
+    @Test
+    void rightAfterAStopAJumpOnwardCounts() {
+        for (int samples : new int[] {8, 15}) {
+            OneWheel wheel = new OneWheel();
+            wheel.read(0.0, 0.0);
+            wheel.roll(4.0, 0.2);
+            wheel.pause(0.0, samples * SAMPLE_SECS);
+            assertEquals(
+                    samples == 8 ? Reject.NONE : Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.15));
+        }
     }
 
     /** What a dead module reports does not hide a pause of the others. */
@@ -704,6 +860,29 @@ class OdometryGuardTest {
                 .anyMatch(alert -> alert.text.startsWith("Too few swerve modules"));
     }
 
+    /** All modules late for two loops: the drive passes that on, waits, and gets all of the distance. */
+    @Test
+    void aPauseOfAllModulesLosesNothingInTheDrive() {
+        start();
+        roll(3.0, 0.5);
+        for (boolean late : new boolean[] {true, false}) {
+            double before = drive.getPose().getX();
+            for (FakeModuleIO module : io) {
+                module.answering = false;
+                module.late = late;
+            }
+            roll(3.0, 0.04);
+            assertEquals(before, drive.getPose().getX(), 1e-6);
+            assertEquals(!late, isHeldAlertOn(), "late " + late);
+            for (FakeModuleIO module : io) {
+                module.answering = true;
+            }
+            roll(3.0, 0.1);
+            double lost = 3.0 * (0.04 + SAMPLE_SECS); // dead ones start over
+            assertEquals(before + 3.0 * 0.14 - (late ? 0.0 : lost), drive.getPose().getX(), 1e-6);
+        }
+    }
+
     @Test
     void aRebootedDriveMotorRestartsWithNoJump() {
         start();
@@ -768,11 +947,12 @@ class OdometryGuardTest {
     }
 
     private static final boolean[] ALL = {true, true, true, true};
+    private static final boolean[] NONE = {false, false, false, false};
 
     @Test
     void theMissingModuleGetsTheMotionOfATurningRobot() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-        guard.update(0.0, ALL, positions(0.0));
+        guard.update(0.0, ALL, NONE, positions(0.0));
         // Robot motion: 1 cm forward, 0.5 cm left and 0.02 rad counterclockwise.
         double dTheta = 0.02;
         SwerveModulePosition[] raw = new SwerveModulePosition[4];
@@ -787,7 +967,7 @@ class OdometryGuardTest {
                             new Rotation2d(Math.atan2(expected[i].getY(), expected[i].getX())));
         }
         raw[2] = new SwerveModulePosition(0.0, Rotation2d.ZERO); // frozen
-        guard.update(0.02, new boolean[] {true, true, false, true}, raw);
+        guard.update(0.02, new boolean[] {true, true, false, true}, NONE, raw);
 
         assertEquals(dTheta, guard.headingChangeRad(), 1e-9);
         SwerveModulePosition filled = guard.positions()[2];
@@ -801,15 +981,15 @@ class OdometryGuardTest {
     @Test
     void aReadingThatIsNotARealNumberNeverReachesTheEstimator() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-        guard.update(0.0, ALL, positions(0.0));
+        guard.update(0.0, ALL, NONE, positions(0.0));
         SwerveModulePosition[] raw = positions(0.01);
         raw[0] = new SwerveModulePosition(Double.NaN, Rotation2d.ZERO);
-        guard.update(0.02, ALL, raw);
+        guard.update(0.02, ALL, NONE, raw);
         assertEquals(Reject.NOT_FINITE, guard.reject(0));
         assertEquals(0.01, guard.positions()[0].distance, 1e-9);
-        guard.update(0.04, ALL, positions(0.02)); // the good reading after it is only a baseline
+        guard.update(0.04, ALL, NONE, positions(0.02)); // the good reading after it is only a baseline
         assertEquals(Reject.NEW_BASELINE, guard.reject(0));
-        guard.update(0.06, ALL, positions(0.03));
+        guard.update(0.06, ALL, NONE, positions(0.03));
         assertEquals(Reject.NONE, guard.reject(0));
         assertEquals(0.03, guard.positions()[0].distance, 1e-9);
     }
@@ -817,10 +997,10 @@ class OdometryGuardTest {
     @Test
     void aBadAngleIsLeftOutToo() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-        guard.update(0.0, ALL, positions(0.0));
+        guard.update(0.0, ALL, NONE, positions(0.0));
         SwerveModulePosition[] raw = positions(0.01);
         raw[1] = new SwerveModulePosition(0.01, new Rotation2d(Double.NaN));
-        guard.update(0.02, ALL, raw);
+        guard.update(0.02, ALL, NONE, raw);
         assertEquals(Reject.NOT_FINITE, guard.reject(1));
         assertEquals(0.01, guard.positions()[1].distance, 1e-9);
     }
@@ -828,18 +1008,18 @@ class OdometryGuardTest {
     @Test
     void aJumpIsCountedOnceAndABaselineIsNot() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-        guard.update(0.0, ALL, positions(0.0));
+        guard.update(0.0, ALL, NONE, positions(0.0));
         assertEquals(Reject.NEW_BASELINE, guard.reject(3));
         assertEquals(0, guard.rejectCount(3), "a first reading is not a bad one");
         SwerveModulePosition[] raw = positions(0.01);
         raw[3] = new SwerveModulePosition(-5.0, Rotation2d.ZERO);
-        guard.update(0.02, ALL, raw);
+        guard.update(0.02, ALL, NONE, raw);
         assertEquals(Reject.JUMP, guard.reject(3));
         assertEquals(1, guard.rejectCount(3));
         assertEquals(0.01, guard.positions()[3].distance, 1e-9);
         raw = positions(0.02);
         raw[3] = new SwerveModulePosition(-4.99, Rotation2d.ZERO);
-        guard.update(0.04, ALL, raw);
+        guard.update(0.04, ALL, NONE, raw);
         assertEquals(Reject.NONE, guard.reject(3));
         assertEquals(1, guard.rejectCount(3));
     }
@@ -848,7 +1028,7 @@ class OdometryGuardTest {
     @Test
     void twoGoodModulesGiveTheTurn() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-        guard.update(0.0, ALL, positions(0.0));
+        guard.update(0.0, ALL, NONE, positions(0.0));
         double dTheta = 0.02;
         SwerveModulePosition[] raw = positions(0.0);
         for (int i = 0; i < 2; i++) {
@@ -858,7 +1038,7 @@ class OdometryGuardTest {
                             dTheta * arm.getNorm(),
                             new Rotation2d(Math.atan2(arm.getX(), -arm.getY())));
         }
-        guard.update(0.02, new boolean[] {true, true, false, false}, raw);
+        guard.update(0.02, new boolean[] {true, true, false, false}, NONE, raw);
         assertFalse(guard.isHolding());
         assertEquals(dTheta, guard.headingChangeRad(), 1e-9);
         for (int i = 2; i < 4; i++) {
@@ -869,16 +1049,16 @@ class OdometryGuardTest {
     @Test
     void aLongGapBetweenSamplesAllowsTheTravelThatFitsIt() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-        guard.update(0.0, ALL, positions(0.0));
-        guard.update(0.2, ALL, positions(0.8)); // 4 m/s through a 0.2 s stall
+        guard.update(0.0, ALL, NONE, positions(0.0));
+        guard.update(0.2, ALL, NONE, positions(0.8)); // 4 m/s through a 0.2 s stall
         assertEquals(0.8, guard.positions()[0].distance, 1e-9);
     }
 
     @Test
     void fewerThanTwoGoodModulesHold() {
         OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-        guard.update(0.0, ALL, positions(0.0));
-        guard.update(0.02, new boolean[] {true, false, false, false}, positions(0.05));
+        guard.update(0.0, ALL, NONE, positions(0.0));
+        guard.update(0.02, new boolean[] {true, false, false, false}, NONE, positions(0.05));
         assertTrue(guard.isHolding());
         assertEquals(0.0, guard.positions()[0].distance, 1e-9);
         assertEquals(0.0, guard.headingChangeRad(), 0.0);
