@@ -41,19 +41,41 @@ final class VisionCorrections {
 
     private double newestOdometry = Double.NaN;
 
+    /** Measurements from before this are about the pose from before the last reset. */
+    private double usableFrom = Double.NEGATIVE_INFINITY;
+
+    /** From a reset until the first odometry after it. */
+    private boolean justReset = false;
+
     VisionCorrections(Estimator estimator) {
         this.estimator = estimator;
     }
 
-    /** Call for every odometry sample given to the estimator. */
-    void odometryUpdated(double timestamp) {
-        newestOdometry = timestamp;
-        recent.removeIf(measurement -> timestamp - measurement.timestamp() > KEEP_SECS);
+    /**
+     * Call once per loop, after the estimator got the loop's odometry samples.
+     *
+     * @param timestamps when each was taken, oldest first; may be none
+     */
+    void odometryUpdated(double... timestamps) {
+        if (timestamps.length == 0) {
+            return;
+        }
+        newestOdometry = timestamps[timestamps.length - 1];
+        if (justReset) {
+            // The last one: samples taken just before the reset can still have been waiting.
+            usableFrom = newestOdometry;
+            justReset = false;
+        }
+        recent.removeIf(measurement -> newestOdometry - measurement.timestamp() > KEEP_SECS);
     }
 
-    /** Call when the estimator's pose is reset: corrections to the old pose must not come back. */
+    /**
+     * Call when the estimator's pose is reset. Corrections to the old pose must not come back, and a
+     * camera frame taken before the reset, still on its way, must not pull the new pose to the old one.
+     */
     void reset() {
         newestOdometry = Double.NaN;
+        justReset = true;
         recent.clear();
     }
 
@@ -67,6 +89,9 @@ final class VisionCorrections {
         if (!(newestOdometry - timestamp <= KEEP_SECS)) {
             // No odometry since a reset (the estimator ignores it), or older than what is kept: it
             // could only take newer corrections away.
+            return;
+        }
+        if (timestamp < usableFrom) {
             return;
         }
         estimator.addVisionMeasurement(pose, timestamp, stdDevs);

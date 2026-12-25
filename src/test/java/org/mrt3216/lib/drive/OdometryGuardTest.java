@@ -316,10 +316,16 @@ class OdometryGuardTest {
         assertTrue(drive.getPose().getX() > 1.0, "vision reaches the pose: " + drive.getPose());
 
         drive.setPose(Pose2d.ZERO);
+        double resetTime = clock;
         roll(0.0, 0.1);
-        drive.addVisionMeasurement(Pose2d.ZERO, clock - 0.3, trusted);
+        // Taken before the reset, and only here now.
+        drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), resetTime - 0.05, trusted);
         assertEquals(0.0, drive.getPose().getX(), 1e-6);
         assertEquals(0.0, drive.getPose().getY(), 1e-6);
+        // Taken after it, this one counts, and brings back nothing from before.
+        drive.addVisionMeasurement(new Pose2d(0.0, 1.0, Rotation2d.ZERO), clock - 0.02, trusted);
+        assertEquals(0.0, drive.getPose().getX(), 1e-6);
+        assertTrue(drive.getPose().getY() > 0.2, "vision still works: " + drive.getPose());
     }
 
     @Test
