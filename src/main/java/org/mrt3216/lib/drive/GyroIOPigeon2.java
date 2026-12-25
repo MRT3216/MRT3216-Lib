@@ -21,6 +21,9 @@ import org.wpilib.units.measure.LinearAcceleration;
 public class GyroIOPigeon2 implements GyroIO {
     private static final double STANDARD_GRAVITY = 9.80665;
 
+    /** A yaw rate older than this is not used. Frames come every 20 ms, so one may be lost. */
+    static final double MAX_YAW_RATE_AGE_SECS = 0.06;
+
     private final Pigeon2 pigeon;
     private final StatusSignal<Angle> yaw;
     private final StatusSignal<AngularVelocity> yawVelocity;
@@ -38,6 +41,7 @@ public class GyroIOPigeon2 implements GyroIO {
     private final StatusSignal<Double> collisionGravityZ;
     private final Queue<Double> yawPositionQueue;
     private final Queue<Double> yawTimestampQueue;
+    private final GyroStatusFilter statusFilter = new GyroStatusFilter();
 
     /**
      * Configures the Pigeon 2, zeroes its yaw and registers its yaw signal with the odometry thread.
@@ -46,7 +50,15 @@ public class GyroIOPigeon2 implements GyroIO {
      *     odometry frequency
      */
     public GyroIOPigeon2(SwerveConfig config) {
-        pigeon = new Pigeon2(config.pigeonId(), config.canBus());
+        this(
+                config,
+                new Pigeon2(config.pigeonId(), config.canBus()),
+                PhoenixOdometryThread.getInstance());
+    }
+
+    /** For tests: reads the given Pigeon, and takes its yaw samples from the given thread. */
+    GyroIOPigeon2(SwerveConfig config, Pigeon2 pigeon, PhoenixOdometryThread odometryThread) {
+        this.pigeon = pigeon;
         yaw = pigeon.getYaw();
         yawVelocity = pigeon.getAngularVelocityZWorld();
         pitch = pigeon.getPitch();
@@ -73,7 +85,6 @@ public class GyroIOPigeon2 implements GyroIO {
                 5,
                 () -> pigeon.getConfigurator().setYaw(0.0, 0.25));
 
-        PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         yaw.setUpdateFrequency(config.odometryFrequencyHz());
         yawVelocity.setUpdateFrequency(50.0);
@@ -96,7 +107,16 @@ public class GyroIOPigeon2 implements GyroIO {
 
     @Override
     public void updateInputs(GyroIOInputs inputs) {
-        inputs.connected = BaseStatusSignal.refreshAll(yaw, yawVelocity).isOK();
+        boolean allOk = BaseStatusSignal.refreshAll(yaw, yawVelocity).isOK();
+        // Each signal is judged on its own: a late yawVelocity frame does not spoil the yaw samples.
+        // Judged by age too, because the status stays OK for a while after the Pigeon goes silent.
+        statusFilter.update(
+                inputs,
+                allOk,
+                PhoenixOdometryThread.isArriving(yaw),
+                PhoenixOdometryThread.isArriving(yawVelocity, MAX_YAW_RATE_AGE_SECS),
+                yawTimestampQueue,
+                yawPositionQueue);
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
         // Mount-check signals: their status does not decide whether the gyro is connected.
@@ -127,14 +147,5 @@ public class GyroIOPigeon2 implements GyroIO {
         inputs.gravityXG = collisionGravityX.getValueAsDouble();
         inputs.gravityYG = collisionGravityY.getValueAsDouble();
         inputs.gravityZG = collisionGravityZ.getValueAsDouble();
-
-        inputs.odometryYawTimestamps =
-                yawTimestampQueue.stream().mapToDouble((Double value) -> value).toArray();
-        inputs.odometryYawPositions =
-                yawPositionQueue.stream()
-                        .map((Double value) -> Rotation2d.fromDegrees(value))
-                        .toArray(Rotation2d[]::new);
-        yawTimestampQueue.clear();
-        yawPositionQueue.clear();
     }
 }

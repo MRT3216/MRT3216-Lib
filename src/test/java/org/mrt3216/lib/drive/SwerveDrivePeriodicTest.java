@@ -4,13 +4,24 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.ArrayDeque;
+import java.util.Queue;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogTable;
+import org.mrt3216.lib.util.ImuMountCheck;
+import org.mrt3216.lib.util.MatchSummary;
+import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.simulation.SimHooks;
+import org.wpilib.system.Timer;
 
 /**
  * {@link SwerveDrive#periodic}'s odometry replay: several samples per loop, the gyro-disconnected
@@ -28,6 +39,8 @@ class SwerveDrivePeriodicTest {
         double[] timestamps = new double[] {};
         double[] drivePositionsRad = new double[] {};
         Rotation2d[] turnPositions = new Rotation2d[] {};
+        double driveVelocityRadPerSec = 0.0;
+        Rotation2d turnPosition = Rotation2d.ZERO;
 
         /** One sample at the given absolute travel, so the drive's history catches up. */
         void flush(double meters, double t) {
@@ -49,6 +62,8 @@ class SwerveDrivePeriodicTest {
             inputs.driveConnected = true;
             inputs.turnConnected = true;
             inputs.turnEncoderConnected = true;
+            inputs.driveVelocityRadPerSec = driveVelocityRadPerSec;
+            inputs.turnPosition = turnPosition;
             inputs.odometryTimestamps = timestamps;
             inputs.odometryDrivePositionsRad = drivePositionsRad;
             inputs.odometryTurnPositions = turnPositions;
@@ -135,6 +150,244 @@ class SwerveDrivePeriodicTest {
         // CCW tangents as mounted integrate to a CCW heading change even with no gyro
         assertEquals(theta, drive.getRotation().getRadians(), 1e-3);
         gyro.connected = true;
+    }
+
+    /**
+     * One late yaw velocity frame, through the Pigeon's own status filter: heading stays on the gyro
+     * and no disconnect is counted. An outage longer than the debounce is counted.
+     */
+    @Test
+    void lateGyroFrameKeepsGyroHeadingAndCountsNoDisconnect() {
+        try (FakeMathClock mathClock = new FakeMathClock()) {
+            LateFrameGyroIO lateGyro = new LateFrameGyroIO();
+            SwerveDrive lateDrive =
+                    new SwerveDrive(config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
+            straightLoop(lateDrive);
+            String before = canDisconnects();
+
+            // The gyro turns while the wheels roll straight, so only the gyro can supply the heading.
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = false;
+            lateGyro.yawDegrees = 10.0;
+            straightLoop(lateDrive);
+            assertTrue(lateDrive.isGyroYawFromGyro());
+            assertEquals(10.0, lateDrive.getRotation().getDegrees(), EPS);
+
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = true;
+            lateGyro.yawDegrees = 20.0;
+            straightLoop(lateDrive);
+            assertEquals(20.0, lateDrive.getRotation().getDegrees(), EPS);
+            assertEquals(before, canDisconnects());
+
+            lateGyro.allOk = false;
+            mathClock.nowSecs += 0.6;
+            straightLoop(lateDrive);
+            assertFalse(lateDrive.isGyroYawFromGyro());
+            assertNotEquals(before, canDisconnects());
+        }
+    }
+
+    /**
+     * The gyro's rate signal dies at rest, then the robot spins inside the connected debounce: the
+     * rate, and the history vision checks, must come from the wheels and not the old zero.
+     */
+    @Test
+    void staleYawRateFallsBackToWheelsWhileStillConnected() {
+        try (FakeMathClock mathClock = new FakeMathClock()) {
+            LateFrameGyroIO lateGyro = new LateFrameGyroIO();
+            SwerveDrive lateDrive =
+                    new SwerveDrive(
+                            config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
+            // Wheels turning the robot CCW at 3 rad/s
+            double omega = 3.0;
+            spinWheels(omega);
+
+            // Fresh rate: the gyro's zero is used, whatever the wheels say.
+            straightLoop(lateDrive);
+            assertEquals(0.0, lateDrive.yawRateRadPerSec(), EPS);
+
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = false;
+            straightLoop(lateDrive);
+            assertTrue(lateDrive.isGyroYawFromGyro());
+            assertEquals(omega, lateDrive.yawRateRadPerSec(), 1e-3);
+            double now = Timer.getTimestamp();
+            assertEquals(omega, lateDrive.maxAbsYawRateBetween(now - 0.5, now), 1e-3);
+
+            mathClock.nowSecs += 0.02;
+            lateGyro.allOk = true;
+            lateGyro.yawRateRadPerSec = 1.0;
+            straightLoop(lateDrive);
+            assertEquals(1.0, lateDrive.yawRateRadPerSec(), EPS);
+        }
+    }
+
+    /**
+     * A reversed gyro whose rate signal goes stale: the old rate is no evidence for the mount check,
+     * although the rest of the gyro is fresh. The check goes on when the rate comes back.
+     */
+    @Test
+    void mountCheckSkipsLoopsWithAStaleYawRate() {
+        assertTrue(HAL.initialize());
+        SimHooks.pauseTiming();
+        try (FakeMathClock mathClock = new FakeMathClock()) {
+            LateFrameGyroIO lateGyro = new LateFrameGyroIO();
+            lateGyro.diagnosticsConnected = true;
+            lateGyro.yawRateRadPerSec = -3.0;
+            SwerveDrive lateDrive =
+                    new SwerveDrive(
+                            config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
+            spinWheels(3.0);
+            // A verdict takes 0.5 s of evidence: 0.4 s fresh, then 0.4 s stale, is not enough.
+            timedLoops(lateDrive, mathClock, 20);
+            lateGyro.allOk = false;
+            timedLoops(lateDrive, mathClock, 20);
+            assertTrue(lateDrive.isGyroYawFromGyro(), "still inside the connected debounce");
+            assertEquals(ImuMountCheck.Verdict.UNKNOWN, lateDrive.imuMountCheck().yawSense());
+
+            lateGyro.allOk = true;
+            timedLoops(lateDrive, mathClock, 10);
+            assertEquals(ImuMountCheck.Verdict.WRONG, lateDrive.imuMountCheck().yawSense());
+        } finally {
+            SimHooks.resumeTiming();
+        }
+    }
+
+    /** Loops of 20 ms on every clock the drive reads. */
+    private void timedLoops(SwerveDrive target, FakeMathClock mathClock, int loops) {
+        for (int i = 0; i < loops; i++) {
+            SimHooks.stepTiming(0.02);
+            mathClock.nowSecs += 0.02;
+            straightLoop(target);
+        }
+    }
+
+    /** Sets the wheels' measured speeds and angles to turn the robot in place, CCW positive. */
+    private void spinWheels(double omega) {
+        double[] tangentDegrees = {135, 45, -135, -45};
+        for (int i = 0; i < 4; i++) {
+            modules[i].turnPosition = Rotation2d.fromDegrees(tangentDegrees[i]);
+            modules[i].driveVelocityRadPerSec = omega * Math.hypot(0.3, 0.3) / WHEEL_RADIUS;
+        }
+    }
+
+    /**
+     * Gyro inputs read back from a log, as in replay. A log from before {@code yawVelocityValid}
+     * replays as recorded: the missing field reads as true, so the gyro's rate is used while connected
+     * and the wheels' while not. A recorded flag decides in the same way as it did on the robot.
+     */
+    @Test
+    void replayedGyroInputsChooseTheRecordedYawRateSource() {
+        spinWheels(3.0);
+
+        LogGyroIO oldLog = new LogGyroIO();
+        SwerveDrive oldLogDrive = replayDrive(oldLog);
+        oldLog.table.put("YawVelocityRadPerSec", 1.0);
+        oldLog.table.put("Connected", true);
+        straightLoop(oldLogDrive);
+        assertEquals(1.0, oldLogDrive.yawRateRadPerSec(), EPS);
+        oldLog.table.put("Connected", false);
+        straightLoop(oldLogDrive);
+        assertEquals(3.0, oldLogDrive.yawRateRadPerSec(), 1e-3);
+
+        LogGyroIO newLog = new LogGyroIO();
+        SwerveDrive newLogDrive = replayDrive(newLog);
+        GyroIOInputsAutoLogged recorded = new GyroIOInputsAutoLogged();
+        recorded.connected = true;
+        recorded.yawVelocityRadPerSec = 1.0;
+        recorded.yawVelocityValid = false;
+        recorded.toLog(newLog.table);
+        straightLoop(newLogDrive);
+        assertEquals(3.0, newLogDrive.yawRateRadPerSec(), 1e-3);
+        recorded.yawVelocityValid = true;
+        recorded.toLog(newLog.table);
+        straightLoop(newLogDrive);
+        assertEquals(1.0, newLogDrive.yawRateRadPerSec(), EPS);
+    }
+
+    private SwerveDrive replayDrive(GyroIO log) {
+        return new SwerveDrive(config(), log, modules[0], modules[1], modules[2], modules[3]);
+    }
+
+    /** Fills the drive's own inputs from a log table, as AdvantageKit does in replay. */
+    private static final class LogGyroIO implements GyroIO {
+        final LogTable table = new LogTable(0);
+
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            ((GyroIOInputsAutoLogged) inputs).fromLog(table);
+        }
+    }
+
+    /** A dead gyro sends no samples, so heading comes from the wheels even before the debounce ends. */
+    @Test
+    void missingGyroSamplesFallBackToWheelsWhileStillConnected() {
+        flush();
+        gyro.yawPositions = new Rotation2d[] {};
+        spinInPlace(0.2);
+        assertFalse(drive.isGyroYawFromGyro());
+        assertEquals(0.2, drive.getGyroRotation().getRadians(), 1e-3);
+        assertEquals(0.2, drive.getRotation().getRadians(), 1e-3);
+    }
+
+    /** Logs from before the IO dropped stale samples hold them with connected false: not used. */
+    @Test
+    void staleSamplesAreIgnoredWhileDisconnected() {
+        flush();
+        gyro.connected = false;
+        gyro.yawPositions = new Rotation2d[] {new Rotation2d(1.0), new Rotation2d(1.0)};
+        spinInPlace(0.2);
+        assertEquals(0.2, drive.getRotation().getRadians(), 1e-3);
+    }
+
+    /** Two samples in which the wheels turn the robot CCW by {@code theta} radians. */
+    private void spinInPlace(double theta) {
+        double d = Math.hypot(0.3, 0.3) * theta;
+        double[] tangentDegrees = {135, 45, -135, -45};
+        for (int i = 0; i < 4; i++) {
+            modules[i].drive(base, d, clock, clock + 0.01, Rotation2d.fromDegrees(tangentDegrees[i]));
+        }
+        drive.periodic();
+        base += d;
+        clock += 0.02;
+    }
+
+    /** One loop of one sample, the wheels rolling straight. */
+    private void straightLoop(SwerveDrive target) {
+        base += 0.02;
+        clock += 0.02;
+        for (FakeModuleIO m : modules) {
+            m.flush(base, clock);
+        }
+        target.periodic();
+    }
+
+    /** The shared summary's disconnect counts, as JSON. */
+    private static String canDisconnects() {
+        String json = MatchSummary.shared().toJson();
+        int start = json.indexOf("\"canDisconnects\":");
+        return json.substring(start, json.indexOf('}', start));
+    }
+
+    /** Stand-in for the Pigeon: good yaw samples, and a status that can be late for a loop. */
+    private static final class LateFrameGyroIO implements GyroIO {
+        private final GyroStatusFilter filter = new GyroStatusFilter();
+        private final Queue<Double> timestamps = new ArrayDeque<>();
+        private final Queue<Double> yaws = new ArrayDeque<>();
+        boolean allOk = true;
+        boolean diagnosticsConnected = false;
+        double yawDegrees = 0.0;
+        double yawRateRadPerSec = 0.0;
+
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            timestamps.add(0.0);
+            yaws.add(yawDegrees);
+            filter.update(inputs, allOk, true, allOk, timestamps, yaws);
+            inputs.yawVelocityRadPerSec = yawRateRadPerSec;
+            inputs.diagnosticsConnected = diagnosticsConnected;
+        }
     }
 
     @Test
