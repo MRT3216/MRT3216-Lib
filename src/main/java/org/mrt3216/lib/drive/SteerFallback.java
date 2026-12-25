@@ -36,11 +36,16 @@ package org.mrt3216.lib.drive;
  * freely, whatever the CANcoder says; one that rebooted must send a message after that. When only its
  * own encoder or its fault cannot be read, a good CANcoder must agree with the motor. Once the motor
  * steers by its own encoder, it is that encoder alone, so it must be heard in every loop. After a
- * silence, or a step that does not fit its speed, the wheel then waits a moment longer: the motor may
- * have rebooted and count from somewhere else, and the report of that can still be on its way.
+ * silence, or a step over a stalled robot loop that does not fit its speed, the wheel then waits a moment
+ * longer: the motor may have rebooted and count from somewhere else, and the report of that can still be
+ * on its way.
  *
  * <p>Known limit: a made-up angle within 18 degrees of the real one is not seen by itself. The wheel
  * then steers that far off until the fault or the idle motor gives it away.
+ *
+ * <p>Known limit: a motor that reboots on its own encoder, and reports that more than a quarter second
+ * after its first new angle, drives its wheel by a wrong angle until the report. A reboot without 0.1 s of
+ * silence is only seen by its report.
  *
  * <p>Pure: no clock or hardware, so it is unit tested. {@link ModuleIOTalonFX} feeds it and does what
  * it asks. Angles are in module rotations and count on past one turn.
@@ -148,6 +153,12 @@ final class SteerFallback {
     /** Angles farther apart than this (18 degrees) differ. Well above gear play. */
     static final double TOLERANCE = 0.05;
 
+    /**
+     * After a robot loop longer than this a reboot may have gone by unseen, so the motor's step is checked.
+     * Never at other times: with messages missing while it steers hard, good steps don't fit their speed.
+     */
+    static final double STALL_SECS = 0.1;
+
     /** The report of a reboot has this long to come after the first message with the new count. */
     static final double REPORT_SECS = 0.25;
 
@@ -176,6 +187,7 @@ final class SteerFallback {
 
     private Mode mode = Mode.CANCODER;
     private double offset = Double.NaN; // angle minus the motor's own encoder; NaN = not known
+    private int countStart = 0;
     private double candidate = Double.NaN;
     private double candidateSince;
     private double deadSince = Double.NaN;
@@ -205,10 +217,12 @@ final class SteerFallback {
         if (!r.readable()) {
             maybeRebootedAt = now;
         } else {
+            // A reboot takes longer than this, so between two loops closer together there was none
+            boolean stalled = dt > STALL_SECS;
             double step = r.rotor() - lastRotor;
             double least = Math.min(r.velocity(), lastVelocity) * dt - TOLERANCE;
             double most = Math.max(r.velocity(), lastVelocity) * dt + TOLERANCE;
-            if (step < least || step > most) {
+            if (stalled && (step < least || step > most)) {
                 maybeRebootedAt = now;
             }
             lastRotor = r.rotor();
@@ -216,7 +230,7 @@ final class SteerFallback {
         }
         if (r.motorReset()) {
             // Its own encoder restarted from somewhere else.
-            offset = Double.NaN;
+            forgetOffset();
             candidate = Double.NaN;
             lastBeforeReset = r.positionTime();
             if (mode == Mode.TO_MOTOR && Double.isNaN(settleBy)) {
@@ -251,7 +265,7 @@ final class SteerFallback {
                         mode = Mode.MOTOR;
                     } else if (now > settleBy) {
                         mode = Mode.NO_ANGLE;
-                        offset = Double.NaN;
+                        forgetOffset();
                     }
                 }
             }
@@ -305,6 +319,7 @@ final class SteerFallback {
             candidateSince = now;
         } else if (now - candidateSince >= LEARN_SECS) {
             // First time, or the motor took its angle from the CANcoder again, which confirms it.
+            forgetOffset();
             offset = difference;
             candidate = Double.NaN;
             known = true;
@@ -366,16 +381,30 @@ final class SteerFallback {
             settleBy = now + CONFIRM_SECS;
             if (!worked || resetWhileChanging) {
                 mode = Mode.NO_ANGLE;
-                offset = Double.NaN;
+                forgetOffset();
             }
         } else if (mode == Mode.TO_CANCODER) {
             goodSince = Double.NaN;
             // The motor's next message or two can still hold the angle of its own encoder
             settleBy = now + SETTLE_SECS;
             mode = worked ? Mode.TO_CANCODER : Mode.NO_ANGLE;
-            offset = Double.NaN;
+            forgetOffset();
             candidate = Double.NaN;
         }
+    }
+
+    /** The motor counts its angle from a new start, maybe other whole turns, so the difference changed. */
+    private void forgetOffset() {
+        offset = Double.NaN;
+        countStart++;
+    }
+
+    /**
+     * Which start the motor counts its angle from: another number after a reboot or a change of encoder.
+     * Whole turns between two angles are turns of the wheel only while this stays the same.
+     */
+    int countStart() {
+        return countStart;
     }
 
     /** The module angle for a reading of the motor's own encoder; NaN when it is not known. */

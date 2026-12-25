@@ -877,9 +877,12 @@ class SteerFallbackTest {
         }
     }
 
-    /** On its own encoder: the count that starts anew can be heard some loops before the reboot's report. */
+    /**
+     * On its own encoder: a motor can reboot unseen while the robot loop stalls, and its new count can be
+     * heard some loops before the reboot's report.
+     */
     @Test
-    void anImpossibleStepOfItsOwnEncoderWaitsForTheReportOfAReboot() {
+    void anImpossibleStepOverAStalledLoopWaitsForTheReportOfAReboot() {
         for (int late = 0; late <= 10; late++) {
             fallback = new SteerFallback();
             encoder = true;
@@ -887,6 +890,7 @@ class SteerFallbackTest {
             position = angle = 0.4;
             onMotorEncoder();
             double real = angle;
+            now += 0.1;
             angle -= 0.1; // what the motor's own encoder says from now on
             position = angle - OFFSET;
             for (int i = 0; i < late; i++) {
@@ -915,6 +919,14 @@ class SteerFallbackTest {
         quiet(0.26);
         assertFalse(fallback.isSteeringLost());
 
+        // Messages missing while it steers hard: the step does not fit the speed, and costs nothing
+        for (double step : new double[] {0.12, -0.12, 0.2}) {
+            angle += step;
+            position = angle - OFFSET;
+            loop();
+            assertFalse(fallback.isSteeringLost(), "a step of " + step);
+        }
+
         // As fast as it can turn, speeding up and braking, is no jump
         for (double speed : new double[] {2.0, 8.0, 8.0, 3.0, 0.0, -8.0, 0.0}) {
             angle += (velocity + speed) / 2.0 * LOOP;
@@ -923,6 +935,39 @@ class SteerFallbackTest {
             loop();
             assertFalse(fallback.isSteeringLost(), speed + " turns a second");
         }
+    }
+
+    /** Whole turns are not turns of the wheel when the motor starts to count anew, and only then. */
+    @Test
+    void theCountStartsAnewWithARebootAndOnTheCancoder() {
+        quiet(0.5);
+        int start = fallback.countStart();
+        answering = checks = false;
+        quiet(0.5);
+        answering = checks = true;
+        onMotorEncoder();
+        assertEquals(start, fallback.countStart(), "a silence, or its own encoder: it counts on");
+
+        encoder = true;
+        disabled = true;
+        secondsUntil(Action.USE_CANCODER);
+        fallback.finished(now, true, now);
+        position = angle;
+        quiet(0.5);
+        int back = fallback.countStart();
+        assertTrue(back != start, "it takes its angle from the CANcoder again");
+
+        reset = true;
+        loop();
+        reset = false;
+        int rebooted = fallback.countStart();
+        assertTrue(rebooted != back, "a reboot");
+        quiet(0.5);
+
+        position = angle + 3.0; // the same angle, counted from elsewhere, and never reported
+        quiet(0.5);
+        assertTrue(rebooted != fallback.countStart(), "another difference from its own encoder");
+        assertFalse(fallback.isSteeringLost());
     }
 
     /**
@@ -1181,9 +1226,12 @@ class SteerFallbackTest {
                 boolean rebootKind =
                         event == Event.MOTOR_REBOOTS || event == Event.MOTOR_REBOOTS_AND_IS_SILENT;
                 boolean reboots = rebootKind && i == 0;
-                boolean reported = rebootKind && i == reportLate;
+                // It starts up in silence. Then its new count can be heard before the report of the reboot.
+                boolean startsUp = rebootKind && reportLate > 0 && i < 5;
+                boolean reported = rebootKind && i == (reportLate > 0 ? 5 + reportLate : 0);
                 boolean answers =
                         event != Event.MOTOR_SILENT
+                                && !startsUp
                                 && !(event == Event.MOTOR_REBOOTS_AND_IS_SILENT && i > 0 && i < 40);
                 if (reboots) {
                     motor.rotorZero = motor.truth; // its own encoder starts from zero

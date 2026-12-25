@@ -399,7 +399,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                 Units.rotationsToRadians(
                         uncoupledDriveRotations(
                                 drivePosition.getValueAsDouble(),
-                                loopTurns.follow(turnRotations, !inputs.turnSteeringLost)));
+                                loopTurns.follow(
+                                        turnRotations,
+                                        !inputs.turnSteeringLost,
+                                        steerFallback.countStart())));
         inputs.driveVelocityRadPerSec =
                 Units.rotationsToRadians(
                         uncoupledDriveVelocity(
@@ -449,7 +452,8 @@ public class ModuleIOTalonFX implements ModuleIO {
                                     driveRotations[i],
                                     sampleTurns.follow(
                                             turnSamples[i],
-                                            i >= inputs.odometryValid.length || inputs.odometryValid[i])));
+                                            i >= inputs.odometryValid.length || inputs.odometryValid[i],
+                                            steerFallback.countStart())));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnSamples[i]);
         }
         timestampQueue.clear();
@@ -546,24 +550,32 @@ public class ModuleIOTalonFX implements ModuleIO {
     }
 
     /**
-     * How far the module turned, for the coupling. After a dropout or a change of encoder the motor may
+     * How far the module turned, for the coupling. After a reboot or a change of encoder the motor may
      * count the same angle from another whole turn. The wheel did not turn then, so that must not look as if
-     * the drive motor had been turned with it: of each step only what is left without whole turns counts.
+     * the drive motor had been turned with it: of that one step only what is left without whole turns
+     * counts. After a silence the motor still knows every turn it was pushed, so they all count.
      */
     static final class TurnCount {
         private double last = Double.NaN;
         private double turned = 0.0;
+        private int countStart = 0;
 
         /**
          * @param rotations the module angle now
          * @param right whether that is known to be right; if not, the next right one is compared with
          *     the last right one
+         * @param countStart {@link SteerFallback#countStart}
          * @return the angle, counted on from the first right one
          */
-        double follow(double rotations, boolean right) {
+        double follow(double rotations, boolean right, int countStart) {
             if (right) {
-                turned = Double.isNaN(last) ? rotations : turned + Math.IEEEremainder(rotations - last, 1.0);
+                double step = rotations - last;
+                if (countStart != this.countStart) {
+                    step = Math.IEEEremainder(step, 1.0);
+                }
+                turned = Double.isNaN(last) ? rotations : turned + step;
                 last = rotations;
+                this.countStart = countStart;
             }
             return turned;
         }

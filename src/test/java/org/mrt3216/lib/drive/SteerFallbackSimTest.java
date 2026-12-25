@@ -450,9 +450,9 @@ class SteerFallbackSimTest {
         double tookSecs = System.nanoTime() / 1e9 - silentAt;
         // Long before Module's own check, half a second after Phoenix no longer calls the message OK
         assertTrue(tookSecs < 0.12 + 2 * rig.longestLoopSecs, "after " + tookSecs);
-        rig.pushedPerSec = 2.0;
+        rig.pushedPerSec = 2.0; // more than a whole turn
         rig.goodSamplesWhileLost = 0;
-        rig.run(0.05);
+        rig.run(0.6);
         rig.pushedPerSec = 0.0;
         rig.run(0.3);
         assertTrue(rig.seen.turnSteeringLost);
