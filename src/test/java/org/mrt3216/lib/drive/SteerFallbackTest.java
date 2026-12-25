@@ -235,11 +235,11 @@ class SteerFallbackTest {
     @Test
     void twoShortGlitchesDoNotAddUpToANewAngle() {
         quiet(0.5);
-        position = 0.0;
+        encoderSays = position = 0.0; // both, or it would teach nothing anyway
         quiet(0.1);
-        position = angle;
+        encoderSays = position = angle;
         quiet(0.4);
-        position = 0.0;
+        encoderSays = position = 0.0; // both, or it would teach nothing anyway
         quiet(0.04);
         assertFalse(fallback.isOdometryTrusted());
         assertEquals(angle, fallback.angleFrom(angle - OFFSET), 1e-9);
@@ -319,6 +319,8 @@ class SteerFallbackTest {
     void gearPlayIsFollowedSlowly() {
         quiet(0.5);
         encoderSays = position = angle + 0.02;
+        loop();
+        assertEquals(angle, fallback.angleFrom(angle - OFFSET), 0.001, "one reading hardly counts");
         quiet(5.0);
         assertEquals(position, fallback.angleFrom(angle - OFFSET), 0.001);
     }
