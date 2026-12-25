@@ -153,9 +153,10 @@ class DriveCharacterizationTest {
         SwerveDrive drive = newDrive(gyro, wheels);
         Command radius = DriveCommands.wheelRadiusCharacterization(drive);
         double baseRadius = drive.getConfig().driveBaseRadiusMeters();
-        // Per loop: the gyro turns 0.15 rad and each wheel turns enough for a 0.05 m wheel.
-        double gyroStep = 0.15;
+        // Per loop: the gyro turns 0.2 rad and each wheel turns enough for a 0.05 m wheel.
+        double gyroStep = 0.2;
         double wheelStep = gyroStep * baseRadius / 0.05;
+        wheels.anglesDegrees = new double[] {135, 45, -135, -45}; // so they report the turn too
 
         schedule(radius);
         step(1.1);
@@ -303,10 +304,10 @@ class DriveCharacterizationTest {
         return new SwerveDrive(
                 config(),
                 gyro,
-                new FakeModuleIO(wheels),
-                new FakeModuleIO(wheels),
-                new FakeModuleIO(wheels),
-                new FakeModuleIO(wheels));
+                new FakeModuleIO(wheels, 0),
+                new FakeModuleIO(wheels, 1),
+                new FakeModuleIO(wheels, 2),
+                new FakeModuleIO(wheels, 3));
     }
 
     /** A gyro whose yaw and connection the test sets; one odometry sample per loop. */
@@ -327,14 +328,17 @@ class DriveCharacterizationTest {
     /** Drive position shared by the four fake modules (all wheels turn together). */
     private static final class Wheels {
         double positionRad = 0.0;
+        double[] anglesDegrees = {0, 0, 0, 0};
     }
 
-    /** A module at zero degrees whose drive position the test sets; one odometry sample per loop. */
+    /** A module whose angle and drive position the test sets; one odometry sample per loop. */
     private static final class FakeModuleIO implements ModuleIO {
         private final Wheels wheels;
+        private final int index;
 
-        FakeModuleIO(Wheels wheels) {
+        FakeModuleIO(Wheels wheels, int index) {
             this.wheels = wheels;
+            this.index = index;
         }
 
         @Override
@@ -343,10 +347,10 @@ class DriveCharacterizationTest {
             inputs.turnConnected = true;
             inputs.turnEncoderConnected = true;
             inputs.drivePositionRad = wheels.positionRad;
-            inputs.turnPosition = Rotation2d.ZERO;
+            inputs.turnPosition = Rotation2d.fromDegrees(wheels.anglesDegrees[index]);
             inputs.odometryTimestamps = new double[] {Timer.getTimestamp()};
             inputs.odometryDrivePositionsRad = new double[] {wheels.positionRad};
-            inputs.odometryTurnPositions = new Rotation2d[] {Rotation2d.ZERO};
+            inputs.odometryTurnPositions = new Rotation2d[] {inputs.turnPosition};
         }
     }
 

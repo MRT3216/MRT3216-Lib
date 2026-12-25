@@ -60,13 +60,13 @@ final class GyroHeading {
     private int linedUpLoopsLeft = 0;
 
     private boolean everRead = false;
-    /** From the first loop without the gyro until its yaw is used again. */
+    /** From the first loop without the gyro, or with a report, until its yaw is used again. */
     private boolean outage = false;
-    /** Whether the gyro answered in the loop before this one, without a reboot since. */
-    private boolean settled = false;
-
     private boolean useGyro = false;
-    /** Whether a gyro that returns stays lined up with the wheels' heading. */
+    /**
+     * Whether a gyro that returns or jumps stays lined up with the wheels' heading. Stays on for the
+     * half second after it returned, in case it goes on with its old yaw at first.
+     */
     private boolean keepHeading = false;
 
     private boolean rebooted = false;
@@ -81,28 +81,19 @@ final class GyroHeading {
         if (resetOccurred) {
             rebooted = true;
             keepHeading = true;
-            outage = true;
-            settled = false; // this loop's first samples can still be from before the reboot
-        } else if (linedUpLoopsLeft > 0) {
-            linedUpLoopsLeft--; // running out changes nothing by itself: see sample
         }
-
-        if (!available) {
-            outage = true;
-            settled = false;
-            useGyro = false;
-        } else {
-            // In the loop in which it returns, the first samples can still be its last yaw from
-            // before the outage, so that loop stays on the wheels.
-            useGyro = !outage || settled;
-            settled = true;
+        outage |= resetOccurred || !available;
+        useGyro = available;
+        if (linedUpLoopsLeft > 0) {
+            linedUpLoopsLeft--; // running out changes nothing by itself: see sample
         }
     }
 
     /**
      * Takes one odometry sample.
      *
-     * @param yaw the gyro's yaw, or null when it has none for this sample
+     * @param yaw the gyro's yaw, or null when it has none for this sample, or one that it sent before it
+     *     last dropped out or reported a reboot
      * @param wheelChangeRad how far the wheels say the robot turned since the last sample, radians
      * @return the heading at this sample
      */
@@ -117,6 +108,7 @@ final class GyroHeading {
             // the heading never moves while the gyro is gone. After an outage the count starts over.
             heading = heading.minus(linedUp);
             linedUp = Rotation2d.ZERO;
+            keepHeading = false;
             fromWheels = heading.plus(new Rotation2d(wheelChangeRad));
         }
         Rotation2d disagreement = fromWheels.minus(yaw.plus(offset).plus(linedUp));
@@ -128,7 +120,6 @@ final class GyroHeading {
             if (keepHeading || !everRead) {
                 stayLinedUp();
             }
-            keepHeading = false;
         }
         everRead = true;
         heading = yaw.plus(offset).plus(linedUp);

@@ -72,7 +72,7 @@ class GyroIOPigeon2Test {
             awaitAnswer(pigeon);
             GyroIOPigeon2 io =
                     new GyroIOPigeon2(config(bus), pigeon, new PhoenixOdometryThread(), () -> reset[0]);
-            assertEquals(RATE_HZ, yawRateHz(pigeon), 1.0, "set at boot");
+            assertRunningRates(pigeon);
             GyroIOInputs inputs = new GyroIOInputs();
             setEnabled(false);
             forgetRates(pigeon);
@@ -91,7 +91,7 @@ class GyroIOPigeon2Test {
             setEnabled(false);
             io.updateInputs(inputs);
             assertFalse(inputs.resetOccurred);
-            assertEquals(RATE_HZ, yawRateHz(pigeon), 1.0);
+            assertRunningRates(pigeon);
 
             forgetRates(pigeon);
             io.updateInputs(inputs);
@@ -111,6 +111,16 @@ class GyroIOPigeon2Test {
 
     private static double yawRateHz(Pigeon2 pigeon) {
         return pigeon.getYaw(false).getAppliedUpdateFrequency();
+    }
+
+    /** The yaw for odometry, everything else at least once per loop. */
+    private static void assertRunningRates(Pigeon2 pigeon) {
+        assertEquals(RATE_HZ, yawRateHz(pigeon), 1.0);
+        for (BaseStatusSignal signal : signalsOf(pigeon)) {
+            assertTrue(
+                    signal.getAppliedUpdateFrequency() >= 49.0,
+                    signal.getName() + " at " + signal.getAppliedUpdateFrequency());
+        }
     }
 
     private static void setEnabled(boolean enabled) {
@@ -243,7 +253,14 @@ class GyroIOPigeon2Test {
      * highest rate asked of it, and one call for all of them leaves it running.
      */
     static void setRates(Pigeon2 pigeon, double hz) {
-        BaseStatusSignal[] signals = {
+        for (BaseStatusSignal signal : signalsOf(pigeon)) {
+            StatusCode status = signal.setUpdateFrequency(hz, CALL_TIMEOUT_SECS);
+            assertTrue(status.isOK(), signal.getName() + " rate: " + status);
+        }
+    }
+
+    private static BaseStatusSignal[] signalsOf(Pigeon2 pigeon) {
+        return new BaseStatusSignal[] {
             pigeon.getYaw(false),
             pigeon.getAngularVelocityZWorld(false),
             pigeon.getPitch(false),
@@ -255,10 +272,6 @@ class GyroIOPigeon2Test {
             pigeon.getGravityVectorY(false),
             pigeon.getGravityVectorZ(false)
         };
-        for (BaseStatusSignal signal : signals) {
-            StatusCode status = signal.setUpdateFrequency(hz, CALL_TIMEOUT_SECS);
-            assertTrue(status.isOK(), signal.getName() + " rate: " + status);
-        }
     }
 
     /** The simulated CAN bus starts with the first device, and can take a while on a slow machine. */

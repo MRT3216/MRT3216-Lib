@@ -330,8 +330,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             }
             odometryHeld |= odometryGuard.isHolding();
 
-            Rotation2d yaw =
-                    i < gyroInputs.odometryYawPositions.length ? gyroInputs.odometryYawPositions[i] : null;
+            Rotation2d yaw = newYawSample(i);
             yawFromWheelsThisLoop |= !gyroHeading.usesGyro(yaw);
             Rotation2d heading = gyroHeading.sample(yaw, odometryGuard.headingChangeRad());
 
@@ -596,6 +595,15 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** Estimated robot heading. */
     public Rotation2d getRotation() {
         return getPose().getRotation();
+    }
+
+    /** The gyro's yaw at this odometry sample, or null when it has none that says anything now. */
+    private Rotation2d newYawSample(int i) {
+        boolean[] isNew = gyroInputs.odometryYawIsNew;
+        if (i >= gyroInputs.odometryYawPositions.length || (i < isNew.length && !isNew[i])) {
+            return null;
+        }
+        return gyroInputs.odometryYawPositions[i];
     }
 
     /** Resets the estimated pose. */

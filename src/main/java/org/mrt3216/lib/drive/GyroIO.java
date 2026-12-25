@@ -39,6 +39,12 @@ public interface GyroIO {
         /** Yaw samples for odometry: empty when the yaw is stale, even if still {@link #connected}. */
         public double[] odometryYawTimestamps = new double[] {};
         public Rotation2d[] odometryYawPositions = new Rotation2d[] {};
+        /**
+         * For each yaw sample, whether the gyro sent it after its last dropout and its last reported
+         * reboot. One that it sent before can still be queued after, and says nothing about now. Empty
+         * in logs from before this field, and from a gyro that cannot tell: then all of them count.
+         */
+        public boolean[] odometryYawIsNew = new boolean[] {};
         /** True when the collision readings below are fresh and valid. */
         public boolean collisionSignalsValid = false;
         /** Acceleration in g, robot frame (X forward, Y left, Z up), gravity included. */
