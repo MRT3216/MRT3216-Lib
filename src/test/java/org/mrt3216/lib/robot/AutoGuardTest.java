@@ -89,6 +89,13 @@ class AutoGuardTest {
         now += 31.0;
         assertEquals(MAY_RUN, enable(false, "Q12", RED, false));
         assertEquals(MAY_RUN, enable(false, "Q12", RED, false));
+
+        // A match without a number, then practice in the pit: the next match is another one.
+        guard.teleopStarted();
+        assertEquals(MAY_RUN, enable(true, "", RED, false));
+        now += 31.0;
+        assertEquals(MAY_RUN, enable(false, "", RED, false));
+        assertEquals(MAY_RUN, enable(true, "Q14", RED, false));
     }
 
     /** The Driver Station enables the robot again before it says that the field is back. */
