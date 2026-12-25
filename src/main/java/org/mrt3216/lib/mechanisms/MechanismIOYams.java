@@ -43,6 +43,7 @@ public class MechanismIOYams implements MechanismIO {
 
     /** Where a TalonFX without an external encoder says the mechanism is; empty for any other motor. */
     private final Optional<TalonPosition> talonPosition;
+    private final Optional<ExternalPosition> externalPosition;
 
     private boolean resetBaselineTaken = false;
     private double confirmedResetRotations = Double.NaN;
@@ -69,12 +70,14 @@ public class MechanismIOYams implements MechanismIO {
     }
 
     private MechanismIOYams(SmartMechanism mechanism, Optional<TalonFX> talon) {
-        Optional<DoubleSupplier> encoderTime = talon.flatMap(motor -> externalEncoderTime(mechanism, motor));
+        Optional<ExternalPosition> external = talon.flatMap(motor -> externalPosition(mechanism, motor));
         Optional<TalonPosition> talonPosition =
-                encoderTime.isPresent() ? Optional.empty() : talon.map(TalonPosition::new);
+                external.isPresent() ? Optional.empty() : talon.map(TalonPosition::new);
         DoubleSupplier positionTime =
-                encoderTime.orElse(
-                        () -> talonPosition.map(TalonPosition::time).orElse(Double.NaN));
+                () ->
+                        external.map(ExternalPosition::vouchedTime)
+                                .or(() -> talonPosition.map(TalonPosition::time))
+                                .orElse(Double.NaN);
         this(
                 mechanism,
                 () -> talon.map(TalonFX::isConnected).orElse(true),
@@ -83,7 +86,8 @@ public class MechanismIOYams implements MechanismIO {
                 rotations -> talon.map(motor -> tookIt(motor.setPosition(rotations))).orElse(false),
                 positionTime,
                 talon.isPresent(),
-                talonPosition);
+                talonPosition,
+                external);
     }
 
     /**
@@ -105,7 +109,7 @@ public class MechanismIOYams implements MechanismIO {
             DoublePredicate writePosition,
             DoubleSupplier positionTime) {
         this(
-                mechanism, connected, resetOccurred, writePosition, positionTime, false, Optional.empty());
+                mechanism, connected, resetOccurred, writePosition, positionTime, false);
     }
 
     MechanismIOYams(
@@ -122,6 +126,7 @@ public class MechanismIOYams implements MechanismIO {
                 writePosition,
                 positionTime,
                 positionTimed,
+                Optional.empty(),
                 Optional.empty());
     }
 
@@ -132,7 +137,8 @@ public class MechanismIOYams implements MechanismIO {
             DoublePredicate writePosition,
             DoubleSupplier positionTime,
             boolean positionTimed,
-            Optional<TalonPosition> talonPosition) {
+            Optional<TalonPosition> talonPosition,
+            Optional<ExternalPosition> externalPosition) {
         this.mechanism = mechanism;
         this.motor = mechanism.getMotorController();
         this.connected = connected;
@@ -141,6 +147,7 @@ public class MechanismIOYams implements MechanismIO {
         this.positionTime = positionTime;
         this.positionTimed = positionTimed;
         this.talonPosition = talonPosition;
+        this.externalPosition = externalPosition;
     }
 
     /** Phoenix waits for the motor's answer; no answer in time is an error too. */
@@ -184,24 +191,35 @@ public class MechanismIOYams implements MechanismIO {
         }
     }
 
-    /**
-     * When the external encoder that YAMS reads the position from last sent it. Empty when YAMS reads
-     * the motor's own position.
-     */
-    private static Optional<DoubleSupplier> externalEncoderTime(
-            SmartMechanism mechanism, TalonFX talon) {
+    /** Empty when YAMS reads the motor's own position. */
+    private static Optional<ExternalPosition> externalPosition(SmartMechanism mechanism, TalonFX talon) {
         var config = mechanism.getMotorController().getConfig();
         if (!config.getUseExternalFeedback() || config.getExternalEncoder().isEmpty()) {
             return Optional.empty();
         }
-        Optional<StatusSignal<Angle>> position =
-                externalPosition(mechanism.getMotorController(), config.getExternalEncoder().get());
-        // A CANcoder with its magnet out of range, or a CANdi with nothing plugged in, still answers and
-        // sends its last position over and over. The motor knows: "the remote sensor disappears from the
-        // CAN bus or indicates its data is no longer valid" (CTRE). Phoenix does not simulate an
-        // unplugged CANdi, so only the CANcoder's case is tested.
-        SensorFault fault = new SensorFault(talon);
-        return Optional.of(() -> fault.vouchFor(timeOf(position)));
+        return Optional.of(
+                new ExternalPosition(
+                        externalPosition(mechanism.getMotorController(), config.getExternalEncoder().get()),
+                        new SensorFault(talon)));
+    }
+
+    /**
+     * When the external encoder that YAMS reads the position from last sent it.
+     *
+     * <p>A CANcoder with its magnet out of range, or a CANdi with nothing plugged in, still answers and
+     * sends its last position over and over. The motor knows: "the remote sensor disappears from the CAN
+     * bus or indicates its data is no longer valid" (CTRE). Phoenix does not simulate an unplugged
+     * CANdi, so only the CANcoder's case is tested.
+     */
+    private record ExternalPosition(Optional<StatusSignal<Angle>> signal, SensorFault fault) {
+        double time() {
+            return timeOf(signal);
+        }
+
+        /** The same, but NaN unless the motor newly says that the data can be trusted. */
+        double vouchedTime() {
+            return fault.vouchFor(time());
+        }
     }
 
     /** The motor's word on whether the data of its external encoder is worth anything. */
@@ -300,6 +318,17 @@ public class MechanismIOYams implements MechanismIO {
         return true;
     }
 
+    /** No position that is there by now counts as new later, also if the motor did not vouch for it. */
+    private void useUpNewestPosition() {
+        double time =
+                externalPosition.isPresent()
+                        ? externalPosition.get().time()
+                        : talonPosition.isPresent() ? Double.NaN : positionTime.getAsDouble();
+        if (Double.isFinite(time) && time > newestPositionTime) { // not before the first one
+            newestPositionTime = time;
+        }
+    }
+
     private static Optional<TalonFX> talonFX(SmartMechanism mechanism) {
         return mechanism.getMotorController().getMotorController() instanceof TalonFX talon
                 ? Optional.of(talon)
@@ -319,6 +348,10 @@ public class MechanismIOYams implements MechanismIO {
         positionTimed |= !Double.isNaN(newestPositionTime);
         inputs.positionTimed = positionTimed;
         MotorInputs.update(inputs, motor, reset);
+        // YAMS reads the position for itself, so one that arrived since the time was read can be in the
+        // inputs already. It must not count again in the next loop.
+        useUpNewestPosition();
+        inputs.externalEncoder = externalPosition.isPresent();
         talonPosition.ifPresent(position -> position.read(inputs));
         inputs.connected = connected.getAsBoolean();
     }
@@ -362,6 +395,7 @@ public class MechanismIOYams implements MechanismIO {
             confirmedResetRotations = rotations;
         }
         sawNewPosition(); // what is there already is not an answer to this reset
+        useUpNewestPosition();
     }
 
     @Override

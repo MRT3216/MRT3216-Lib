@@ -104,6 +104,8 @@ class BenchMechanismTest {
         boolean fresh = true;
         /** Whether the IO can tell. */
         boolean timed = true;
+        boolean externalEncoder = false;
+        int stops = 0;
         double confirmedReset = Double.NaN;
         /** What the motor says its position is; NaN for where the sim is. */
         double reads = Double.NaN;
@@ -124,6 +126,7 @@ class BenchMechanismTest {
             inputs.confirmedResetRotations = confirmedReset;
             inputs.positionFresh = fresh;
             inputs.positionTimed = timed;
+            inputs.externalEncoder = externalEncoder;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
         }
@@ -145,6 +148,7 @@ class BenchMechanismTest {
 
         @Override
         public void stop() {
+            stops++;
             sim.stop();
         }
 
@@ -1304,6 +1308,31 @@ class BenchMechanismTest {
         assertTrue(goTo.isFinished());
     }
 
+    /** Until the motor notices, a dead encoder repeats its last position, each time as a new one. */
+    @Test
+    void anExternalEncoderNeedsMoreReadingsAtTheGoal() {
+        for (int readings = 1; readings <= BenchMechanism.EXTERNAL_GOAL_FRESH_READINGS; readings++) {
+            SpyIO io = new SpyIO();
+            io.externalEncoder = true;
+            BenchMechanism mechanism = simMechanism(io);
+            Command goTo = mechanism.goToCommand(2.0);
+            io.reads = 1.0;
+            goTo.initialize();
+            loop(mechanism, goTo);
+            io.reads = 2.0;
+            for (int i = 1; i <= readings; i++) {
+                assertFalse(goTo.isFinished());
+                loop(mechanism, goTo);
+            }
+            io.fresh = false; // now the motor has noticed
+            for (int i = 0; i < 10 && readings < 5; i++) {
+                loop(mechanism, goTo);
+                assertFalse(goTo.isFinished(), readings + " readings are not enough");
+            }
+            assertEquals(readings == 5, goTo.isFinished(), "0.1 s of them is");
+        }
+    }
+
     private static final String NO_POSITION =
             "Test/Bench motor answers but its position is not updating."
                     + " Check its encoder. No goal counts as reached.";
@@ -1318,6 +1347,7 @@ class BenchMechanismTest {
         BenchMechanism mechanism = simMechanism(io);
         driveToAndFinish(mechanism, 2.0);
         assertTrue(mechanism.atSetpoint());
+        int stopsBefore = io.stops;
 
         io.reads = mechanism.getPositionRotations(); // the last one stays
         io.fresh = false;
@@ -1329,6 +1359,7 @@ class BenchMechanismTest {
         mechanism.periodic();
         assertTrue(isAlertOn(NO_POSITION));
         assertEquals(2.0, io.lastSetpointRotations, "still held by the motor");
+        assertEquals(stopsBefore, io.stops, "and never told to stop");
 
         io.connected = false;
         mechanism.periodic();

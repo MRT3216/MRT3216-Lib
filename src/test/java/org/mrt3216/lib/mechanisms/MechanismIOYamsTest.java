@@ -531,6 +531,139 @@ class MechanismIOYamsTest {
         assertEquals(2.0, inputs.positionRotations, 0.005);
     }
 
+    /** YAMS reads the position a little later than its time is read; {@code meanwhile} runs in between. */
+    private static SmartMechanism slowlyRead(int canId, CANcoder encoder, Runnable meanwhile) {
+        var config =
+                new SmartMotorControllerConfig(new SubsystemBase() {})
+                        .withGearing(10.0)
+                        .withExternalEncoder(encoder)
+                        .withUseExternalFeedbackEncoder(true);
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
+        return new BareMechanism(
+                new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
+                    @Override
+                    public Angle getMechanismPosition() {
+                        meanwhile.run();
+                        return super.getMechanismPosition();
+                    }
+                });
+    }
+
+    /** One that lands between the time and the value is logged now. It is not new in the next loop. */
+    @Test
+    void anEncoderReadingThatArrivesInBetweenCountsOnce() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANcoder encoder = new CANcoder(58, new CANBus(""));
+        Runnable[] meanwhile = {() -> {}};
+        MechanismIOYams io = new MechanismIOYams(slowlyRead(58, encoder, () -> meanwhile[0].run()));
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        encoder.getSimState().setRawPosition(0.25);
+        for (int i = 0; i < 4; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+        }
+        assertTrue(inputs.positionFresh);
+        assertTrue(inputs.externalEncoder);
+        assertEquals(0.25, inputs.positionRotations, 0.005);
+
+        meanwhile[0] =
+                () -> {
+                    encoder.getSimState().setRawPosition(0.375);
+                    sleep(100);
+                    SimulatedMotors.setRate(encoder.getPosition(), 0.0); // that was the last one
+                    sleep(50);
+                };
+        Thread.sleep(100);
+        io.updateInputs(inputs);
+        assertTrue(inputs.positionFresh);
+        assertEquals(0.375, inputs.positionRotations, 0.005, "the later one is what is logged");
+        meanwhile[0] = () -> {};
+        Thread.sleep(50);
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh, "the same reading again");
+    }
+
+    /** A position from before a reset proves nothing about it, even if the motor vouches only later. */
+    @Test
+    void anEncoderReadingFromBeforeAResetIsNotNewAfterIt() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANcoder encoder = new CANcoder(62, new CANBus(""));
+        SmartMechanism mechanism = mechanismWithEncoder(62, encoder, true);
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        for (int i = 0; i < 4; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+        }
+        assertTrue(inputs.positionFresh);
+        SimulatedMotors.setRate(talon.getFault_RemoteSensorDataInvalid(), 0.0);
+        Thread.sleep(50);
+        io.updateInputs(inputs); // uses the motor's last word
+        SimulatedMotors.setRate(encoder.getPosition(), 100.0);
+        Thread.sleep(50);
+        SimulatedMotors.setRate(encoder.getPosition(), 0.0);
+        Thread.sleep(50);
+        io.resetPosition(0.0);
+        SimulatedMotors.setRate(encoder.getPosition(), 0.0);
+        SimulatedMotors.setRate(talon.getFault_RemoteSensorDataInvalid(), 100.0);
+        Thread.sleep(50);
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh);
+    }
+
+    @Test
+    void aMotorReadingFromBeforeAResetIsNotNewAfterIt() throws InterruptedException {
+        SmartMechanism mechanism = mechanism(18);
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        for (int i = 0; i < 3; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+        }
+        assertTrue(inputs.positionFresh);
+        assertFalse(inputs.externalEncoder);
+        Thread.sleep(100);
+        SimulatedMotors.setRate(talon.getPosition(), 0.0); // one more came, and that is all
+        Thread.sleep(50);
+        io.resetPosition(0.0);
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh);
+    }
+
+    /** The same for a time that the robot code supplies. */
+    @Test
+    void aSuppliedTimeThatMovesOnInBetweenCountsOnce() {
+        double[] time = {1.0};
+        double[] step = {0.0};
+        assertTrue(HAL.initialize());
+        SmartMechanism mechanism =
+                slowlyRead(59, new CANcoder(59, new CANBus("")), () -> time[0] += step[0]);
+        MechanismIOYams io =
+                new MechanismIOYams(mechanism, () -> true, () -> false, r -> true, () -> time[0]);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        time[0] = 2.0;
+        step[0] = 1.0;
+        io.updateInputs(inputs);
+        assertTrue(inputs.positionFresh);
+        step[0] = 0.0;
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh);
+        time[0] = 4.0;
+        io.updateInputs(inputs);
+        assertTrue(inputs.positionFresh);
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static SmartMechanism mechanismWithEncoder(int canId, Object encoder, boolean used) {
         return mechanismWithEncoder(canId, encoder, used, new TalonFXConfiguration());
     }
@@ -650,6 +783,7 @@ class MechanismIOYamsTest {
             int newSinceFineWord = 0;
             int newSincePosition = 0;
             int unplugged = 0;
+            int newWhileUnplugged = 0;
             for (int i = 0; i < sequence.length; i++) {
                 Reading kind = sequence[i];
                 String what = Arrays.toString(sequence) + " at " + i;
@@ -676,6 +810,9 @@ class MechanismIOYamsTest {
                                 kind == Reading.WORD_FAILED ? Double.NaN : word,
                                 invalid);
                 io.updateInputs(inputs);
+                newWhileUnplugged =
+                        kind != Reading.UNPLUGGED ? 0 : newWhileUnplugged + (inputs.positionFresh ? 1 : 0);
+                assertTrue(newWhileUnplugged < BenchMechanism.EXTERNAL_GOAL_FRESH_READINGS, what);
 
                 if (inputs.positionFresh) {
                     assertFalse(invalid, "the motor's last word is that it is worth nothing: " + what);

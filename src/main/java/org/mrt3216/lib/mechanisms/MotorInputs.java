@@ -76,6 +76,11 @@ public class MotorInputs {
      * says nothing about the motor.
      */
     public boolean positionTimed = false;
+    /**
+     * Whether the position is that of an encoder outside the motor (CANcoder, CANdi). It can go on
+     * sending an old position until the motor notices that its data is worth nothing.
+     */
+    public boolean externalEncoder = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.

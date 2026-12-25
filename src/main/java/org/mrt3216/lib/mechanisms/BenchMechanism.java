@@ -87,6 +87,14 @@ public class BenchMechanism extends SubsystemBase {
      */
     static final int GOAL_FRESH_READINGS = 2;
 
+    /**
+     * The same with an external encoder: about 0.1 s. When it fails it can repeat its last position,
+     * each one new, until the motor reports that. That took up to 16 ms in Phoenix's simulation; no
+     * one has timed a real motor. A motor that needs longer than this can still end a go-to command
+     * on an old position: nothing here can know better than the motor.
+     */
+    static final int EXTERNAL_GOAL_FRESH_READINGS = 5;
+
     /** Loops without an answer (0.5 s at 20 ms) before the alert: rides out a short CAN hiccup. */
     static final int DISCONNECTED_ALERT_LOOPS = 25;
 
@@ -202,9 +210,11 @@ public class BenchMechanism extends SubsystemBase {
                 inputs.connected
                         && inputs.positionTimed
                         && stalePositionLoops >= DISCONNECTED_ALERT_LOOPS);
+        int readingsNeeded =
+                inputs.externalEncoder ? EXTERNAL_GOAL_FRESH_READINGS : GOAL_FRESH_READINGS;
         boolean positionIsCurrent =
                 !inputs.positionTimed
-                        || (goalFreshReadings >= GOAL_FRESH_READINGS && stalePositionLoops < GOAL_STALE_LOOPS);
+                        || (goalFreshReadings >= readingsNeeded && stalePositionLoops < GOAL_STALE_LOOPS);
         atSetpoint = positionIsCurrent && isAtSetpoint(goalRotations, inputs, toleranceRotations);
 
         Logger.recordOutput(logName + "/GoalRotations", goalRotations);
