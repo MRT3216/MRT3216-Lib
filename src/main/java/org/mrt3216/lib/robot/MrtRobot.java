@@ -55,6 +55,10 @@ public abstract class MrtRobot extends LoggedRobot {
     private final MatchSummary summary = MatchSummary.shared();
     private double lastLoopSecs = Double.NaN;
     private Command autonomousCommand;
+    /** Auto was just enabled, and its command is still to be started. */
+    private boolean autoWanted = false;
+    /** Whether the auto's command got to its start. */
+    private boolean autoInitialized = false;
     private final AutoGuard autoGuard = new AutoGuard();
     /** Why auto stands still, until teleop; empty when it does not. */
     private Optional<String> autoHeld = Optional.empty();
@@ -103,6 +107,9 @@ public abstract class MrtRobot extends LoggedRobot {
         if (setup.mode() == RobotMode.REAL) {
             summary.setOutput(MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY)), "match.summary.json");
         }
+
+        CommandScheduler.getInstance()
+                .onCommandInitialize(command -> autoInitialized |= command == autonomousCommand);
 
         body = createBody();
     }
@@ -170,7 +177,7 @@ public abstract class MrtRobot extends LoggedRobot {
         // Before any subsystem reports, so a new match's first sample is not cleared by the reset.
         readSummaryInputs();
         // Before the scheduler, so that an auto never runs a step for the wrong alliance.
-        checkAuto();
+        runAuto();
         // Runs the scheduler: polls buttons, runs commands and calls every subsystem's periodic().
         CommandScheduler.getInstance().run();
         LoggedTracer.record("Commands");
@@ -202,6 +209,8 @@ public abstract class MrtRobot extends LoggedRobot {
         summaryInputs.enabled = RobotState.isEnabled();
         summaryInputs.autonomous = RobotState.isAutonomous();
         summaryInputs.matchKey = matchKey();
+        summaryInputs.matchNumberKnown = MatchState.getMatchNumber() > 0;
+        summaryInputs.alliance = MatchState.getAlliance().map(Alliance::name).orElse("");
         Logger.processInputs("Summary/Inputs", summaryInputs);
         // A new FMS match starts with clean counts; the same match (a DS reconnect, auto re-enabled)
         // keeps them. Outside FMS the counts run on, so practice at the pit keeps its totals.
@@ -229,10 +238,6 @@ public abstract class MrtRobot extends LoggedRobot {
     }
 
     /** Identifies the FMS match: event, match type, number and replay number. */
-    private static String knownMatchKey() {
-        return MatchState.getMatchNumber() > 0 ? matchKey() : "";
-    }
-
     private static String matchKey() {
         String event = MatchState.getEventName();
         return (event.isEmpty() ? "match" : event)
@@ -277,39 +282,35 @@ public abstract class MrtRobot extends LoggedRobot {
     @Override
     public void autonomousInit() {
         cancelAuto();
-        double now = logTimestampSecs(Logger.getTimestamp());
-        boolean onField = RobotState.isFMSAttached();
-        Optional<Alliance> alliance = MatchState.getAlliance();
-        autoHeld =
-                autoGuard.enabled(now, onField, knownMatchKey(), alliance, body.repeatsAutoInMatch());
-        if (autoHeld.isPresent()) {
-            return;
-        }
-        autonomousCommand = body.getAutonomousCommand();
-        if (autonomousCommand != null) {
-            autoGuard.started(now, onField, knownMatchKey(), alliance);
-            CommandScheduler.getInstance().schedule(autonomousCommand);
-        }
+        // Started in robotPeriodic(), later in this same loop, where the inputs to decide from are logged.
+        autoWanted = true;
     }
 
-    /** Stops an auto that must not go on, and says why auto stands still, or would. */
-    private void checkAuto() {
-        if (RobotState.isAutonomousEnabled()) {
-            Optional<String> stop =
-                    autoGuard.check(
-                            logTimestampSecs(Logger.getTimestamp()),
-                            RobotState.isFMSAttached(),
-                            knownMatchKey(),
-                            MatchState.getAlliance());
-            if (stop.isPresent()) {
-                cancelAuto();
-                autoHeld = stop;
-            }
+    /** Starts an auto that may run, stops one that must not go on, and says why it stands still. */
+    private void runAuto() {
+        AutoGuard.Loop loop =
+                new AutoGuard.Loop(
+                        logTimestampSecs(Logger.getTimestamp()),
+                        summaryInputs.enabled && summaryInputs.autonomous,
+                        summaryInputs.fmsAttached,
+                        summaryInputs.matchNumberKnown ? summaryInputs.matchKey : "",
+                        summaryInputs.alliance.isEmpty()
+                                ? Optional.empty()
+                                : Optional.of(Alliance.valueOf(summaryInputs.alliance)));
+        if (autoWanted) {
+            autoWanted = false;
+            autoHeld = startAuto(loop);
         }
-        if (RobotState.isDisabled()
+        boolean running = autonomousCommand != null && autonomousCommand.isScheduled();
+        Optional<String> stop = autoGuard.check(loop, running);
+        if (stop.isPresent()) {
+            cancelAuto();
+            autoHeld = stop;
+        }
+        if (!summaryInputs.enabled
                 && (autoHeld.isEmpty() || autoHeld.get().equals(AutoGuard.NO_ALLIANCE))) {
             // Said ahead, while there is time to fix it, and no longer once it is fixed.
-            boolean missing = RobotState.isDSAttached() && MatchState.getAlliance().isEmpty();
+            boolean missing = summaryInputs.dsAttached && loop.alliance().isEmpty();
             autoHeld = missing ? Optional.of(AutoGuard.NO_ALLIANCE) : Optional.empty();
         }
         String text = autoHeld.orElse("");
@@ -317,6 +318,27 @@ public abstract class MrtRobot extends LoggedRobot {
         autoHeldAlert.setText(text);
         autoHeldAlert.set(!text.isEmpty());
         summary.recordAlert("Robot/AutoHeld", !text.isEmpty());
+    }
+
+    /** @return why no auto started, or empty if one did or the robot has none */
+    private Optional<String> startAuto(AutoGuard.Loop loop) {
+        Optional<String> held = autoGuard.enabled(loop, body.repeatsAutoInMatch());
+        if (held.isPresent()) {
+            return held;
+        }
+        autonomousCommand = body.getAutonomousCommand();
+        if (autonomousCommand == null) {
+            return Optional.empty();
+        }
+        autoInitialized = false;
+        CommandScheduler.getInstance().schedule(autonomousCommand);
+        // One that ended itself at once did run. The scheduler refuses one without a word.
+        if (!autoInitialized && !autonomousCommand.isScheduled()) {
+            autonomousCommand = null;
+            return Optional.of(AutoGuard.REFUSED);
+        }
+        autoGuard.started(loop);
+        return Optional.empty();
     }
 
     /** What the alert about a held auto says, or empty, for tests. */

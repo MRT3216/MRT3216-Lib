@@ -22,7 +22,9 @@ import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.command2.Command;
+import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.Commands;
+import org.wpilib.command2.Subsystem;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.MatchType;
 import org.wpilib.driverstation.RobotState;
@@ -104,6 +106,71 @@ class AutoRunsOnceTest {
                 field.expect(2, true, "");
             }
         },
+        CUT_OFF_BEFORE_THE_FIELD_IS_SEEN {
+            @Override
+            void play(Field field) {
+                DriverStationSim.setFmsAttached(false);
+                DriverStationSim.setMatchNumber(0);
+                field.auto(5);
+                // The field comes in the very loop in which the robot is disabled.
+                DriverStationSim.setFmsAttached(true);
+                DriverStationSim.setMatchNumber(field.match);
+                field.disabled(1);
+                field.auto(5);
+                field.expect(1, false, AutoGuard.ALREADY_RAN);
+            }
+        },
+        REFUSED_BY_THE_SCHEDULER {
+            @Override
+            void play(Field field) {
+                Command holds =
+                        Commands.idle(field.robot.mechanism)
+                                .withInterruptBehavior(Command.InterruptionBehavior.CANCEL_INCOMING)
+                                .ignoringDisable(true);
+                CommandScheduler.getInstance().schedule(holds);
+                field.auto(5);
+                field.expect(0, false, AutoGuard.REFUSED);
+                holds.cancel();
+                field.auto(5);
+                field.expect(0, false, AutoGuard.REFUSED); // it does not start late
+                field.disabled(5);
+                field.expect(0, false, AutoGuard.REFUSED); // time to read why
+                field.auto(5);
+                field.expect(1, true, ""); // it had never run
+            }
+        },
+        FINISHED {
+            @Override
+            void play(Field field) {
+                field.robot.maxSteps = 3;
+                field.auto(5);
+                field.expect(1, false, "");
+                DriverStationSim.setAllianceStationId(AllianceStationID.UNKNOWN);
+                field.auto(2);
+                field.expect(1, false, ""); // nothing runs, so nothing was stopped
+                DriverStationSim.setAllianceStationId(field.station);
+                DriverStationSim.setMatchNumber(field.match + 50);
+                field.auto(2);
+                field.disabled(2);
+                field.auto(2);
+                field.expect(2, true, ""); // that number was another match's
+                DriverStationSim.setMatchNumber(field.match + 50);
+                field.disabled(2);
+                field.auto(2);
+                field.expect(2, false, AutoGuard.ALREADY_RAN);
+            }
+        },
+        ENDS_ITSELF_AT_ONCE {
+            @Override
+            void play(Field field) {
+                field.robot.endsAtOnce = true;
+                field.auto(5);
+                field.expect(1, false, "");
+                field.disabled(5);
+                field.auto(5);
+                field.expect(1, false, AutoGuard.ALREADY_RAN);
+            }
+        },
         NO_AUTO_THE_FIRST_TIME {
             @Override
             void play(Field field) {
@@ -179,17 +246,26 @@ class AutoRunsOnceTest {
         abstract void play(Field field);
     }
 
-    private static final class TestRobot extends MrtRobot {
+    static final class TestRobot extends MrtRobot {
         Pose2d pose = Pose2d.ZERO;
         int starts = 0;
         int steps = 0;
         boolean repeats = false;
         boolean runsDisabled = false;
         boolean hasAuto = true;
-        private Command auto;
+        boolean endsAtOnce = false;
+        int maxSteps = Integer.MAX_VALUE;
+        /** Runs when the robot asks for its auto. */
+        Runnable choosesAuto = () -> {};
+        final Subsystem mechanism = new Subsystem() {};
+        Command auto;
 
         TestRobot() {
-            super(new RobotSetup("Test", RobotMode.SIM, false, "", new BuildInfo("", "", "", "", "", 0)));
+            this(RobotMode.SIM);
+        }
+
+        TestRobot(RobotMode mode) {
+            super(new RobotSetup("Test", mode, false, "", new BuildInfo("", "", "", "", "", 0)));
         }
 
         @Override
@@ -197,17 +273,24 @@ class AutoRunsOnceTest {
             return new RobotBody() {
                 @Override
                 public Command getAutonomousCommand() {
+                    choosesAuto.run();
                     if (!hasAuto) {
                         auto = null;
                         return null;
                     }
+                    int stepsBefore = steps;
                     auto =
                             Commands.startRun(
                                     () -> {
                                         starts++;
                                         pose = Pose2d.ZERO;
+                                        if (endsAtOnce) {
+                                            auto.cancel();
+                                        }
                                     },
-                                    () -> steps++)
+                                    () -> steps++,
+                                    mechanism)
+                                    .until(() -> steps - stepsBefore >= maxSteps)
                                     .ignoringDisable(runsDisabled);
                     return auto;
                 }
@@ -222,6 +305,13 @@ class AutoRunsOnceTest {
         void loop() {
             DriverStationSim.notifyNewData();
             loopWithoutPacket();
+        }
+
+        /** The log says what the Driver Station sent. */
+        void replayLoop() {
+            Logger.AdvancedHooks.invokePeriodicBeforeUser();
+            loopFunc();
+            Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
         }
 
         void loopWithoutPacket() {
@@ -247,11 +337,14 @@ class AutoRunsOnceTest {
             station = red ? AllianceStationID.RED_1 : AllianceStationID.BLUE_1;
             otherStation = red ? AllianceStationID.BLUE_1 : AllianceStationID.RED_1;
             sameAllianceStation = red ? AllianceStationID.RED_3 : AllianceStationID.BLUE_3;
+            teleop(1); // whatever was before is over
             robot.starts = 0;
             robot.steps = 0;
             robot.repeats = false;
             robot.runsDisabled = false;
             robot.hasAuto = true;
+            robot.endsAtOnce = false;
+            robot.maxSteps = Integer.MAX_VALUE;
             DriverStationSim.setDsAttached(true);
             DriverStationSim.setFmsAttached(true);
             DriverStationSim.setAllianceStationId(station);
@@ -326,26 +419,35 @@ class AutoRunsOnceTest {
     @ParameterizedTest
     @EnumSource
     void autoRunsOrStandsStill(Situation situation) throws Exception {
+        String text = runProcess(RobotProcess.class, "", situation.name());
+        assertTrue(text.contains("played blue and red"), text);
+    }
+
+    /**
+     * Runs a robot in its own JVM: AdvantageKit's logger starts only once per JVM.
+     *
+     * @param replayLog the log to replay, or empty
+     * @return what it printed
+     */
+    static String runProcess(Class<?> main, String replayLog, String... args) throws Exception {
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
         String libraryPath = System.getProperty("java.library.path");
         if (libraryPath != null) {
             command.add("-Djava.library.path=" + libraryPath);
         }
-        command.addAll(
-                List.of(
-                        "-cp",
-                        System.getProperty("java.class.path"),
-                        RobotProcess.class.getName(),
-                        situation.name()));
+        command.addAll(List.of("-cp", System.getProperty("java.class.path"), main.getName()));
+        command.addAll(List.of(args));
         Path output = Files.createTempFile("auto-runs-once", ".txt");
         try {
-            // Its own JVM: AdvantageKit's logger starts only once per JVM.
-            Process process =
+            ProcessBuilder builder =
                     new ProcessBuilder(command)
                             .redirectErrorStream(true)
-                            .redirectOutput(output.toFile())
-                            .start();
+                            .redirectOutput(output.toFile());
+            if (!replayLog.isEmpty()) {
+                builder.environment().put("AKIT_LOG_PATH", replayLog);
+            }
+            Process process = builder.start();
             boolean exited = process.waitFor(60, TimeUnit.SECONDS);
             if (!exited) {
                 process.destroyForcibly().waitFor();
@@ -353,7 +455,7 @@ class AutoRunsOnceTest {
             String text = Files.readString(output);
             assertTrue(exited, "the robot process did not end:\n" + text);
             assertEquals(0, process.exitValue(), text);
-            assertTrue(text.contains("played blue and red"), text);
+            return text;
         } finally {
             Files.deleteIfExists(output);
         }

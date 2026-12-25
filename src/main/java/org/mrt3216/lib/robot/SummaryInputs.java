@@ -8,7 +8,7 @@ import org.littletonrobotics.junction.inputs.LoggableInputs;
 
 /**
  * The robot-level readings behind {@code MatchSummary}, logged as inputs so a replay recomputes the
- * summary from the log instead of from the computer it runs on.
+ * summary, and decides again when auto stands still, from the log instead of from the computer it runs on.
  */
 final class SummaryInputs implements LoggableInputs {
     double batteryVolts = 0.0;
@@ -19,6 +19,9 @@ final class SummaryInputs implements LoggableInputs {
     boolean enabled = false;
     boolean autonomous = false;
     String matchKey = "";
+    boolean matchNumberKnown = false;
+    /** The {@code Alliance} by name, or empty while it is unknown. */
+    String alliance = "";
 
     @Override
     public void toLog(LogTable table) {
@@ -30,6 +33,8 @@ final class SummaryInputs implements LoggableInputs {
         table.put("Enabled", enabled);
         table.put("Autonomous", autonomous);
         table.put("MatchKey", matchKey);
+        table.put("MatchNumberKnown", matchNumberKnown);
+        table.put("Alliance", alliance);
     }
 
     @Override
@@ -42,5 +47,7 @@ final class SummaryInputs implements LoggableInputs {
         enabled = table.get("Enabled", enabled);
         autonomous = table.get("Autonomous", autonomous);
         matchKey = table.get("MatchKey", matchKey);
+        matchNumberKnown = table.get("MatchNumberKnown", matchNumberKnown);
+        alliance = table.get("Alliance", alliance);
     }
 }

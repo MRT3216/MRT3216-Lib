@@ -18,18 +18,26 @@ class AutoGuardTest {
     private final AutoGuard guard = new AutoGuard();
     private double now = 100.0;
 
+    private AutoGuard.Loop loop(
+            boolean enabled, boolean onField, String matchKey, Optional<Alliance> alliance) {
+        return new AutoGuard.Loop(now, enabled, onField, matchKey, alliance);
+    }
+
     /** As the robot does: the auto starts when it may. */
     private Optional<String> enable(
             boolean onField, String matchKey, Optional<Alliance> alliance, boolean mayRepeat) {
-        Optional<String> held = guard.enabled(now, onField, matchKey, alliance, mayRepeat);
+        AutoGuard.Loop loop = loop(true, onField, matchKey, alliance);
+        Optional<String> held = guard.enabled(loop, mayRepeat);
         if (held.isEmpty()) {
-            guard.started(now, onField, matchKey, alliance);
+            guard.started(loop);
+            assertEquals(MAY_RUN, guard.check(loop, true));
         }
         return held;
     }
 
+    /** A loop in which the auto runs. */
     private Optional<String> check(boolean onField, String matchKey, Optional<Alliance> alliance) {
-        return guard.check(now, onField, matchKey, alliance);
+        return guard.check(loop(true, onField, matchKey, alliance), true);
     }
 
     /** The first loops can come before the match number does. */
@@ -46,7 +54,9 @@ class AutoGuardTest {
     void aHeldAutoIsNotReportedAsStopped() {
         enable(true, "Q12", RED, false);
         enable(true, "Q12", RED, false);
-        assertEquals(Optional.empty(), check(true, "Q12", Optional.of(Alliance.BLUE)));
+        assertEquals(
+                Optional.empty(),
+                guard.check(loop(true, true, "Q12", Optional.of(Alliance.BLUE)), false));
     }
 
     /** The field is what is lost in a cut: the match number seen meanwhile means nothing. */
@@ -62,6 +72,7 @@ class AutoGuardTest {
     void anAutoOffTheFieldDoesNotCount() {
         assertEquals(MAY_RUN, enable(false, "Q12", RED, false));
         assertEquals(MAY_RUN, check(false, "Q12", RED));
+        now += 30.1; // to carry the robot to the field
         assertEquals(MAY_RUN, enable(true, "Q12", RED, false));
     }
 
@@ -95,6 +106,7 @@ class AutoGuardTest {
         assertEquals(MAY_RUN, enable(true, "", RED, false));
         now += 31.0;
         assertEquals(MAY_RUN, enable(false, "", RED, false));
+        now += 31.0;
         assertEquals(MAY_RUN, enable(true, "Q14", RED, false));
     }
 
@@ -138,24 +150,8 @@ class AutoGuardTest {
     }
 
     @Test
-    void anEnableInWhichNoAutoStartsUsesNothingUp() {
-        assertEquals(MAY_RUN, guard.enabled(now, true, "Q12", RED, false));
-        assertEquals(MAY_RUN, check(true, "Q12", RED));
-        assertEquals(MAY_RUN, check(true, "Q12", Optional.empty())); // nothing runs, nothing to stop
-        assertEquals(MAY_RUN, guard.enabled(now, true, "Q12", RED, false));
-    }
-
-    @Test
     void aRobotStandsStillUnlessItSaysOtherwise() {
         RobotBody body = () -> null;
         assertFalse(body.repeatsAutoInMatch());
-    }
-
-    @Test
-    void aStoppedAutoIsReportedOnceAndNotStoppedAgain() {
-        enable(true, "Q12", RED, false);
-        assertEquals(
-                Optional.of(AutoGuard.ALLIANCE_CHANGED), check(true, "Q12", Optional.empty()));
-        assertEquals(Optional.empty(), check(true, "Q12", Optional.of(Alliance.BLUE)));
     }
 }

@@ -82,8 +82,11 @@ When auto stands still, the alert and the log value `Robot/AutoHeld` say why. Th
 
 - With the field connected, an auto that was cut off does not start over in the same match, so the robot
   keeps its position and heading. A robot that wants otherwise overrides `repeatsAutoInMatch()` in its
-  `RobotContainer`. Without the field, auto starts over each time.
-- Auto does not start while the alliance is unknown, and stops if the alliance changes.
+  `RobotContainer`. Without the field, auto starts over each time. The Driver Station can be late to report
+  the field, so it counts from the start of an auto until 30 seconds after it.
+- Another match number, or teleop, allows the next auto. Only an auto that really started counts.
+- Auto does not start while the alliance is unknown, and stops if the alliance changes while it runs.
+- Auto does not start when a running command that can't be interrupted holds a mechanism it needs.
 
 The sticks of the drive commands in `DriveCommands` do nothing during auto. `joystickDriveAtAngle` and
 `joystickDriveFacingPoint` still turn the robot to their heading then, so don't make one the default command of
