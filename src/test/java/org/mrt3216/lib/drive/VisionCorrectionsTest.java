@@ -56,7 +56,7 @@ class VisionCorrectionsTest {
 
     private void odometry(double t) {
         estimator.updateWithTime(t, Rotation2d.ZERO, wheels(t));
-        corrections.odometryUpdated(t);
+        corrections.odometryUpdated(t, new double[] {t});
     }
 
     private static Seen seen(double timestamp, double x, double y, double stdDev) {
@@ -68,7 +68,7 @@ class VisionCorrectionsTest {
 
     private Pose2d apply(List<Seen> measurements) {
         estimator.resetPosition(Rotation2d.ZERO, wheels(0.0), Pose2d.ZERO);
-        corrections.reset();
+        corrections.reset(-0.02);
         drive();
         measurements.forEach(m -> corrections.add(m.pose(), m.timestamp(), m.stdDevs()));
         return estimator.getEstimatedPosition();
@@ -114,15 +114,15 @@ class VisionCorrectionsTest {
     void measurementsAreKeptForOneSecond() {
         List<Double> given = new ArrayList<>();
         VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
-        kept.odometryUpdated(10.0);
+        kept.odometryUpdated(10.0, new double[] {10.0});
         kept.add(Pose2d.ZERO, 8.9, seen(0, 0, 0, 0.05).stdDevs());
         assertEquals(List.of(), given, "older than a second: not used");
         kept.add(Pose2d.ZERO, 9.1, seen(0, 0, 0, 0.05).stdDevs());
         assertEquals(List.of(9.1), given);
         assertEquals(1, kept.keptCount());
-        kept.odometryUpdated(10.0);
+        kept.odometryUpdated(10.0, new double[] {10.0});
         assertEquals(1, kept.keptCount());
-        kept.odometryUpdated(10.2);
+        kept.odometryUpdated(10.2, new double[] {10.2});
         assertEquals(0, kept.keptCount(), "forgotten, or a whole match of them would pile up");
     }
 
@@ -132,9 +132,9 @@ class VisionCorrectionsTest {
         List<Double> given = new ArrayList<>();
         VisionCorrections fresh = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
         fresh.add(Pose2d.ZERO, 1.0, seen(0, 0, 0, 0.05).stdDevs());
-        fresh.odometryUpdated(2.0);
+        fresh.odometryUpdated(2.0, new double[] {2.0});
         fresh.add(Pose2d.ZERO, 1.9, seen(0, 0, 0, 0.05).stdDevs());
-        fresh.reset();
+        fresh.reset(2.0);
         fresh.add(Pose2d.ZERO, 1.95, seen(0, 0, 0, 0.05).stdDevs());
         assertEquals(List.of(1.9), given);
         assertEquals(0, fresh.keptCount());
@@ -144,10 +144,10 @@ class VisionCorrectionsTest {
     void correctionsFromBeforeAResetDoNotComeBack() {
         apply(List.of(seen(1.9, 5.0, 3.0, 0.02)));
         estimator.resetPosition(Rotation2d.ZERO, wheels(2.0), Pose2d.ZERO);
-        corrections.reset();
+        corrections.reset(2.0);
         for (int i = 101; i <= 110; i++) {
             estimator.updateWithTime(i * 0.02, Rotation2d.ZERO, wheels(2.0));
-            corrections.odometryUpdated(i * 0.02);
+            corrections.odometryUpdated(i * 0.02, new double[] {i * 0.02});
         }
         corrections.add(Pose2d.ZERO, 2.1, seen(0, 0, 0, 0.02).stdDevs());
         assertSame(Pose2d.ZERO, estimator.getEstimatedPosition());
@@ -158,41 +158,62 @@ class VisionCorrectionsTest {
     void aFrameFromBeforeAResetThatArrivesLateChangesNothing() {
         apply(List.of());
         estimator.resetPosition(Rotation2d.ZERO, wheels(2.0), Pose2d.ZERO);
-        corrections.reset();
+        corrections.reset(2.0);
         estimator.updateWithTime(2.02, Rotation2d.ZERO, wheels(2.0));
-        corrections.odometryUpdated(2.02);
+        corrections.odometryUpdated(2.02, new double[] {2.02});
         Seen late = seen(1.99, 5.0, 3.0, 0.02);
         corrections.add(late.pose(), late.timestamp(), late.stdDevs());
         assertSame(Pose2d.ZERO, estimator.getEstimatedPosition());
 
         // Nor when a later frame makes the kept ones be given again.
         estimator.updateWithTime(2.04, Rotation2d.ZERO, wheels(2.0));
-        corrections.odometryUpdated(2.04);
+        corrections.odometryUpdated(2.04, new double[] {2.04});
         corrections.add(Pose2d.ZERO, 2.03, late.stdDevs());
         assertSame(Pose2d.ZERO, estimator.getEstimatedPosition());
         assertEquals(1, corrections.keptCount());
     }
 
-    /** One loop brings several samples; those before 5.02 may have been taken before the reset. */
+    /** The reset is at 5.01, in the loop that began at 5.00. */
     @Test
-    void framesCountFromTheEndOfTheFirstLoopAfterAReset() {
+    void framesCountFromTheBeginningOfTheLoopAfterAReset() {
         List<Double> given = new ArrayList<>();
         VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
         Matrix<N3, N1> stdDevs = seen(0, 0, 0, 0.05).stdDevs();
-        kept.odometryUpdated(4.98, 5.0);
+        kept.odometryUpdated(5.0, new double[] {4.98, 4.99});
         kept.add(Pose2d.ZERO, 4.9, stdDevs);
         assertEquals(List.of(4.9), given, "no reset yet");
 
-        kept.reset();
-        kept.odometryUpdated(); // a loop without samples
-        kept.add(Pose2d.ZERO, 5.03, stdDevs);
-        kept.odometryUpdated(5.005, 5.01, 5.02);
-        kept.add(Pose2d.ZERO, 5.0, stdDevs);
-        kept.add(Pose2d.ZERO, 5.015, stdDevs);
+        kept.reset(5.0);
+        // The rest of the same loop can still bring odometry, if the reset came before it.
+        kept.odometryUpdated(5.0, new double[] {4.995});
+        kept.add(Pose2d.ZERO, 4.999, stdDevs);
+        kept.add(Pose2d.ZERO, 5.2, stdDevs);
+        // A long loop later, with every sample from before the reset.
+        kept.odometryUpdated(5.1, new double[] {4.996, 5.0});
+        for (double before : new double[] {4.9, 5.005, 5.03, 5.0999}) {
+            kept.add(Pose2d.ZERO, before, stdDevs);
+        }
         assertEquals(List.of(4.9), given);
+        kept.add(Pose2d.ZERO, 5.1, stdDevs);
+        kept.odometryUpdated(5.12, new double[] {5.11, 5.12}); // later loops move nothing
+        kept.add(Pose2d.ZERO, 5.105, stdDevs);
+        kept.odometryUpdated(5.6, new double[] {5.59, 5.6});
+        kept.add(Pose2d.ZERO, 5.5, stdDevs);
+        assertEquals(List.of(4.9, 5.1, 5.105, 5.5), given);
+    }
+
+    @Test
+    void aLoopWithoutSamplesAfterAResetStillSaysWhenItWas() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        Matrix<N3, N1> stdDevs = seen(0, 0, 0, 0.05).stdDevs();
+        kept.reset(5.0);
+        kept.odometryUpdated(5.02, new double[] {});
         kept.add(Pose2d.ZERO, 5.02, stdDevs);
-        kept.odometryUpdated(5.03, 5.04, 5.05); // later loops move nothing
+        assertEquals(List.of(), given, "the estimator has no odometry yet");
+        kept.odometryUpdated(5.04, new double[] {5.03});
+        kept.add(Pose2d.ZERO, 5.01, stdDevs);
         kept.add(Pose2d.ZERO, 5.03, stdDevs);
-        assertEquals(List.of(4.9, 5.02, 5.03), given);
+        assertEquals(List.of(5.03), given);
     }
 }

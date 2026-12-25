@@ -25,6 +25,7 @@ import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.simulation.AlertSim;
+import org.wpilib.system.RobotController;
 
 /**
  * {@link OdometryGuard}, alone and inside {@link SwerveDrive}: modules that freeze, drop to zero,
@@ -100,6 +101,8 @@ class OdometryGuardTest {
     };
     private final SwerveDrive drive = new SwerveDrive(config(), gyro, io[0], io[1], io[2], io[3]);
     private double clock = 0.0;
+    /** One per loop: the samples of a loop were all taken before it began. */
+    private double loopStart = 0.0;
 
     /** Leaves no drive behind for the next test class to run. */
     @AfterEach
@@ -128,6 +131,7 @@ class OdometryGuardTest {
             for (FakeModuleIO module : io) {
                 module.timestamps = timestamps;
             }
+            loopStart = clock + 0.001;
             drive.periodic();
         }
     }
@@ -309,23 +313,30 @@ class OdometryGuardTest {
     /** A late frame makes the drive give newer corrections again: none from before the reset. */
     @Test
     void aPoseResetForgetsEarlierVisionCorrections() {
-        start();
-        roll(0.0, 1.0);
-        Matrix<N3, N1> trusted = VecBuilder.fill(0.01, 0.01, Double.POSITIVE_INFINITY);
-        drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), clock - 0.02, trusted);
-        assertTrue(drive.getPose().getX() > 1.0, "vision reaches the pose: " + drive.getPose());
+        RobotController.setTimeSource(() -> Math.round(loopStart * 1e9)); // as AdvantageKit does
+        try {
+            start();
+            roll(0.0, 1.0);
+            Matrix<N3, N1> trusted = VecBuilder.fill(0.01, 0.01, Double.POSITIVE_INFINITY);
+            drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), clock - 0.02, trusted);
+            assertTrue(drive.getPose().getX() > 1.0, "vision reaches the pose: " + drive.getPose());
 
-        drive.setPose(Pose2d.ZERO);
-        double resetTime = clock;
-        roll(0.0, 0.1);
-        // Taken before the reset, and only here now.
-        drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), resetTime - 0.05, trusted);
-        assertEquals(0.0, drive.getPose().getX(), 1e-6);
-        assertEquals(0.0, drive.getPose().getY(), 1e-6);
-        // Taken after it, this one counts, and brings back nothing from before.
-        drive.addVisionMeasurement(new Pose2d(0.0, 1.0, Rotation2d.ZERO), clock - 0.02, trusted);
-        assertEquals(0.0, drive.getPose().getX(), 1e-6);
-        assertTrue(drive.getPose().getY() > 0.2, "vision still works: " + drive.getPose());
+            drive.setPose(Pose2d.ZERO);
+            double resetTime = clock;
+            roll(0.0, 0.1);
+            // Taken before the reset, and only here now.
+            drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), resetTime - 0.05, trusted);
+            // In the last loop before the reset, after its newest sample.
+            drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), resetTime + 0.004, trusted);
+            assertEquals(0.0, drive.getPose().getX(), 1e-6);
+            assertEquals(0.0, drive.getPose().getY(), 1e-6);
+            // Taken after it, this one counts, and brings back nothing from before.
+            drive.addVisionMeasurement(new Pose2d(0.0, 1.0, Rotation2d.ZERO), clock - 0.02, trusted);
+            assertEquals(0.0, drive.getPose().getX(), 1e-6);
+            assertTrue(drive.getPose().getY() > 0.2, "vision still works: " + drive.getPose());
+        } finally {
+            RobotController.setTimeSource(RobotController::getMonotonicTime);
+        }
     }
 
     @Test
