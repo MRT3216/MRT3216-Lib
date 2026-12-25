@@ -143,6 +143,24 @@ class AutoFromHereTest extends PlacedRobot {
         }
     }
 
+    /** Cut off near its start the light is green without any tag, until a picture says it was turned. */
+    @Test
+    void afterACutOffAutoAPictureThatSaysOtherwiseEndsReady() {
+        enableAuto();
+        loops(45);
+        disable();
+        loops(5);
+        assertEquals("READY", startPosition.light().message());
+        cameras.get(0).wrongDeg = 30.0;
+        cameras.get(0).covered = false;
+        loops(1);
+        cameras.get(0).covered = true;
+        loops(5);
+        assertEquals("CHECKING HEADING", startPosition.light().message());
+        loops(100);
+        assertEquals("READY", startPosition.light().message());
+    }
+
     /** An auto was tried on blue, and then the robot stands on the field as red, without a restart. */
     @Test
     void anAutoThatRanForTheOtherAllianceDoesNotSayWhereItIs() {
@@ -162,6 +180,21 @@ class AutoFromHereTest extends PlacedRobot {
         enableAuto();
         loops(300);
         assertNear(AllianceFlipUtil.apply(END, true), truth(), 0.06, "from there");
+    }
+
+    /** Set by the driver and then confirmed by the cameras: as good as the cameras' own. */
+    @Test
+    void afterAConfirmedButtonPressItBeginsWhereItStands() {
+        place(offStart(0.4, 0.3, -30.0)); // facing away from the drivers
+        loops(100);
+        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.ZERO));
+        uncover(true);
+        loops(150);
+        assertEquals(HeadingSource.DRIVER_CONFIRMED, drive.headingSource());
+        assertEquals("READY", startPosition.light().message());
+        enableAuto();
+        loops(300);
+        assertNear(END, truth(), 0.06, "from where it stood");
     }
 
     /** Less than a meter from its start it runs again, but from where it is. */

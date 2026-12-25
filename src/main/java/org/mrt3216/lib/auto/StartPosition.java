@@ -77,7 +77,7 @@ public final class StartPosition {
     private Optional<Basis> guessedFrom = Optional.empty();
     /** How often the heading had been set when last looked at, and for which alliance. */
     private int headingSetCount;
-    private Alliance setFor = Alliance.BLUE; // zero degrees is away from the blue drivers
+    private Optional<Alliance> setFor = Optional.empty();
 
     /**
      * @param drive the drive, with {@link Vision#correctHeadingWhileDisabled} called on the vision
@@ -189,7 +189,7 @@ public final class StartPosition {
      */
     private boolean knowsWhereItIs(Pose2d start) {
         return autoRan
-                || (drive.headingSource() == HeadingSource.CAMERAS
+                || (drive.headingSource().isSeen()
                         && (vision.recentPose(SEEN_SECS).isPresent()
                                 || !StartLight.isTooFar(drive.getPose(), start)));
     }
@@ -213,7 +213,11 @@ public final class StartPosition {
         }
         if (drive.headingSetCount() != headingSetCount) {
             headingSetCount = drive.headingSetCount();
-            setFor = alliance.orElse(Alliance.BLUE); // as AllianceFlipUtil takes a missing one
+            setFor = Optional.of(alliance.orElse(Alliance.BLUE)); // as AllianceFlipUtil takes a missing one
+        }
+        if (setFor.isEmpty() && RobotState.isEnabled() && RobotState.isFMSAttached()) {
+            // The code restarted in a match: where the robot is by now is no worse than a new guess.
+            setFor = alliance;
         }
         wasEnabled |= RobotState.isEnabled();
         boolean newMatch =
@@ -238,6 +242,8 @@ public final class StartPosition {
                                     autoRan
                                             ? Optional.of(drive.getPose())
                                             : vision.recentPose(SEEN_SECS),
+                                    vision.camerasAgreeWithHeading(SEEN_SECS)
+                                            || (autoRan && !vision.aViewDoubtsHeading(SEEN_SECS)),
                                     vision.camerasDisagree(),
                                     autoRan,
                                     restarted,
@@ -278,8 +284,8 @@ public final class StartPosition {
     /** Whether our heading was set for the other alliance. The cameras' own is the same for both. */
     private boolean isForAnother(Optional<Alliance> alliance) {
         return alliance.isPresent()
-                && alliance.get() != setFor
-                && drive.headingSource() != HeadingSource.CAMERAS;
+                && alliance.get() != setFor.orElse(Alliance.BLUE) // zero degrees is away from the blue drivers
+                && !drive.headingSource().isSeen();
     }
 
     private void guess(Basis basis) {
@@ -300,7 +306,7 @@ public final class StartPosition {
         if (drive.guessPose(assumed)) {
             guessedFrom = Optional.of(basis);
             headingSetCount = drive.headingSetCount();
-            setFor = basis.alliance();
+            setFor = Optional.of(basis.alliance());
         }
     }
 }

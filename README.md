@@ -46,22 +46,26 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
 - `CAMERAS`: about a second of steady views of two or more tags, from one camera and with no other camera against it.
   Once the robot was enabled they replace only a guess, as a camera can be knocked in a match. After a
   restart of the code while the robot is enabled, this waits for the next disable. To correct the heading before
-  that, the robot also has to call `correctHeadingAfterRestart()`, which works only while enabled. The cameras set
-  the heading once after such a restart, by one of the two.
-- `DRIVER`: the heading button. The cameras can't turn it, unless they agreed with it before: then it counts as
-  `CAMERAS`, and until the robot is enabled they may turn it later.
+  that, the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras
+  set the heading once after such a restart, by one of the two.
+- `DRIVER`: the heading button. The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
+  can be green then, but they still can't turn it. If the robot is turned afterwards without the gyro noticing, the
+  light says `CHECK HEADING`: press the button again.
 - `AUTO`: an auto set the pose to its start.
 
-All but `CAMERAS` are meant for one alliance. If ours turns out to be the other one, such a heading no longer counts and
-becomes a new guess. Once the robot was enabled that takes the field: enabled in the pit on blue and then on the field
+`GUESS`, `DRIVER` and `AUTO` are meant for one alliance. If ours turns out to be the other one, such a heading no
+longer counts and becomes a new guess. Once the robot was enabled that takes the field: enabled in the pit on blue and then on the field
 as red, it starts over at the next disabled moment. Without the field the heading stays and the light is red, because
-a Driver Station that restarts in a match can say the wrong alliance for a while.
+a Driver Station that restarts in a match can say the wrong alliance for a while. After a restart of the code in a match
+nothing is guessed anew at the next disable, on either alliance.
 
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there:
 
 - Green, `READY`: the cameras saw the robot within 1 m and 5 degrees of its start in the last 2 seconds, and by its
-  wheels and gyro it is still there. One camera that is steadily wrong is believed.
-- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), or the auto is no PathPlanner auto with a start
+  wheels and gyro it is still there. No view since then is more than 4 degrees from our heading. One camera that is
+  steadily wrong is believed.
+- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet
+  (`CHECKING HEADING`, about a second after the robot was turned), or the auto is no PathPlanner auto with a start
   (`START NOT KNOWN`).
 - Red, `TURN TO START`: turned more than 5 degrees from its start. An auto that sets the pose to its start keeps
   that whole angle, and so does teleop. Turn the robot.
@@ -94,6 +98,7 @@ What this does not cover:
 - An auto without a starting pose has no distance check: it runs at every enable, also after it was cut off.
 - A robot that does not use `autosFromHere`: its auto starts over at every enable, also with an unknown alliance, goes
   on when the alliance changes, and is not stopped at a disable if its command may run while disabled.
+- The light is not green (`CHECKING HEADING`, `CHECK HEADING`) and someone enables auto anyway: it drives by our heading.
 - The code restarts in the disabled moment after an auto was cut off. That looks like a normal start, so without
   tags in view the next auto takes the robot to stand at its start.
 

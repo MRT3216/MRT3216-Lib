@@ -21,7 +21,7 @@ class RestartHeadingTest {
     /** A loop of an enabled robot on a field. */
     private void loop() {
         now += TICK;
-        restart.update(now, true, true, true);
+        restart.update(now, true, true, true, true);
     }
 
     /** Loops with one solve each, all this far off, starting at a robot heading of 170 degrees. */
@@ -36,7 +36,7 @@ class RestartHeadingTest {
     /** One solve, 0.5 rad off, in the loop in which it was taken. */
     private void solveAt(double time) {
         now = time;
-        restart.update(now, true, true, true);
+        restart.update(now, true, true, true, true);
         restart.addSample(now, 0.5, 0.0);
     }
 
@@ -72,7 +72,7 @@ class RestartHeadingTest {
         };
         for (boolean[] start : starts) {
             restart = new RestartHeading();
-            restart.update(now, true, start[0], start[1]);
+            restart.update(now, true, start[0], start[1], true);
             assertEquals(State.DONE, restart.state());
             solves(30, 90.0);
             assertNone("field " + start[0] + ", enabled " + start[1]);
@@ -86,7 +86,7 @@ class RestartHeadingTest {
             restart = new RestartHeading();
             for (int i = 0; i < 100; i++) {
                 now += 1.0;
-                restart.update(now, false, said, said);
+                restart.update(now, false, said, said, true);
             }
             assertEquals(State.BOOTING, restart.state());
             solves(15, 40.0);
@@ -98,7 +98,7 @@ class RestartHeadingTest {
     void solvesFromBeforeTheFirstContactDoNotCount() {
         for (int i = 0; i < 15; i++) {
             now += TICK;
-            restart.update(now, false, false, false);
+            restart.update(now, false, false, false, true);
             restart.addSample(now, 1.0, 0.0);
         }
         // The same moments once more, with others, all late: they arrive in the loop of the first contact.
@@ -118,8 +118,8 @@ class RestartHeadingTest {
     @Test
     void aDisabledMomentOrALostStationAfterwardsChangesNothing() {
         loop();
-        restart.update(now, true, true, false);
-        restart.update(now, false, false, false);
+        restart.update(now, true, true, false, true);
+        restart.update(now, false, false, false, true);
         assertEquals(State.WATCHING, restart.state());
         solves(15, 40.0);
         assertTurns(40.0);
@@ -130,7 +130,7 @@ class RestartHeadingTest {
         loop();
         for (int i = 0; i < 15; i++) {
             now += TICK;
-            restart.update(now, true, true, false);
+            restart.update(now, true, true, false, true);
             restart.addSample(now, 1.0, 0.0);
             assertNone("disabled");
         }
@@ -140,6 +140,18 @@ class RestartHeadingTest {
         solves(9, 40.0);
         assertNone("nine since");
         solves(3, 40.0);
+        assertTurns(40.0);
+    }
+
+    /** A robot that has nothing else to correct its heading takes what it sees while disabled. */
+    @Test
+    void aloneItAlsoCorrectsWhileDisabled() {
+        loop();
+        for (int i = 0; i < 15; i++) {
+            now += TICK;
+            restart.update(now, true, true, false, false);
+            restart.addSample(now, Math.toRadians(40.0), 0.0);
+        }
         assertTurns(40.0);
     }
 
@@ -206,7 +218,7 @@ class RestartHeadingTest {
             for (int i = 0; i < 9; i++) {
                 solveAt(start + 0.2 + 0.08 * i);
             }
-            restart.update(start + age, true, true, true);
+            restart.update(start + age, true, true, true, true);
             assertEquals(age < 1.0, restart.correction().isPresent(), "the tenth is " + age + " s old");
         }
     }
@@ -239,7 +251,7 @@ class RestartHeadingTest {
         now = start + 29.0;
         solves(19, 90.0);
         assertEquals(State.WATCHING, restart.state());
-        restart.update(start + 30.01, true, true, true);
+        restart.update(start + 30.01, true, true, true, true);
         assertEquals(State.DONE, restart.state());
         assertNone("too late");
     }
@@ -317,12 +329,12 @@ class RestartHeadingTest {
             double start = now;
             for (int i = 0; i <= 10; i++) {
                 now = start + 0.01 + 0.049 * i; // over 0.49 s
-                restart.update(now, true, true, true);
+                restart.update(now, true, true, true, true);
                 restart.addSample(now + (i == 10 ? ahead : 0.0), 0.5, 0.0);
             }
             assertNone("0.49 s, whatever the camera says");
             now += 0.02;
-            restart.update(now, true, true, true);
+            restart.update(now, true, true, true, true);
             restart.addSample(now + ahead, 0.5, 0.0);
             assertEquals(ahead < 0.02, restart.correction().isPresent(), ahead + " s ahead");
         }

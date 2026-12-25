@@ -4,6 +4,7 @@
 package org.mrt3216.lib.vision;
 
 import java.util.OptionalDouble;
+import org.wpilib.math.util.MathUtil;
 
 /**
  * Decides what the cameras may do to the heading of a robot that stands still and is disabled, so that it
@@ -42,6 +43,13 @@ final class DisabledHeading {
     private boolean allowed = false;
     private State state = State.OFF;
     private double correctionRad = Double.NaN;
+    private double now = Double.NaN;
+    /** When the heading was last right by the cameras, as long as no view since then says otherwise. */
+    private double rightSecs = Double.NaN;
+    /** When a view last said that it is wrong, if no steady views said since that it is right. */
+    private double doubtedSecs = Double.NaN;
+    /** When the heading was last set or turned: views from before say nothing about it. */
+    private double changedSecs = Double.NEGATIVE_INFINITY;
 
     DisabledHeading(int cameraCount) {
         cameras = new AgreedHeading[cameraCount];
@@ -56,6 +64,7 @@ final class DisabledHeading {
      * @param allowed whether the robot is disabled and cameras may be believed
      */
     void update(double now, boolean allowed, double yawRateRadPerSec) {
+        this.now = now;
         this.allowed = allowed && Math.abs(yawRateRadPerSec) <= STILL_RAD_PER_SEC;
         for (AgreedHeading camera : cameras) {
             camera.update(now);
@@ -65,8 +74,41 @@ final class DisabledHeading {
         }
     }
 
-    /** Forgets what was seen: the robot's heading was set. Call after {@link #update}. */
-    void startOver() {
+    /** The robot's heading was set, by whatever but the cameras. Call after {@link #update}. */
+    void headingSet() {
+        startOver();
+        changedSecs = now;
+        rightSecs = Double.NaN;
+        doubtedSecs = Double.NaN;
+    }
+
+    /** The cameras turned the heading. */
+    void headingTurned() {
+        headingSet();
+        rightSecs = now;
+    }
+
+    /** The cameras confirmed the heading as it is. */
+    void headingConfirmed() {
+        rightSecs = now;
+        doubtedSecs = Double.NaN;
+    }
+
+    /**
+     * Whether steady views said within this time that the heading is right, and not one view since then that
+     * it is wrong. The robot can be turned without the gyro noticing, and then it takes a second until
+     * steady views say so.
+     */
+    boolean isHeadingRight(double maxAgeSecs) {
+        return now - rightSecs <= maxAgeSecs;
+    }
+
+    /** Whether a view said within this time that the heading is wrong, and steady ones have not denied it. */
+    boolean isHeadingDoubted(double maxAgeSecs) {
+        return now - doubtedSecs <= maxAgeSecs;
+    }
+
+    private void startOver() {
         for (AgreedHeading camera : cameras) {
             camera.startOver();
         }
@@ -75,6 +117,12 @@ final class DisabledHeading {
     /** Takes the robot yaw from one solve of two or more tags, and the robot's heading back then. */
     void addSample(int camera, double timestamp, double visionYawRad, double robotYawRad) {
         cameras[camera].addSample(timestamp, visionYawRad, robotYawRad);
+        double off = Math.abs(MathUtil.angleModulus(visionYawRad - robotYawRad));
+        // Written so that a view that is not a real number says that it is wrong.
+        if (timestamp > changedSecs && !(off <= MAX_CAMERA_DIFFERENCE_RAD)) {
+            rightSecs = Double.NaN;
+            doubtedSecs = now;
+        }
     }
 
     /**
@@ -85,7 +133,7 @@ final class DisabledHeading {
      */
     State decide(HeadingSource source, boolean wasEnabled) {
         boolean stays =
-                source == HeadingSource.DRIVER || (wasEnabled && source != HeadingSource.GUESS);
+                source.isDrivers() || (wasEnabled && source != HeadingSource.GUESS);
         state = look(stays);
         return state;
     }

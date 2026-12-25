@@ -678,6 +678,22 @@ class VisionRecoveryTest {
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
     }
 
+    /** With only the correction after a restart, a long disable in which the cameras come up is no loss. */
+    @Test
+    void aloneTheRestartIsMadeUpForWhileDisabledToo() {
+        driverStation(true, true, false);
+        restarted("alone-disabled", 90.0);
+        vision.correctHeadingAfterRestart();
+        cameras.get(0).dark = true;
+        ticks(5, 0.0);
+        driverStation(true, false, false);
+        ticks(20, 0.0);
+        cameras.get(0).dark = false;
+        ticks(60, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
+    }
+
     /** The cameras' views together would not do after the restart, but one of them does while disabled. */
     @Test
     void theCamerasSetTheHeadingOnlyOnceAroundARestart() {
@@ -811,7 +827,7 @@ class VisionRecoveryTest {
             vision.correctHeadingAfterRestart();
             double truth = random.nextInt(360) - 179.5;
             facing(truth);
-            RestartOrdersTest.Rule rule = new RestartOrdersTest.Rule();
+            RestartOrdersTest.Rule rule = new RestartOrdersTest.Rule(false);
             double expected = 0.0;
             boolean station = false;
             boolean field = random.nextInt(8) > 0;
@@ -924,15 +940,16 @@ class VisionRecoveryTest {
             boolean right = Math.abs(Math.IEEEremainder(seen - headingDeg, 360.0)) <= 2.0;
             boolean may =
                     enabled
-                            ? owed && source != HeadingSource.CAMERAS
+                            ? owed && !source.isSeen()
                             : source == HeadingSource.GUESS
                                     || right
-                                    || (source != HeadingSource.DRIVER && !wasEnabled);
+                                    || (source == HeadingSource.CAMERAS && !wasEnabled);
             if (may) {
                 did.add(enabled ? "enabled" : right ? "confirmed" : "disabled");
                 boolean turned = enabled || !right;
                 headingDeg = turned ? seen : headingDeg;
-                source = HeadingSource.CAMERAS;
+                boolean drivers = source == HeadingSource.DRIVER || source == HeadingSource.DRIVER_CONFIRMED;
+                source = drivers ? HeadingSource.DRIVER_CONFIRMED : HeadingSource.CAMERAS;
                 owed = false;
                 freshEnabled = turned ? now : freshEnabled;
                 freshDisabled = turned ? now : freshDisabled;

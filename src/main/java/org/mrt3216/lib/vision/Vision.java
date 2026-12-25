@@ -262,6 +262,19 @@ public class Vision extends SubsystemBase {
                 : Optional.of(newestFused.pose().toPose2d());
     }
 
+    /**
+     * Whether steady views said within this time that our heading is right, while the robot was disabled, and
+     * no view since then that it is wrong.
+     */
+    public boolean camerasAgreeWithHeading(double maxAgeSecs) {
+        return disabledHeading.isHeadingRight(maxAgeSecs);
+    }
+
+    /** Whether a view said within this time that our heading is wrong, and no steady ones since that it is right. */
+    public boolean aViewDoubtsHeading(double maxAgeSecs) {
+        return disabledHeading.isHeadingDoubted(maxAgeSecs);
+    }
+
     /** Whether steady views of two cameras say different headings, while the robot is disabled. */
     public boolean camerasDisagree() {
         return disabledHeading.state() == DisabledHeading.State.CAMERAS_DISAGREE;
@@ -323,8 +336,9 @@ public class Vision extends SubsystemBase {
     /**
      * Lets vision correct the robot's heading once if the robot code restarted during a match, even
      * while enabled. Off unless this is called, at boot. It needs about a second of steady views of
-     * two or more tags while enabled, within half a minute of the restart, and does nothing once the
-     * driver or the cameras have set the heading. Logged under {@code Vision/RestartHeading}.
+     * two or more tags, within half a minute of the restart, and does nothing once the
+     * driver or the cameras have set the heading. With {@link #correctHeadingWhileDisabled} it works only
+     * while enabled. Logged under {@code Vision/RestartHeading}.
      * Call it after the robot code has set its own starting pose, if it does.
      *
      * <p>A command that holds a heading or follows a path at that moment turns the robot by the
@@ -344,8 +358,8 @@ public class Vision extends SubsystemBase {
      * Lets vision set the robot's heading while the robot is disabled and stands still, so that it may be
      * placed at any angle. Off unless this is called, at boot. It needs about a second of steady views of two
      * or more tags, and repeats when the robot was turned by hand and the gyro missed it. It never overrules
-     * a heading that the driver set and, once the robot was enabled, only a guess. Logged under {@code Vision/DisabledHeading}, and as {@code
-     * Drive/HeadingSource}.
+     * a heading that the driver set, also not one that it confirmed before. Once the robot was enabled it
+     * overrules only a guess. Logged under {@code Vision/DisabledHeading}, and as {@code Drive/HeadingSource}.
      *
      * @throws IllegalStateException as {@link #correctHeadingAfterRestart}
      */
@@ -555,7 +569,8 @@ public class Vision extends SubsystemBase {
         Logger.processInputs("Vision/RestartHeading/Inputs", restartInputs);
         wasEnabled |= restartInputs.enabled;
         restartHeading.update(
-                now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled);
+                now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled,
+                correctsWhileDisabled);
         disabledHeading.update(
                 now, correctsWhileDisabled && !restartInputs.enabled, consumer.yawRateRadPerSec());
         // The first contact is noted also when the robot has not asked: it is then not taken for a later one.
@@ -569,14 +584,14 @@ public class Vision extends SubsystemBase {
         if (control.headingSetCount() != headingSetCount || !control.mayTurnHeading()) {
             headingSetCount = control.headingSetCount();
             restartHeading.startOver();
-            disabledHeading.startOver();
+            disabledHeading.headingSet();
         }
     }
 
     private void updateRestartHeading() {
         // From the cameras already: they were as right before the first contact as they are now.
         boolean mayCorrect =
-                correctsAfterRestart && headingControl.get().headingSource() != HeadingSource.CAMERAS;
+                correctsAfterRestart && !headingControl.get().headingSource().isSeen();
         OptionalDouble correction = mayCorrect ? restartHeading.correction() : OptionalDouble.empty();
         if (correction.isPresent()
                 && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
@@ -596,6 +611,7 @@ public class Vision extends SubsystemBase {
             OptionalDouble correction = disabledHeading.correction();
             if (correction.isEmpty()) {
                 control.confirmHeading();
+                disabledHeading.headingConfirmed();
                 restartHeading.camerasSetHeading();
             } else if (control.turnHeading(new Rotation2d(correction.getAsDouble()))) {
                 headingTurned();
@@ -611,7 +627,7 @@ public class Vision extends SubsystemBase {
         headingCheck.clear();
         restartHeading.camerasSetHeading();
         restartHeading.startOver();
-        disabledHeading.startOver();
+        disabledHeading.headingTurned();
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */

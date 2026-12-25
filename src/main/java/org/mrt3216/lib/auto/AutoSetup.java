@@ -10,6 +10,8 @@ import com.pathplanner.lib.commands.PathfindingCommand;
 import com.pathplanner.lib.controllers.PPHolonomicDriveController;
 import com.pathplanner.lib.pathfinding.Pathfinding;
 import com.pathplanner.lib.util.PathPlannerLogging;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
@@ -25,7 +27,8 @@ import org.wpilib.tunable.Selectable;
 
 /** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
 public final class AutoSetup {
-    private static Command noAuto;
+    /** The "None" of each chooser: PathPlanner makes a new one each time. */
+    private static final List<Command> NO_AUTOS = new ArrayList<>();
     /** Whether {@link StartPosition#autosFromHere} settled where the robot is, so that its auto must not. */
     private static boolean keepsPose = false;
 
@@ -95,7 +98,7 @@ public final class AutoSetup {
      */
     public static LoggedNetworkChooser<Command> buildAutoChooser(String key) {
         Selectable<Command> chooser = AutoBuilder.buildAutoChooser();
-        noAuto = chooser.getSelected(); // PathPlanner's default is "None"
+        NO_AUTOS.add(chooser.getSelected()); // PathPlanner's default is "None"
         return new LoggedNetworkChooser<>(key, chooser);
     }
 
@@ -106,7 +109,7 @@ public final class AutoSetup {
 
     /** Whether this is a real auto: not missing, and not the "None" of {@link #buildAutoChooser}. */
     public static boolean isAuto(Command chosen) {
-        return chosen != null && chosen != noAuto;
+        return chosen != null && NO_AUTOS.stream().noneMatch(none -> none == chosen);
     }
 
     /** Where a PathPlanner auto starts, for the blue alliance. Empty for any other command. */

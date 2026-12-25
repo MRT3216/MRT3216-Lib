@@ -28,6 +28,7 @@ class StartLightTest {
     private HeadingSource source = HeadingSource.CAMERAS;
     private boolean onField = true;
     private boolean autoChosen = true;
+    private boolean sure = true;
     private boolean disagree = false;
     private boolean autoRan = false;
     private boolean restarted = false;
@@ -49,13 +50,26 @@ class StartLightTest {
                 StartLight.of(
                         new StartLight.Known(
                                 alliance, onField, autoChosen, start, source,
-                                pose != null ? pose : seen.orElse(START), seen, disagree, autoRan, restarted,
+                                pose != null ? pose : seen.orElse(START), seen, sure, disagree, autoRan, restarted,
                                 turnsItself, contradicted)));
     }
 
     @Test
     void seenAtItsStartItIsReady() {
         assertLight(Color.GREEN, "READY");
+        source = HeadingSource.DRIVER_CONFIRMED;
+        assertLight(Color.GREEN, "READY");
+    }
+
+    /** What is known to be wrong is said first. */
+    @Test
+    void whileTheCamerasAreNotSureOfTheHeadingItIsNotReady() {
+        sure = false;
+        assertLight(Color.YELLOW, "CHECKING HEADING");
+        seen = Optional.of(at(2.0, 4.5));
+        assertLight(Color.RED, "1.5 M FROM START");
+        seen = Optional.empty();
+        assertLight(Color.YELLOW, "NO TAG SEEN");
     }
 
     /** Either way round, and also where the angle passes half a turn. */

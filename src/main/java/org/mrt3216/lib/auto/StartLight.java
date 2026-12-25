@@ -46,6 +46,8 @@ record StartLight(Color color, String message) {
      * @param source where the heading comes from
      * @param pose where we take the robot to be, which follows it also when it is turned by hand
      * @param seen where the cameras see the robot now, if they do
+     * @param headingSure whether steady views said lately that our heading is right, and no view since that it
+     *     is wrong
      * @param camerasDisagree whether two cameras say different headings
      * @param autoRan whether an auto was cut off and nobody has driven since: {@code seen} is then where that
      *     left the robot, and the next auto goes by it
@@ -62,6 +64,7 @@ record StartLight(Color color, String message) {
             HeadingSource source,
             Pose2d pose,
             Optional<Pose2d> seen,
+            boolean headingSure,
             boolean camerasDisagree,
             boolean autoRan,
             boolean restarted,
@@ -73,7 +76,7 @@ record StartLight(Color color, String message) {
             return new StartLight(Color.RED, "NO ALLIANCE");
         }
         boolean checked =
-                (known.source() == HeadingSource.CAMERAS || known.autoRan()) && known.seen().isPresent();
+                (known.source().isSeen() || known.autoRan()) && known.seen().isPresent();
         if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
         }
@@ -101,7 +104,7 @@ record StartLight(Color color, String message) {
         }
         if (!checked) {
             // The gyro still knows how far a robot was turned that the cameras saw before.
-            return known.source() == HeadingSource.CAMERAS && isTurned(known, known.pose())
+            return known.source().isSeen() && isTurned(known, known.pose())
                     ? new StartLight(Color.RED, "TURN TO START")
                     : new StartLight(Color.YELLOW, "NO TAG SEEN");
         }
@@ -110,6 +113,9 @@ record StartLight(Color color, String message) {
         }
         if (isTurned(known, known.seen().get()) || isTurned(known, known.pose())) {
             return new StartLight(Color.RED, "TURN TO START");
+        }
+        if (!known.headingSure()) {
+            return new StartLight(Color.YELLOW, "CHECKING HEADING");
         }
         return new StartLight(Color.GREEN, "READY");
     }
