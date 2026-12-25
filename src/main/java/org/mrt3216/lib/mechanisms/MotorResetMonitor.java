@@ -69,6 +69,13 @@ public class MotorResetMonitor {
         setAlert(false);
     }
 
+    /** Call when homing failed: the position is not trusted until the next {@link #markHomed()}. */
+    public void markLost() {
+        homed = false;
+        positionLost = true;
+        setAlert(true);
+    }
+
     private void setAlert(boolean active) {
         if (alert != null) {
             alert.set(active);
@@ -80,7 +87,7 @@ public class MotorResetMonitor {
         return homed;
     }
 
-    /** True from a reset that happened after homing until the next {@link #markHomed()}. */
+    /** True from a reset after homing, or {@link #markLost()}, until the next {@link #markHomed()}. */
     public boolean positionLost() {
         return positionLost;
     }

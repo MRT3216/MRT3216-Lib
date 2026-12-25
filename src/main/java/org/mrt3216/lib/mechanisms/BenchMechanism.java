@@ -3,6 +3,8 @@
 
 package org.mrt3216.lib.mechanisms;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Function;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.MatchSummary;
@@ -12,6 +14,7 @@ import org.wpilib.command2.FunctionalCommand;
 import org.wpilib.command2.Subsystem;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.driverstation.RobotState;
+import org.wpilib.util.Alert;
 
 /**
  * The reference mechanism: one motor behind a {@link MechanismIO}, used to bench-test the pattern
@@ -35,12 +38,67 @@ import org.wpilib.driverstation.RobotState;
  * <p>Disabling clears the goal, so on re-enable the motor stays stopped until a new command sets
  * one; it never jumps back to a goal from before the disable. The robot's enabled state comes from
  * the Driver Station, which AdvantageKit logs and replays, so replay makes the same decisions.
+ *
+ * <p>A motor controller that reboots forgets where the mechanism is, so every goal would then be
+ * wrong. The mechanism stops, ends the running command, and takes no new goal until {@link
+ * #setHome} is called and the motor confirms that position; {@link #runVoltsCommand} still works, for
+ * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
+ * but needs no new homing when it comes back without a reboot. It takes a moment to be sure that a
+ * motor is silent, so a goal is reached only on positions sent after it was set. Both raise an alert.
  */
 public class BenchMechanism extends SubsystemBase {
     private final String logName;
     private final MechanismIO io;
     private final double toleranceRotations;
     private final MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+
+    /** Shared by name: an alert name can be used once per program, and tests build several of these. */
+    private static final Map<String, Alert> ALERTS = new HashMap<>();
+
+    private final Alert positionLostAlert;
+    private final Alert disconnectedAlert;
+    /**
+     * Holds whether the position is lost. At boot it is not, as the bench fixture starts at its zero;
+     * after that only {@link #checkHoming} says it is known again.
+     */
+    private final MotorResetMonitor resetMonitor = new MotorResetMonitor();
+
+    /**
+     * Loops a new home position has to be confirmed (0.5 s at 20 ms). Counted in loops, not seconds,
+     * so a replay decides the same.
+     */
+    static final int HOME_CONFIRM_LOOPS = 25;
+
+    /**
+     * New positions in a row, all at the home position, that confirm it. The first may have been on
+     * its way since before the motor took the home position, so one is not enough.
+     */
+    static final int HOME_FRESH_READINGS = 5;
+
+    /**
+     * New positions in a row, all at the goal and since it was set, before it counts as reached: one
+     * alone could be the last thing a motor said while passing it. The first may also have arrived
+     * just before the goal, so one is not enough.
+     */
+    static final int GOAL_FRESH_READINGS = 2;
+
+    /** Loops without an answer (0.5 s at 20 ms) before the alert: rides out a short CAN hiccup. */
+    static final int DISCONNECTED_ALERT_LOOPS = 25;
+
+    /**
+     * Loops in a row without a new position after which a goal no longer counts as reached: a silent
+     * TalonFX still counts as connected for up to half a second.
+     */
+    static final int GOAL_STALE_LOOPS = 3;
+
+    private int goalFreshReadings = 0;
+    private int stalePositionLoops = 0;
+    private int silentLoops = 0;
+
+    /** Where {@link #setHome} said the mechanism is, until that is confirmed; NaN when not homing. */
+    private double pendingHomeRotations = Double.NaN;
+    private int homeFreshReadings = 0;
+    private int homeLoopsLeft = 0;
 
     private double goalRotations = Double.NaN;
     private boolean atSetpoint = false;
@@ -56,13 +114,29 @@ public class BenchMechanism extends SubsystemBase {
      * @param ioFactory builds the IO for this subsystem. YAMS needs the subsystem to build its
      *     motor, which is why this takes a factory: {@code owner -> new MechanismIOSim(...)} in
      *     simulation, a YAMS-backed IO on the robot, {@code owner -> new MechanismIO() {}} in replay.
-     * @param toleranceRotations how close to the goal counts as at the setpoint
+     * @param toleranceRotations how close to the goal counts as at the setpoint, and to the home
+     *     position as homed; above zero
      */
     public BenchMechanism(
             String logName, Function<Subsystem, MechanismIO> ioFactory, double toleranceRotations) {
+        if (!Double.isFinite(toleranceRotations) || toleranceRotations <= 0.0) {
+            throw new IllegalArgumentException(
+                    logName + " needs a tolerance above zero, in rotations. Got " + toleranceRotations);
+        }
+        super(); // after the check: a refused mechanism must not stay registered with the scheduler
         this.logName = logName;
         this.io = ioFactory.apply(this);
         this.toleranceRotations = toleranceRotations;
+        positionLostAlert =
+                alert(
+                        logName + "/PositionLost",
+                        logName + " lost its position (motor reboot or failed homing)."
+                                + " It stays stopped until homed.");
+        disconnectedAlert = alert(logName + "/Disconnected", logName + " motor is disconnected.");
+    }
+
+    private static Alert alert(String name, String text) {
+        return ALERTS.computeIfAbsent(name, key -> new Alert(key, text, Alert.Level.HIGH));
     }
 
     @Override
@@ -70,6 +144,24 @@ public class BenchMechanism extends SubsystemBase {
         io.updateInputs(inputs);
         Logger.processInputs(logName, inputs);
         MatchSummary.shared().recordMotorTemperature(logName, inputs.temperatureCelsius);
+
+        // Only the alert and the summary wait; every decision below uses the answer of this loop.
+        silentLoops = inputs.connected ? 0 : silentLoops + 1;
+        boolean disconnected = silentLoops >= DISCONNECTED_ALERT_LOOPS;
+        MatchSummary.shared().recordConnection(logName, !disconnected);
+
+        if (inputs.resetOccurred) {
+            // Not only the goal: a group would go on to its next step without the mechanism.
+            stop();
+            failHoming(); // a home position on its way is forgotten again, or never arrived
+        }
+        checkHoming();
+        if (!inputs.connected && !Double.isNaN(goalRotations)) {
+            // The motor would act on a goal left behind the moment it returns, before a reboot shows.
+            release();
+        }
+        positionLostAlert.set(resetMonitor.positionLost());
+        disconnectedAlert.set(disconnected);
 
         // A disabled robot drops any held goal, so re-enabling never resumes a stale one.
         if (RobotState.isDisabled()) {
@@ -86,19 +178,34 @@ public class BenchMechanism extends SubsystemBase {
             release();
         }
 
-        atSetpoint = isAtSetpoint(goalRotations, inputs, toleranceRotations);
+        if (inputs.positionFresh) {
+            goalFreshReadings =
+                    isAtSetpoint(goalRotations, inputs, toleranceRotations) ? goalFreshReadings + 1 : 0;
+            stalePositionLoops = 0;
+        } else {
+            stalePositionLoops++;
+            if (stalePositionLoops >= GOAL_STALE_LOOPS) {
+                goalFreshReadings = 0; // positions on both sides of a silence are not in a row
+            }
+        }
+        boolean positionIsCurrent =
+                !inputs.positionTimed
+                        || (goalFreshReadings >= GOAL_FRESH_READINGS && stalePositionLoops < GOAL_STALE_LOOPS);
+        atSetpoint = positionIsCurrent && isAtSetpoint(goalRotations, inputs, toleranceRotations);
 
         Logger.recordOutput(logName + "/GoalRotations", goalRotations);
         Logger.recordOutput(logName + "/AtSetpoint", atSetpoint);
+        Logger.recordOutput(logName + "/PositionLost", positionLost());
         io.periodic();
     }
 
     /**
-     * True when a goal is set and the logged position is within the tolerance of it. Static on the
+     * True when a goal is set, the motor answers and the logged position is within the tolerance of it. Static on the
      * logged values, so it is unit-testable and replays exactly.
      */
     static boolean isAtSetpoint(double goalRotations, MotorInputs inputs, double toleranceRotations) {
-        return !Double.isNaN(goalRotations)
+        return inputs.connected
+                && !Double.isNaN(goalRotations)
                 && Math.abs(inputs.positionRotations - goalRotations) <= toleranceRotations;
     }
 
@@ -118,22 +225,89 @@ public class BenchMechanism extends SubsystemBase {
     }
 
     /**
+     * True when the position may be wrong, so no goal is accepted: from a motor reboot, and from
+     * {@link #setHome}, until the motor confirms the position it was homed to.
+     */
+    public boolean positionLost() {
+        return resetMonitor.positionLost() || isHoming();
+    }
+
+    /**
+     * Tells the motor where the mechanism is now, at the end of a homing routine with the mechanism
+     * at rest. Drops any goal: it was measured from the old zero.
+     *
+     * <p>Goals are accepted again once the motor has said that it took this very position, and has then
+     * sent {@link #HOME_FRESH_READINGS} new readings within the tolerance of it: normally about 0.1 s
+     * later. A {@link #goToCommand} started before that waits. An old reading that happens to match
+     * proves nothing, nor does a new one from a motor that never took the position. If that does not
+     * happen in {@link #HOME_CONFIRM_LOOPS} loops, or the mechanism is driven before it does, the
+     * position counts as lost, with the alert on, until it is homed again. So does a home position
+     * that is not a real number.
+     */
+    public void setHome(double rotations) {
+        release();
+        if (!Double.isFinite(rotations)) {
+            failHoming();
+            return;
+        }
+        pendingHomeRotations = rotations;
+        homeLoopsLeft = HOME_CONFIRM_LOOPS;
+        homeFreshReadings = 0;
+        io.resetPosition(rotations);
+    }
+
+    private boolean isHoming() {
+        return !Double.isNaN(pendingHomeRotations);
+    }
+
+    private void failHoming() {
+        pendingHomeRotations = Double.NaN;
+        resetMonitor.markLost();
+    }
+
+    /** Ends a homing once the logged inputs prove it, or once it has had its time. */
+    private void checkHoming() {
+        if (!isHoming()) {
+            return;
+        }
+        if (inputs.confirmedResetRotations != pendingHomeRotations
+                || !isAtSetpoint(pendingHomeRotations, inputs, toleranceRotations)) {
+            homeFreshReadings = 0;
+        } else if (inputs.positionFresh) {
+            homeFreshReadings++;
+        }
+        if (homeFreshReadings >= HOME_FRESH_READINGS) {
+            pendingHomeRotations = Double.NaN;
+            resetMonitor.markHomed();
+        } else if (--homeLoopsLeft <= 0) {
+            failHoming();
+        }
+    }
+
+    /**
      * Drives to a position and ends when there. On a normal finish the closed-loop goal stays set,
      * so the mechanism holds its position until another command takes the subsystem (even one that
      * sets no output), {@link #stop}, {@link #stopCommand} or a disable ends it. Stops the motor
      * only if interrupted; {@link #stop} during the command interrupts it. Zero output is safe for
      * this unloaded bench fixture; a loaded mechanism needs its own safe de-energized state (see
      * docs/how-to-add-a-mechanism.md).
+     *
+     * <p>While the position is lost or the motor does not answer it moves nothing and does not finish,
+     * so a sequence waits here instead of going on without the mechanism.
      */
     public Command goToCommand(double rotations) {
-        if (Double.isNaN(rotations)) {
-            throw new IllegalArgumentException("goToCommand needs a real position, not NaN");
+        if (!Double.isFinite(rotations)) {
+            throw new IllegalArgumentException("goToCommand needs a real position. Got " + rotations);
         }
         return new FunctionalCommand(
                 // The scheduler already lists the command (or the group it runs in) as this
                 // subsystem's owner. Claiming a hold left by an earlier command here keeps periodic
                 // from stopping the motor in the loop before the first setGoal.
-                () -> goalOwner = getCurrentCommand(),
+                () -> {
+                    goalOwner = getCurrentCommand();
+                    // Also for a goal that is held already: the motor may have gone silent since.
+                    startGoal();
+                },
                 () -> setGoal(rotations),
                 interrupted -> {
                     if (interrupted) {
@@ -159,9 +333,17 @@ public class BenchMechanism extends SubsystemBase {
         return Commands.run(() -> setVoltage(volts), this).finallyDo(interrupted -> release());
     }
 
+    private void startGoal() {
+        atSetpoint = false;
+        goalFreshReadings = 0;
+    }
+
     private void setGoal(double rotations) {
+        if (positionLost() || !inputs.connected) {
+            return;
+        }
         if (rotations != goalRotations) {
-            atSetpoint = false;
+            startGoal();
         }
         goalRotations = rotations;
         // Always with the goal: a goal without its owner would look like another command's hold.
@@ -170,6 +352,10 @@ public class BenchMechanism extends SubsystemBase {
     }
 
     private void setVoltage(double volts) {
+        if (isHoming()) {
+            // Moving, it could pass the home position in the old count and look confirmed.
+            failHoming();
+        }
         goalRotations = Double.NaN;
         atSetpoint = false;
         io.setVoltage(volts);
