@@ -21,6 +21,12 @@ record StartLight(Color color, String message) {
     /** Farthest the robot may stand from the start of its auto, meters. */
     static final double MAX_FROM_START_METERS = 1.0;
 
+    /**
+     * Farthest the robot may be turned from the start of its auto. An auto that sets the pose to its start
+     * keeps the whole error, and so does teleop: 5 degrees are 9 cm to the side for each meter driven.
+     */
+    static final double MAX_TURNED_DEG = 5.0;
+
     enum Color {
         GREEN,
         YELLOW,
@@ -81,6 +87,11 @@ record StartLight(Color color, String message) {
             if (!(meters <= MAX_FROM_START_METERS)) {
                 return new StartLight(
                         Color.RED, String.format(Locale.ROOT, "%.1f M FROM START", meters));
+            }
+            double turnedDeg =
+                    known.seen().get().getRotation().minus(known.start().get().getRotation()).getDegrees();
+            if (!(Math.abs(turnedDeg) <= MAX_TURNED_DEG)) {
+                return new StartLight(Color.RED, "TURN TO START");
             }
         }
         return new StartLight(Color.GREEN, "READY");

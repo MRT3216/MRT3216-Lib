@@ -15,6 +15,7 @@ import com.pathplanner.lib.config.PIDConstants;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
@@ -33,6 +34,8 @@ import org.mrt3216.lib.vision.VisionParams;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.Commands;
+import org.wpilib.driverstation.MatchState;
+import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.internal.DriverStationBackend;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
@@ -224,6 +227,13 @@ class StartPositionTest {
         return red ? AllianceStationID.RED_1 : AllianceStationID.BLUE_1;
     }
 
+    /** What the light says of a robot near the start of its auto, by how far it is really turned. */
+    private String nearStart() {
+        boolean red = MatchState.getAlliance().equals(Optional.of(Alliance.RED));
+        double turned = truth.getRotation().minus(startOn(red).getRotation()).getDegrees();
+        return Math.abs(turned) < 5.0 ? "READY" : "TURN TO START";
+    }
+
     private void assertAt(Pose2d pose, HeadingSource source, String message) {
         assertEquals(source, drive.headingSource(), message);
         double headingDeg = pose.getRotation().minus(drive.getRotation()).getDegrees();
@@ -247,8 +257,10 @@ class StartPositionTest {
                 loops(1);
                 assertAt(start, HeadingSource.GUESS, "NO TAG SEEN");
                 loops(150);
-                assertAt(truth, HeadingSource.CAMERAS, "READY");
-                assertEquals(StartLight.Color.GREEN, startPosition.light().color());
+                assertAt(truth, HeadingSource.CAMERAS, nearStart());
+                assertEquals(
+                        Math.abs(degrees) < 5.0 ? StartLight.Color.GREEN : StartLight.Color.RED,
+                        startPosition.light().color());
             }
         }
     }
@@ -294,7 +306,7 @@ class StartPositionTest {
         assertEquals(StartLight.Color.RED, startPosition.light().color());
         station(AllianceStationID.BLUE_1);
         loops(1);
-        assertAt(truth, HeadingSource.CAMERAS, "READY"); // no guess in its place
+        assertAt(truth, HeadingSource.CAMERAS, nearStart()); // no guess in its place
     }
 
     @Test
@@ -322,7 +334,7 @@ class StartPositionTest {
         loops(150);
         assertEquals(HeadingSource.CAMERAS, drive.headingSource());
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-6, "it stays as it was");
-        assertEquals("READY", startPosition.light().message());
+        assertEquals(nearStart(), startPosition.light().message());
     }
 
     /** The button takes a missing alliance for blue. */
@@ -367,7 +379,7 @@ class StartPositionTest {
             assertEquals("CAMERAS DISAGREE", startPosition.light().message());
             cameras.get(wrong).covered = true;
             loops(150);
-            assertAt(truth, HeadingSource.CAMERAS, "READY");
+            assertAt(truth, HeadingSource.CAMERAS, nearStart());
         }
     }
 
@@ -379,7 +391,7 @@ class StartPositionTest {
             truth = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(90.0));
             station(AllianceStationID.BLUE_1);
             loops(150);
-            assertAt(truth, HeadingSource.CAMERAS, "READY");
+            assertAt(truth, HeadingSource.CAMERAS, nearStart());
             for (int i = 0; i < 70; i++) {
                 truth = new Pose2d(2.0, 3.0, truth.getRotation().plus(Rotation2d.fromDegrees(1.0)));
                 gyro.yawDeg += noticed ? 1.0 : 0.0;
@@ -388,7 +400,7 @@ class StartPositionTest {
             }
             gyro.rate = 0.0;
             loops(150);
-            assertAt(truth, HeadingSource.CAMERAS, "READY");
+            assertAt(truth, HeadingSource.CAMERAS, nearStart());
         }
     }
 
@@ -496,7 +508,7 @@ class StartPositionTest {
         loops(100);
         cover();
         loops(98);
-        assertAt(BLUE_START, HeadingSource.CAMERAS, "READY");
+        assertAt(BLUE_START, HeadingSource.CAMERAS, nearStart());
         loops(4);
         assertAt(BLUE_START, HeadingSource.CAMERAS, "NO TAG SEEN");
     }

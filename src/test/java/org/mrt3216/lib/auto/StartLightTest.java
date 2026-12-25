@@ -14,6 +14,7 @@ import org.mrt3216.lib.vision.HeadingSource;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Transform2d;
 
 /** What the drive team is told before a match. */
 class StartLightTest {
@@ -48,6 +49,21 @@ class StartLightTest {
     @Test
     void seenAtItsStartItIsReady() {
         assertLight(Color.GREEN, "READY");
+    }
+
+    /** Either way round, and also where the angle passes half a turn. */
+    @Test
+    void turnedByMoreThanFiveDegreesIsRed() {
+        for (double facing : new double[] {20.0, 179.0, -179.0}) {
+            for (double off : new double[] {4.9, -4.9, 5.1, -5.1, 90.0, 180.0}) {
+                start = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(facing)));
+                seen = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(facing + off)));
+                boolean ready = Math.abs(off) < 5.0;
+                assertLight(ready ? Color.GREEN : Color.RED, ready ? "READY" : "TURN TO START");
+            }
+        }
+        seen = Optional.of(at(2.0, 4.5).plus(new Transform2d(0.0, 0.0, Rotation2d.fromDegrees(90.0))));
+        assertLight(Color.RED, "1.5 M FROM START"); // the longer way first
     }
 
     /** Any command that is no PathPlanner auto, or one without a starting pose. */
