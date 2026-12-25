@@ -13,7 +13,10 @@ import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.ArrayDeque;
 import java.util.Queue;
+import java.util.Arrays;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.wpilib.simulation.AlertSim;
 import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.MatchSummary;
@@ -70,18 +73,24 @@ class SwerveDrivePeriodicTest {
         }
     }
 
-    /** Scripted gyro. */
+    /** Scripted gyro. The samples of the loop in which it returns or reports a reboot are old. */
     private static final class FakeGyroIO implements GyroIO {
+        private boolean wasGone = false;
         boolean connected = true;
+        boolean resetOccurred = false;
         Rotation2d[] yawPositions = new Rotation2d[] {Rotation2d.ZERO, Rotation2d.ZERO};
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = connected;
+            inputs.resetOccurred = resetOccurred;
             inputs.yawPosition =
                     yawPositions.length > 0 ? yawPositions[yawPositions.length - 1] : Rotation2d.ZERO;
             inputs.odometryYawTimestamps = new double[yawPositions.length];
             inputs.odometryYawPositions = yawPositions;
+            inputs.odometryYawIsNew = new boolean[yawPositions.length];
+            Arrays.fill(inputs.odometryYawIsNew, !resetOccurred && !wasGone);
+            wasGone = !connected || yawPositions.length == 0;
         }
     }
 
@@ -370,6 +379,160 @@ class SwerveDrivePeriodicTest {
         assertEquals(0.2, drive.getRotation().getRadians(), 1e-3);
     }
 
+    /** Issue #118: the gyro restarts at 0 while the robot faces 90 degrees. */
+    @Test
+    void aGyroRebootKeepsTheHeadingAndRaisesAnAlertUntilTheHeadingIsReset() {
+        for (double facing : new double[] {90.0, -120.0}) {
+            flush();
+            int before = rebootsInSummary();
+            gyroLoops(facing, 30); // a jump, so believed after half a second
+            assertEquals(facing, drive.getRotation().getDegrees(), EPS);
+            assertFalse(isRebootAlertOn());
+
+            gyro.resetOccurred = true;
+            gyroLoops(0.0, 1);
+            gyro.resetOccurred = false;
+            assertEquals(facing, drive.getRotation().getDegrees(), EPS);
+            assertTrue(isRebootAlertOn());
+            gyroLoops(0.0, 3);
+            assertEquals(facing, drive.getRotation().getDegrees(), EPS);
+            assertTrue(drive.isGyroYawFromGyro(), "it is used again");
+            gyroLoops(8.0, 1);
+            assertEquals(facing + 8.0, drive.getRotation().getDegrees(), EPS, "and still turns it");
+            assertTrue(isRebootAlertOn());
+            assertEquals(before + 1, rebootsInSummary());
+
+            drive.setPose(new Pose2d(1.0, 2.0, Rotation2d.fromDegrees(10.0)));
+            gyroLoops(13.0, 1);
+            assertEquals(15.0, drive.getRotation().getDegrees(), EPS);
+            assertFalse(isRebootAlertOn());
+            gyroLoops(13.0, 30); // the half second after the report is over
+        }
+    }
+
+    /** The wheels supply the turn while it is gone, and its own zero is not believed after. */
+    @Test
+    void aGyroThatWasGoneAndRebootedGoesOnFromTheWheels() {
+        flush();
+        gyroLoops(90.0, 30);
+        gyro.connected = false;
+        gyro.yawPositions = new Rotation2d[] {};
+        spinInPlace(0.2);
+        gyro.connected = true;
+        gyro.resetOccurred = true;
+        gyroLoops(0.0, 1);
+        gyro.resetOccurred = false;
+        gyroLoops(0.0, 3);
+        assertEquals(90.0 + Math.toDegrees(0.2), drive.getRotation().getDegrees(), 0.1);
+        drive.setPose(Pose2d.ZERO);
+    }
+
+    /**
+     * Facing 90 degrees and driving at 1 m/s, so any wrong heading, even for one loop, also shows in
+     * the position. The gyro drops out for three loops each time.
+     */
+    @Test
+    void aGyroRebootWhileDrivingMovesNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(3, null);
+        driveLoops(20, 0.0); // it rebooted, and nobody has said so yet
+        reportReboot(0.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(69);
+    }
+
+    @Test
+    void aSeparateRebootSoonAfterADropoutMovesNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(3, null);
+        driveLoops(10, 95.0); // the gap healed; the gyro knows better, but is not trusted yet
+        reportReboot(95.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(59);
+    }
+
+    @Test
+    void twoDropoutsAndALateReportMoveNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(3, null);
+        driveLoops(8, 0.0);
+        driveLoops(3, null);
+        driveLoops(20, 0.0);
+        reportReboot(0.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(80);
+    }
+
+    /** It never misses a loop: only its yaw gives it away until the report comes. */
+    @Test
+    void aZeroBeforeItsReportWhileDrivingMovesNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(20, 0.0);
+        reportReboot(0.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(66);
+    }
+
+    private void startFacing90() {
+        flush();
+        gyroLoops(90.0, 1);
+        drive.setPose(new Pose2d(0.0, 0.0, Rotation2d.fromDegrees(90.0)));
+    }
+
+    /** Straight ahead, 2 cm per loop, checked in every loop; no yaw: the gyro does not answer. */
+    private void driveLoops(int loops, Double yawDegrees) {
+        for (int i = 0; i < loops; i++) {
+            for (FakeModuleIO m : modules) {
+                m.drive(base, 0.02, clock, clock + 0.01, Rotation2d.ZERO);
+            }
+            gyro.connected = yawDegrees != null;
+            Rotation2d yaw = Rotation2d.fromDegrees(yawDegrees != null ? yawDegrees : 0.0);
+            gyro.yawPositions = yawDegrees != null ? new Rotation2d[] {yaw, yaw} : new Rotation2d[] {};
+            drive.periodic();
+            base += 0.02;
+            clock += 0.02;
+            assertEquals(90.0, drive.getRotation().getDegrees(), EPS, "loop " + i);
+            assertEquals(0.0, drive.getPose().getX(), EPS, "loop " + i);
+        }
+    }
+
+    private void reportReboot(double yawDegrees) {
+        gyro.resetOccurred = true;
+        driveLoops(1, yawDegrees);
+        gyro.resetOccurred = false;
+    }
+
+    private void assertDrovePerfectly(int loops) {
+        assertEquals(loops * 0.02, drive.getPose().getY(), 1e-6);
+    }
+
+    /** Loops at rest with the gyro reading {@code yawDegrees}. */
+    private void gyroLoops(double yawDegrees, int loops) {
+        for (int i = 0; i < loops; i++) {
+            clock += 0.02;
+            for (FakeModuleIO m : modules) {
+                m.flush(base, clock);
+            }
+            gyro.yawPositions = new Rotation2d[] {Rotation2d.fromDegrees(yawDegrees)};
+            drive.periodic();
+        }
+    }
+
+    private static boolean isRebootAlertOn() {
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(alert -> alert.text.startsWith("Gyro rebooted."));
+    }
+
+    private static int rebootsInSummary() {
+        var match =
+                Pattern.compile("\"Drive/GyroRebooted\":(\\d+)").matcher(MatchSummary.shared().toJson());
+        return match.find() ? Integer.parseInt(match.group(1)) : 0;
+    }
+
     /** Two samples in which the wheels turn the robot CCW by {@code theta} radians. */
     private void spinInPlace(double theta) {
         double d = Math.hypot(0.3, 0.3) * theta;
@@ -413,7 +576,7 @@ class SwerveDrivePeriodicTest {
         public void updateInputs(GyroIOInputs inputs) {
             timestamps.add(0.0);
             yaws.add(yawDegrees);
-            filter.update(inputs, allOk, true, allOk, timestamps, yaws);
+            filter.update(inputs, allOk, true, allOk, timestamps, yaws, new ArrayDeque<>(), 0.0);
             inputs.yawVelocityRadPerSec = yawRateRadPerSec;
             inputs.diagnosticsConnected = diagnosticsConnected;
         }
@@ -455,7 +618,7 @@ class SwerveDrivePeriodicTest {
                 null);
     }
 
-    private static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+    static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
             module(double x, double y) {
         SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
                 new SwerveModuleConstants<>();

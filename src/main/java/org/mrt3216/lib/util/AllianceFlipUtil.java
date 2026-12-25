@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.util;
 
+import com.pathplanner.lib.util.FlippingUtil;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.math.geometry.Pose2d;
@@ -36,14 +37,21 @@ public final class AllianceFlipUtil {
     /**
      * Sets the field size and symmetry for this season.
      *
-     * <p>This only affects coordinates wrapped in {@code apply(...)}. PathPlanner flips paths with
-     * its own setting: {@code AutoSetup} passes only {@link #shouldFlip} to it, so configuring
-     * {@code MIRRORED} here does not change how paths flip.
+     * <p>PathPlanner flips paths and autos with its own copy of these, which starts at the 2026 field.
+     * This sets that copy too, so a red auto starts where {@code apply(...)} says. Its map for
+     * pathfinding is a file of each robot ({@code deploy/pathplanner/navgrid.json}) and does not change
+     * with this.
      */
     public static void configure(double lengthMeters, double widthMeters, Symmetry fieldSymmetry) {
         fieldLengthMeters = lengthMeters;
         fieldWidthMeters = widthMeters;
         symmetry = fieldSymmetry;
+        FlippingUtil.fieldSizeX = lengthMeters;
+        FlippingUtil.fieldSizeY = widthMeters;
+        FlippingUtil.symmetryType =
+                fieldSymmetry == Symmetry.MIRRORED
+                        ? FlippingUtil.FieldSymmetry.kMirrored
+                        : FlippingUtil.FieldSymmetry.kRotational;
     }
 
     /** True when the robot is on the red alliance (read from logged DS data, so replay-safe). */
