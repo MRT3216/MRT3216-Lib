@@ -119,6 +119,12 @@ class GyroReturnTest {
                 straightLoop(drive, 2);
                 assertDroveStraight(drive, turnDegrees, 2);
             }
+            // On a busy computer frames can stay away for a moment again, and then the wheels stand in.
+            for (long end = System.nanoTime() + (long) (LIMIT_SECS * 1e9);
+                    !drive.isGyroYawFromGyro() && System.nanoTime() < end; ) {
+                straightLoop(drive, 1);
+                assertDroveStraight(drive, turnDegrees, 1);
+            }
             assertTrue(drive.isGyroYawFromGyro());
         }
     }

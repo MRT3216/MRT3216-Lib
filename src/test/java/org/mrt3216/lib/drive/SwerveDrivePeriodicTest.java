@@ -16,6 +16,7 @@ import java.util.Queue;
 import java.util.Arrays;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogTable;
 import org.wpilib.simulation.AlertSim;
 import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.util.ImuMountCheck;
@@ -153,6 +154,40 @@ class SwerveDrivePeriodicTest {
         assertEquals(2.0, drive.getSimTruePose().getX(), EPS);
         assertEquals(3.05, drive.getSimTruePose().getY(), EPS);
         assertEquals(90.0, drive.getSimTruePose().getRotation().getDegrees(), EPS);
+    }
+
+    /** Away from the field's corner, so that turning around that corner would show. */
+    @Test
+    void turningTheHeadingKeepsThePlace() {
+        flush();
+        drive.setPose(new Pose2d(3.0, 4.0, Rotation2d.fromDegrees(20.0)));
+        int sets = drive.headingSetCount();
+        Pose2d truth = drive.getSimTruePose();
+        assertTrue(drive.turnHeading(Rotation2d.fromDegrees(-90.0)));
+        assertEquals(3.0, drive.getPose().getX(), EPS);
+        assertEquals(4.0, drive.getPose().getY(), EPS);
+        assertEquals(-70.0, drive.getPose().getRotation().getDegrees(), EPS);
+        assertEquals(sets, drive.headingSetCount());
+        assertEquals(truth, drive.getSimTruePose());
+        driveTwoSamples(0.05, Rotation2d.ZERO);
+        assertEquals(-70.0, drive.getRotation().getDegrees(), EPS, "and it stays");
+        drive.setPose(Pose2d.ZERO);
+        assertEquals(sets + 1, drive.headingSetCount());
+    }
+
+    /** A replay takes it from the log, whatever the Driver Station of that computer says. */
+    @Test
+    void whoSetTheHeadingIsLogged() {
+        for (boolean driver : new boolean[] {true, false}) {
+            HeadingSetInputs logged = new HeadingSetInputs();
+            logged.byDriver = driver;
+            LogTable table = new LogTable(0);
+            logged.toLog(table);
+            HeadingSetInputs replayed = new HeadingSetInputs();
+            replayed.byDriver = !driver;
+            replayed.fromLog(table);
+            assertEquals(driver, replayed.byDriver);
+        }
     }
 
     @Test
