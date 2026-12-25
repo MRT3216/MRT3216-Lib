@@ -185,10 +185,28 @@ class AutoSetupTest {
         drivesToTheGoal(50);
     }
 
-    @Test
-    void theWarmupRunsToItsEndWhileDisabled() throws InterruptedException {
+    /** Whether the warmup has ended since this was called. */
+    private boolean[] warmupEnds() {
         boolean[] ended = {false};
         scheduler.onCommandFinish(command -> ended[0] |= command.getName().equals("PathfindingWarmup"));
+        return ended;
+    }
+
+    /** For good: it must not go on at the next disable, with a path that is not its own. */
+    @Test
+    void theWarmupEndsWhenTheRobotIsEnabled() throws InterruptedException {
+        boolean[] ended = warmupEnds();
+        awaitTheLastPath();
+        loops(10);
+        assertFalse(ended[0]);
+        setEnabled(true);
+        loops(1);
+        assertTrue(ended[0]);
+    }
+
+    @Test
+    void theWarmupRunsToItsEndWhileDisabled() throws InterruptedException {
+        boolean[] ended = warmupEnds();
         awaitTheLastPath();
         loops(1);
         assertFalse(Pathfinding.isNewPathAvailable(), "the warmup did not take its path");
