@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.RotationsPerSecond;
 
+import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
@@ -18,6 +19,7 @@ import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.ctre.phoenix6.signals.MagnetHealthValue;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
@@ -591,13 +593,17 @@ class MechanismIOYamsTest {
         SmartMechanism mechanism = mechanismWithEncoder(62, encoder, true);
         MechanismIOYams io = new MechanismIOYams(mechanism);
         TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        List<StatusSignal<Boolean>> words =
+                List.of(
+                        talon.getFault_RemoteSensorDataInvalid(),
+                        talon.getStickyFault_RemoteSensorDataInvalid());
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         for (int i = 0; i < 4; i++) {
             Thread.sleep(100);
             io.updateInputs(inputs);
         }
         assertTrue(inputs.positionFresh);
-        SimulatedMotors.setRate(talon.getFault_RemoteSensorDataInvalid(), 0.0);
+        setRates(words, 0.0);
         Thread.sleep(50);
         io.updateInputs(inputs); // uses the motor's last word
         SimulatedMotors.setRate(encoder.getPosition(), 100.0);
@@ -606,7 +612,7 @@ class MechanismIOYamsTest {
         Thread.sleep(50);
         io.resetPosition(0.0);
         SimulatedMotors.setRate(encoder.getPosition(), 0.0);
-        SimulatedMotors.setRate(talon.getFault_RemoteSensorDataInvalid(), 100.0);
+        setRates(words, 100.0);
         Thread.sleep(50);
         io.updateInputs(inputs);
         assertFalse(inputs.positionFresh);
@@ -703,6 +709,12 @@ class MechanismIOYamsTest {
         assertFalse(inputs.positionFresh, "none arrived");
     }
 
+    private static void setRates(List<StatusSignal<Boolean>> signals, double hz) {
+        for (var signal : signals) {
+            SimulatedMotors.setRate(signal, hz);
+        }
+    }
+
     private static void sleep(long millis) {
         try {
             Thread.sleep(millis);
@@ -789,6 +801,83 @@ class MechanismIOYamsTest {
         }
     }
 
+    /**
+     * A fault that comes and goes between two loops: no read of the fault itself ever shows it. The
+     * loop after it must know all the same, and a while later everything counts again.
+     */
+    @Test
+    void aFaultThatIsOverBeforeTheNextLoopIsStillSeen() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANcoder encoder = new CANcoder(16, new CANBus(""));
+        SmartMechanism mechanism = mechanismWithEncoder(16, encoder, true);
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        encoder.getSimState().setRawPosition(0.25);
+        for (int round = 0; round < 3; round++) {
+            boolean counts = false;
+            for (int i = 0; i < 25; i++) {
+                Thread.sleep(20);
+                io.updateInputs(inputs);
+                counts = inputs.positionFresh;
+            }
+            assertTrue(counts, "round " + round);
+            assertFalse(inputs.encoderFault, "an old fault is over at last");
+
+            encoder.getSimState().setMagnetHealth(MagnetHealthValue.Magnet_Red);
+            Thread.sleep(60);
+            encoder.getSimState().setMagnetHealth(MagnetHealthValue.Magnet_Green);
+            Thread.sleep(60);
+            assertFalse(talon.getFault_RemoteSensorDataInvalid().getValue(), "over again");
+            io.updateInputs(inputs);
+            assertTrue(inputs.encoderFault, "round " + round);
+            assertFalse(inputs.positionFresh);
+        }
+    }
+
+    /** The same position and speed as YAMS works out from the rotor, for each gearing and direction. */
+    @Test
+    void theLoggedPositionAndSpeedAreThoseOfYams() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        TalonFX talon = SimulatedMotors.awaitAnswer(new TalonFX(15, new CANBus("")));
+        for (double gearing : new double[] {1.0, 4.0, 27.5}) {
+            for (boolean inverted : new boolean[] {false, true}) {
+                String what = gearing + " to 1, inverted " + inverted;
+                var config =
+                        new SmartMotorControllerConfig(new SubsystemBase() {})
+                                .withGearing(gearing)
+                                .withMotorInverted(inverted);
+                var motor = new TalonFXWrapper(talon, DCMotor.getKrakenX60(1), config);
+                MechanismIOYams io = new MechanismIOYams(new BareMechanism(motor));
+                MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+                talon.getSimState().setRawRotorPosition(5.0);
+                talon.getSimState().setRotorVelocity(12.0);
+                Thread.sleep(400); // the rotor's own signals are slow
+                io.updateInputs(inputs);
+                assertEquals(12.0 / gearing, Math.abs(inputs.velocityRotationsPerSec), 0.01, what);
+                assertEquals(
+                        motor.getMechanismVelocity().in(RotationsPerSecond),
+                        inputs.velocityRotationsPerSec,
+                        0.01,
+                        what);
+                assertEquals(
+                        motor.getMechanismPosition().in(Rotations), inputs.positionRotations, 0.01, what);
+            }
+        }
+    }
+
+    @Test
+    void eitherFaultCountsAndOnlyOneThatIsOverIsCleared() {
+        assertFalse(MechanismIOYams.Voucher.isReported(false, false));
+        assertTrue(MechanismIOYams.Voucher.isReported(true, false));
+        assertTrue(MechanismIOYams.Voucher.isReported(false, true));
+        assertTrue(MechanismIOYams.Voucher.isReported(true, true));
+        assertFalse(MechanismIOYams.Voucher.isOver(false, false));
+        assertFalse(MechanismIOYams.Voucher.isOver(true, false));
+        assertTrue(MechanismIOYams.Voucher.isOver(false, true));
+        assertFalse(MechanismIOYams.Voucher.isOver(true, true));
+    }
+
     /** What can come from an external encoder and from the motor that judges it, in one loop. */
     private enum Reading {
         FRESH,
@@ -796,15 +885,19 @@ class MechanismIOYamsTest {
         POSITION_FAILED,
         WORD_OLD,
         WORD_FAILED,
+        STICKY_OLD,
+        STICKY_FAILED,
         BOTH_OLD,
         /** The motor says that the data is invalid; new positions keep coming. */
         FAULTED,
         /** The same, but the motor needs two loops to say so. */
-        UNPLUGGED
+        UNPLUGGED,
+        /** The fault came and went since the last loop: only the sticky one still shows it. */
+        MISSED_FAULT
     }
 
     /**
-     * Every kind of reading, in every order, five in a row. The rules say what may count as new
+     * Every kind of reading, in every order, four in a row. The rules say what may count as new
      * without repeating how the code works it out.
      */
     @Test
@@ -816,10 +909,11 @@ class MechanismIOYamsTest {
                         mechanism(29), () -> true, () -> false, r -> true, () -> vouched[0], true);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         Reading[] kinds = Reading.values();
-        int length = 5;
+        int length = 4;
         double now = 1.0;
         double position = 1.0; // when each last arrived
         double word = 1.0;
+        double sticky = 1.0;
         for (int order = 0; order < Math.pow(kinds.length, length); order++) {
             Reading[] sequence = new Reading[length + 3];
             sequence[0] = sequence[1] = sequence[2] = Reading.FRESH;
@@ -827,7 +921,9 @@ class MechanismIOYamsTest {
                 sequence[i + 3] = kinds[rest % kinds.length];
             }
             boolean invalid = false; // the word last arrived
+            boolean stickyInvalid = false;
             int newSinceFineWord = 0;
+            int newSinceFineSticky = 0;
             int newSincePosition = 0;
             int unplugged = 0;
             int newWhileUnplugged = 0;
@@ -841,6 +937,10 @@ class MechanismIOYamsTest {
                                 && kind != Reading.BOTH_OLD;
                 boolean wordArrives =
                         kind != Reading.WORD_OLD && kind != Reading.WORD_FAILED && kind != Reading.BOTH_OLD;
+                boolean stickyArrives =
+                        kind != Reading.STICKY_OLD
+                                && kind != Reading.STICKY_FAILED
+                                && kind != Reading.BOTH_OLD;
                 unplugged = kind == Reading.UNPLUGGED ? unplugged + 1 : 0;
                 if (positionArrives) {
                     position = now;
@@ -851,19 +951,30 @@ class MechanismIOYamsTest {
                     invalid = kind == Reading.FAULTED || unplugged > 2;
                     newSinceFineWord = 0;
                 }
+                if (stickyArrives) {
+                    sticky = now - 0.004;
+                    // It is cleared as soon as the fault is over.
+                    stickyInvalid =
+                            kind == Reading.FAULTED || unplugged > 2 || kind == Reading.MISSED_FAULT;
+                    newSinceFineSticky = 0;
+                }
                 vouched[0] =
                         voucher.vouch(
                                 kind == Reading.POSITION_FAILED ? Double.NaN : position,
                                 kind == Reading.WORD_FAILED ? Double.NaN : word,
-                                invalid);
+                                kind == Reading.STICKY_FAILED ? Double.NaN : sticky,
+                                invalid || stickyInvalid);
                 io.updateInputs(inputs);
                 newWhileUnplugged =
                         kind != Reading.UNPLUGGED ? 0 : newWhileUnplugged + (inputs.positionFresh ? 1 : 0);
-                assertTrue(newWhileUnplugged <= BenchMechanism.ENCODER_FAULT_READINGS, what);
+                assertTrue(newWhileUnplugged <= 2, "only until the motor says so: " + what);
 
                 if (inputs.positionFresh) {
-                    assertFalse(invalid, "the motor's last word is that it is worth nothing: " + what);
+                    assertFalse(
+                            invalid || stickyInvalid, "the motor's last word is that it is worth nothing: " + what);
                     assertTrue(kind != Reading.POSITION_FAILED && kind != Reading.WORD_FAILED, what);
+                    assertTrue(kind != Reading.STICKY_FAILED, what);
+                    assertTrue(++newSinceFineSticky <= 1, "one word vouches once: " + what);
                     assertTrue(kind != Reading.BOTH_OLD || i > 0 && sequence[i - 1] != kind, what);
                     // One may still count after the last message; a goal needs two
                     assertTrue(++newSinceFineWord <= 1, "one word vouches once: " + what);
@@ -907,7 +1018,10 @@ class MechanismIOYamsTest {
                             ? talon.getPosition()
                             : sensor == 1 ? cancoder.getPosition() : candi.getPWM1Position();
             var otherInput = candi.getPWM2Position(); // in the same message
-            var word = talon.getFault_RemoteSensorDataInvalid();
+            List<StatusSignal<Boolean>> words =
+                    List.of(
+                            talon.getFault_RemoteSensorDataInvalid(),
+                            talon.getStickyFault_RemoteSensorDataInvalid());
             MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
             // 0 good, 1 position silent, 2 word silent, 3 both silent, 4 worth nothing
             int states = sensor == 1 ? 5 : 4;
@@ -921,14 +1035,14 @@ class MechanismIOYamsTest {
                         cancoder.getSimState()
                                 .setMagnetHealth(
                                         state == 4 ? MagnetHealthValue.Magnet_Red : MagnetHealthValue.Magnet_Green);
-                        SimulatedMotors.setRate(word, wordHz);
+                        setRates(words, wordHz);
                         Thread.sleep(sensor == 1 ? 150 : 50);
                         io.updateInputs(inputs); // what was still on its way
                         // The motor vouches for its own position by sending it
                         boolean good = state == 0 || sensor == 0 && state == 2;
                         int counted = 0;
                         for (int i = 0; i < 3; i++) {
-                            SimulatedMotors.setRate(word, wordHz);
+                            setRates(words, wordHz);
                             Thread.sleep(40);
                             io.updateInputs(inputs);
                             counted += inputs.positionFresh ? 1 : 0;
@@ -956,7 +1070,10 @@ class MechanismIOYamsTest {
         MechanismIOYams io = new MechanismIOYams(mechanism);
         TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        var fault = talon.getFault_RemoteSensorDataInvalid();
+        List<StatusSignal<Boolean>> words =
+                List.of(
+                        talon.getFault_RemoteSensorDataInvalid(),
+                        talon.getStickyFault_RemoteSensorDataInvalid());
         for (int round = 0; round < 2; round++) {
             Thread.sleep(700); // it may ask again
             io.updateInputs(inputs);
@@ -964,12 +1081,12 @@ class MechanismIOYamsTest {
             io.updateInputs(inputs);
             assertTrue(inputs.positionFresh, "round " + round);
 
-            SimulatedMotors.setRate(fault, 0.0);
+            setRates(words, 0.0); // Phoenix's simulation sends both in one message
             Thread.sleep(150);
             io.updateInputs(inputs); // what was still on its way; and it asks again
             var position = encoder.getPosition();
             double was = position.getAllTimestamps().getSystemTimestamp().getTime();
-            SimulatedMotors.setRate(fault, 0.0);
+            setRates(words, 0.0); // Phoenix's simulation sends both in one message
             Thread.sleep(50);
             io.updateInputs(inputs); // the last of those
             for (int i = 0; i < 3; i++) {
@@ -984,7 +1101,9 @@ class MechanismIOYamsTest {
             io.updateInputs(inputs); // asks again
         }
         Thread.sleep(200);
-        assertTrue(fault.getAppliedUpdateFrequency() >= 50.0);
+        for (var fault : words) {
+            assertTrue(fault.getAppliedUpdateFrequency() >= 50.0);
+        }
         io.updateInputs(inputs);
         assertTrue(inputs.positionFresh);
     }

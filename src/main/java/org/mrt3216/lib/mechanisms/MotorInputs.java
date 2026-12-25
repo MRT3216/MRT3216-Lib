@@ -86,6 +86,11 @@ public class MotorInputs {
      * sending an old position until the motor notices that its data is worth nothing.
      */
     public boolean externalEncoder = false;
+    /**
+     * Whether the motor says that this encoder's data is worth nothing, or was for a moment since the
+     * last loop. The positions before it may have been repeats, so none of them counts any more.
+     */
+    public boolean encoderFault = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.

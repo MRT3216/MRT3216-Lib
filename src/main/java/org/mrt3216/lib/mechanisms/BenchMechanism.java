@@ -216,6 +216,9 @@ public class BenchMechanism extends SubsystemBase {
                 goalFreshReadings = 0; // positions on both sides of a silence are not in a row
             }
         }
+        if (inputs.encoderFault) {
+            goalFreshReadings = 0; // those before the fault may have been repeats, however short it was
+        }
         noPositionAlert.set(
                 inputs.connected
                         && inputs.positionTimed
@@ -304,7 +307,8 @@ public class BenchMechanism extends SubsystemBase {
         if (!isHoming()) {
             return;
         }
-        if (inputs.confirmedResetRotations != pendingHomeRotations
+        if (inputs.encoderFault
+                || inputs.confirmedResetRotations != pendingHomeRotations
                 || !isAtSetpoint(pendingHomeRotations, inputs, toleranceRotations)) {
             homeFreshReadings = 0;
         } else if (inputs.positionFresh) {

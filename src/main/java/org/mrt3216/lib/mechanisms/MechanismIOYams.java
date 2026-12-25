@@ -252,7 +252,14 @@ public class MechanismIOYams implements MechanismIO {
         }
     }
 
-    /** The motor's word on whether the data of its external encoder is worth anything. */
+    /**
+     * The motor's word on whether the data of its external encoder is worth anything.
+     *
+     * <p>It says so twice. The fault itself is the state right now, and only its last message can be
+     * read: one that came and went between two loops is never seen. The sticky fault stays on until it
+     * is cleared, so it shows that one too. It is cleared here once the fault is over; until the motor
+     * says that it is off, no position counts as new.
+     */
     private static final class SensorFault {
         /** As often as the motor sends its position. The default, 4 times a second, is too slow. */
         private static final double RATE_HZ = 50.0;
@@ -263,48 +270,96 @@ public class MechanismIOYams implements MechanismIO {
         /** The rate is asked for again no more often than this. */
         private static final double RETRY_SECS = 0.5;
 
+        /** The same for clearing the sticky fault: a few messages, enough to see that it worked. */
+        private static final double CLEAR_RETRY_SECS = 0.1;
+
+        private final TalonFX talon;
         private final StatusSignal<Boolean> invalid;
+        private final StatusSignal<Boolean> stickyInvalid;
         private final Voucher voucher = new Voucher();
         private double askedSecs;
+        private double clearedSecs = Double.NEGATIVE_INFINITY;
 
         SensorFault(TalonFX talon) {
+            this.talon = talon;
             invalid = talon.getFault_RemoteSensorDataInvalid(false).clone();
+            stickyInvalid = talon.getStickyFault_RemoteSensorDataInvalid(false).clone();
             tryUntilOk(
-                    "TalonFX CAN " + talon.getDeviceID() + ": rate of its remote sensor fault",
+                    "TalonFX CAN " + talon.getDeviceID() + ": rate of its remote sensor faults",
                     5,
-                    () -> invalid.setUpdateFrequency(RATE_HZ));
+                    () -> BaseStatusSignal.setUpdateFrequencyForAll(RATE_HZ, invalid, stickyInvalid));
+            // One from before, even from another match, says nothing about now.
+            tryUntilOk(
+                    "TalonFX CAN " + talon.getDeviceID() + ": clear its old remote sensor fault",
+                    5,
+                    () -> talon.clearStickyFault_RemoteSensorDataInvalid());
             askedSecs = Timer.getMonotonicTimestamp();
         }
 
         double vouchFor(double positionTime) {
             double wordTime = arrivalTime(invalid);
+            double stickyTime = arrivalTime(stickyInvalid);
             double now = Timer.getMonotonicTimestamp();
-            if (invalid.getTimestamp().getLatency() > RATE_LOST_SECS && now - askedSecs > RETRY_SECS) {
-                invalid.setUpdateFrequency(RATE_HZ, 0.0); // does not wait for the answer
+            double latency =
+                    Math.max(invalid.getTimestamp().getLatency(), stickyInvalid.getTimestamp().getLatency());
+            if (latency > RATE_LOST_SECS && now - askedSecs > RETRY_SECS) {
+                // Neither waits for the answer
+                invalid.setUpdateFrequency(RATE_HZ, 0.0);
+                stickyInvalid.setUpdateFrequency(RATE_HZ, 0.0);
                 askedSecs = now;
             }
-            return voucher.vouch(positionTime, wordTime, invalid.getValue());
+            if (Voucher.isOver(invalid.getValue(), stickyInvalid.getValue())
+                    && now - clearedSecs > CLEAR_RETRY_SECS) {
+                // Does not wait either. Phoenix calls that an error, but sends it: the next messages tell.
+                talon.clearStickyFault_RemoteSensorDataInvalid(0.0);
+                clearedSecs = now;
+            }
+            return voucher.vouch(positionTime, wordTime, stickyTime, isReported());
+        }
+
+        /** The motor's last word: the data is worth nothing, or was at some moment since the last clear. */
+        boolean isReported() {
+            return Voucher.isReported(invalid.getValue(), stickyInvalid.getValue());
         }
     }
 
     /**
      * Pairs each position with a word of the motor that its sensor is fine. One word vouches for one
-     * position: when the word stops coming, an old "fine" is worth nothing.
+     * position: when the word stops coming, an old "fine" is worth nothing. The word is two messages,
+     * the fault and the sticky fault, and both must be new.
      */
     static final class Voucher {
         private double usedWordTime = Double.NEGATIVE_INFINITY;
+        private double usedStickyTime = Double.NEGATIVE_INFINITY;
+
+        /** Either one is enough: nobody promises that both messages show a new fault at once. */
+        static boolean isReported(boolean fault, boolean stickyFault) {
+            return fault || stickyFault;
+        }
+
+        /**
+         * Whether the sticky fault may be cleared. Not while the fault is still on: it might not come on
+         * a second time for the same fault.
+         */
+        static boolean isOver(boolean fault, boolean stickyFault) {
+            return stickyFault && !fault;
+        }
 
         /**
          * @param positionTime when the newest position arrived; NaN when it could not be read
-         * @param wordTime the same for the motor's word
-         * @param invalid the motor's word: the data is worth nothing
+         * @param wordTime the same for the motor's fault
+         * @param stickyTime the same for its sticky fault
+         * @param invalid the motor's word, from either: the data is worth nothing
          * @return the position's time if it may count as new, else NaN
          */
-        double vouch(double positionTime, double wordTime, boolean invalid) {
-            if (invalid || !(wordTime > usedWordTime)) { // also when it is NaN
+        double vouch(double positionTime, double wordTime, double stickyTime, boolean invalid) {
+            // Not when either is NaN
+            boolean isNew = wordTime > usedWordTime && stickyTime > usedStickyTime;
+            if (invalid || !isNew) {
                 return Double.NaN;
             }
             usedWordTime = wordTime;
+            usedStickyTime = stickyTime;
             return positionTime;
         }
     }
@@ -434,6 +489,7 @@ public class MechanismIOYams implements MechanismIO {
         positionTimed |= !Double.isNaN(newestPositionTime);
         inputs.positionTimed = positionTimed;
         inputs.externalEncoder = externalPosition.isPresent();
+        inputs.encoderFault = externalPosition.map(external -> external.fault().isReported()).orElse(false);
         talonPosition.ifPresent(position -> position.read(inputs));
         inputs.connected = connected.getAsBoolean();
     }

@@ -105,6 +105,7 @@ class BenchMechanismTest {
         /** Whether the IO can tell. */
         boolean timed = true;
         boolean externalEncoder = false;
+        boolean encoderFault = false;
         int stops = 0;
         double confirmedReset = Double.NaN;
         /** What the motor says its position is; NaN for where the sim is. */
@@ -127,6 +128,7 @@ class BenchMechanismTest {
             inputs.positionFresh = fresh;
             inputs.positionTimed = timed;
             inputs.externalEncoder = externalEncoder;
+            inputs.encoderFault = encoderFault;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
         }
@@ -1348,6 +1350,61 @@ class BenchMechanismTest {
         }
     }
 
+    /**
+     * The encoder fails after some readings at the goal, repeats them, and works again; the motor
+     * reports it for one loop only. None of the readings before that may count, however few or many.
+     */
+    @Test
+    void anEncoderFaultOfOneLoopStartsTheCountOver() {
+        for (int before = 1; before < 7; before++) {
+            SpyIO io = new SpyIO();
+            io.externalEncoder = true;
+            BenchMechanism mechanism = simMechanism(io);
+            Command goTo = mechanism.goToCommand(2.0);
+            io.reads = 1.0;
+            goTo.initialize();
+            loop(mechanism, goTo);
+            io.reads = 2.0;
+            for (int i = 0; i < before; i++) {
+                loop(mechanism, goTo);
+            }
+            io.encoderFault = true;
+            io.fresh = false;
+            loop(mechanism, goTo);
+            io.encoderFault = false;
+            io.fresh = true;
+            for (int i = 1; i <= 7; i++) {
+                assertFalse(goTo.isFinished(), before + " before the fault, " + i + " after it");
+                loop(mechanism, goTo);
+            }
+            assertTrue(goTo.isFinished(), "a fault that is over keeps nothing from ending");
+        }
+    }
+
+    /** The same for a home position: a repeated reading does not confirm it. */
+    @Test
+    void anEncoderFaultStartsHomingOver() {
+        SpyIO io = new SpyIO();
+        io.externalEncoder = true;
+        BenchMechanism mechanism = simMechanism(io);
+        io.reads = 0.0;
+        mechanism.setHome(0.0);
+        io.confirmedReset = 0.0;
+        for (int i = 0; i < 4; i++) {
+            mechanism.periodic();
+        }
+        io.encoderFault = true;
+        io.fresh = false;
+        mechanism.periodic();
+        io.encoderFault = false;
+        io.fresh = true;
+        for (int i = 1; i <= 5; i++) {
+            assertTrue(mechanism.positionLost(), i + " after the fault");
+            mechanism.periodic();
+        }
+        assertFalse(mechanism.positionLost());
+    }
+
     private static final String NO_POSITION =
             "Test/Bench motor answers but its position is not updating."
                     + " Check its encoder. No goal counts as reached.";
@@ -1359,6 +1416,7 @@ class BenchMechanismTest {
     @Test
     void aMotorWhosePositionStopsArrivingIsNotAtItsGoalAndSaysSo() {
         SpyIO io = new SpyIO();
+        io.externalEncoder = true;
         BenchMechanism mechanism = simMechanism(io);
         driveToAndFinish(mechanism, 2.0);
         assertTrue(mechanism.atSetpoint());
