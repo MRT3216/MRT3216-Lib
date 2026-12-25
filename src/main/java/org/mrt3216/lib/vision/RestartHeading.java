@@ -15,7 +15,7 @@ import java.util.OptionalDouble;
  *
  * <p>The correction needs steady views, see {@link AgreedHeading}, of all cameras together. It can come
  * until {@link #ALLOWED_SECS} after the restart, and never once the driver or the cameras have set the
- * heading. Only pictures of an enabled robot count: while it is disabled, {@link DisabledHeading} decides.
+ * heading. While the robot is disabled, pictures do not count if {@link DisabledHeading} decides then.
  *
  * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -40,8 +40,17 @@ final class RestartHeading {
         return state;
     }
 
-    /** Call once per loop, before {@link #addSample}. */
-    void update(double now, boolean dsAttached, boolean fmsAttached, boolean enabled) {
+    /**
+     * Call once per loop, before {@link #addSample}.
+     *
+     * @param onlyWhileEnabled whether something else corrects the heading while the robot is disabled
+     */
+    void update(
+            double now,
+            boolean dsAttached,
+            boolean fmsAttached,
+            boolean enabled,
+            boolean onlyWhileEnabled) {
         views.update(now);
         if (state == State.BOOTING && dsAttached) {
             state = fmsAttached && enabled ? State.WATCHING : State.DONE;
@@ -51,7 +60,7 @@ final class RestartHeading {
         if (state == State.WATCHING && now - restartSecs > ALLOWED_SECS) {
             state = State.DONE;
         }
-        if (!enabled) {
+        if (onlyWhileEnabled && !enabled) {
             views.startOver();
         }
     }

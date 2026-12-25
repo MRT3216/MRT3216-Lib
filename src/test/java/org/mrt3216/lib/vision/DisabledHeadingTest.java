@@ -96,10 +96,45 @@ class DisabledHeadingTest {
         }
     }
 
+    /** Until one view says otherwise, from whichever camera, also of a robot that moves. */
+    @Test
+    void howLongTheHeadingIsKnownToBeRight() {
+        for (int camera = 0; camera < 2; camera++) {
+            for (double off : new double[] {3.9, -3.9, 4.1, -4.1, 180.0, Double.NaN}) {
+                for (double rate : new double[] {0.0, 1.0}) {
+                    heading = new DisabledHeading(2);
+                    sees(15, 0.0, 0.0);
+                    assertTrue(!heading.isHeadingRight(2.0), "not before it was confirmed");
+                    heading.headingConfirmed();
+                    loop(rate);
+                    assertTrue(heading.isHeadingRight(2.0));
+                    heading.addSample(camera, now, Math.toRadians(175.0 + off), Math.toRadians(175.0));
+                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(2.0), off + " off");
+                    loop(0.0);
+                    heading.addSample(camera, now, 0.0, 0.0);
+                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(2.0), "one good view is not enough");
+                }
+            }
+        }
+        heading.headingConfirmed();
+        double confirmed = now;
+        heading.update(confirmed + 1.99, true, 0.0);
+        assertTrue(heading.isHeadingRight(2.0));
+        heading.update(confirmed + 2.01, true, 0.0);
+        assertTrue(!heading.isHeadingRight(2.0), "too long ago");
+        heading.headingConfirmed();
+        heading.headingSet();
+        assertTrue(!heading.isHeadingRight(2.0), "another heading");
+        heading.headingTurned();
+        heading.addSample(0, now, 1.0, 0.0); // taken before, and measured against the old heading
+        assertTrue(heading.isHeadingRight(2.0));
+    }
+
     @Test
     void theDriversHeadingIsOnlyEverConfirmed() {
         sees(15, 90.0, Double.NaN);
         assertEquals(State.CONTRADICTED, heading.decide(HeadingSource.DRIVER, false));
+        assertEquals(State.CONTRADICTED, heading.decide(HeadingSource.DRIVER_CONFIRMED, false));
         assertTrue(heading.correction().isEmpty());
         heading = new DisabledHeading(2);
         sees(15, 1.0, Double.NaN);

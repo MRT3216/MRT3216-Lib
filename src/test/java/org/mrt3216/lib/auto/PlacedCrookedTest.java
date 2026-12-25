@@ -4,15 +4,37 @@
 package org.mrt3216.lib.auto;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.vision.HeadingSource;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 
 /** What an auto that sets the pose to its start does to a robot that stands turned, and what the light says. */
 class PlacedCrookedTest extends PlacedRobot {
+    /** PathPlanner makes a new "None" for each chooser. */
+    @Test
+    void theNoneOfEveryChooserIsNoAuto() {
+        List<Command> nones = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            nones.add(AutoSetup.buildAutoChooser("none-" + i).get());
+        }
+        assertNotSame(nones.get(0), nones.get(1));
+        for (Command none : nones) {
+            assertFalse(AutoSetup.isAuto(none));
+        }
+        assertFalse(AutoSetup.isAuto(null));
+        assertTrue(AutoSetup.isAuto(Commands.none()));
+    }
+
     /** Such an auto keeps the whole error, and so does teleop. The light has to say so before. */
     @Test
     void anAutoThatSetsThePoseGoesTheWrongWayAndTheLightWarned() {

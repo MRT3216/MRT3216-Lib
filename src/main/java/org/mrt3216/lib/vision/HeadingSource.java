@@ -11,6 +11,18 @@ public enum HeadingSource {
     CAMERAS,
     /** The driver's button. */
     DRIVER,
+    /** The driver's button, and views of two or more tags agreed with it since. */
+    DRIVER_CONFIRMED,
     /** An auto set it to its start while it ran. */
-    AUTO
+    AUTO;
+
+    /** Whether the cameras have seen that the heading was right. */
+    public boolean isSeen() {
+        return this == CAMERAS || this == DRIVER_CONFIRMED;
+    }
+
+    /** Whether the driver set it, so that no camera may turn it. */
+    public boolean isDrivers() {
+        return this == DRIVER || this == DRIVER_CONFIRMED;
+    }
 }

@@ -699,7 +699,9 @@ public class SwerveDrive extends SubsystemBase
 
     @Override
     public void confirmHeading() {
-        headingSource = HeadingSource.CAMERAS;
+        // It stays the driver's: a camera that is knocked afterwards may not turn it.
+        headingSource =
+                headingSource.isDrivers() ? HeadingSource.DRIVER_CONFIRMED : HeadingSource.CAMERAS;
     }
 
     @Override
