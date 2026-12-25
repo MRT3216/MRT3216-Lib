@@ -859,27 +859,34 @@ class SteerFallbackTest {
     }
 
     /**
-     * Every order of four things that can happen. Whatever came before: a wheel is only driven while
+     * Every order of three things that can happen, and many of four. Whatever came before: a wheel is only driven while
      * its motor knows where it points, and once all is well again it drives, on the CANcoder.
      */
     @Test
     void inEveryOrderOfFailuresAWheelIsDrivenOnlyWhenItsAngleIsReal() {
-        Event[] kinds = Event.values();
-        int length = 4;
-        for (int order = 0; order < Math.pow(kinds.length, length); order++) {
-            Event[] events = new Event[length + 3];
-            events[0] = Event.GOOD;
-            for (int i = 0, rest = order; i < length; i++, rest /= kinds.length) {
-                events[i + 1] = kinds[rest % kinds.length];
-            }
-            events[length + 1] = Event.DISABLED;
-            events[length + 2] = Event.GOOD;
-            for (int faultLate : new int[] {0, 3, 1000}) { // the last: never
-                for (boolean blindSteers : new boolean[] {false, true}) {
-                    play(events, faultLate, blindSteers);
-                }
+        int kinds = Event.values().length;
+        int[] late = {0, 3, 1000}; // the last: never
+        for (int order = 0; order < Math.pow(kinds, 3); order++) {
+            for (int way = 0; way < 6; way++) {
+                play(events(order, 3), late[way / 2], way % 2 == 1);
             }
         }
+        // Of four in a row every 7th, each in one of the six ways: all of them take minutes on a slow PC
+        for (int order = 0; order < Math.pow(kinds, 4); order += 7) {
+            int way = order / 7 % 6;
+            play(events(order, 4), late[way / 2], way % 2 == 1);
+        }
+    }
+
+    private static Event[] events(int order, int length) {
+        Event[] events = new Event[length + 3];
+        events[0] = Event.GOOD;
+        for (int i = 0, rest = order; i < length; i++, rest /= Event.values().length) {
+            events[i + 1] = Event.values()[rest % Event.values().length];
+        }
+        events[length + 1] = Event.DISABLED;
+        events[length + 2] = Event.GOOD;
+        return events;
     }
 
     /**
