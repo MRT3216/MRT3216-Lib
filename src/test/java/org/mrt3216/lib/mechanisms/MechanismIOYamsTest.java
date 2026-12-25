@@ -7,10 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.wpilib.units.Units.Rotations;
+import static org.wpilib.units.Units.RotationsPerSecond;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.configs.FeedbackConfigs;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.VoltageOut;
+import com.ctre.phoenix6.hardware.CANcoder;
+import com.ctre.phoenix6.hardware.CANdi;
 import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
@@ -21,6 +28,8 @@ import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.simulation.DriverStationSim;
+import org.wpilib.units.measure.Angle;
+import org.wpilib.units.measure.AngularVelocity;
 import yams.commands2.config.SmartMotorControllerConfig;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
@@ -92,7 +101,7 @@ class MechanismIOYamsTest {
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         new MechanismIOYams(new BareMechanism(wrappingMotor(37, true))).updateInputs(inputs);
         assertTrue(inputs.continuousWrap);
-        new MechanismIOYams(new BareMechanism(wrappingMotor(38, false))).updateInputs(inputs);
+        new MechanismIOYams(new BareMechanism(wrappingMotor(14, false))).updateInputs(inputs);
         assertFalse(inputs.continuousWrap, "a range alone does not make it go the short way");
         inputs.continuousWrap = true;
         new MechanismIOYams(mechanism(36)).updateInputs(inputs);
@@ -491,6 +500,339 @@ class MechanismIOYamsTest {
             assertFalse(inputs.positionFresh, "loop " + i);
             assertTrue(inputs.positionTimed);
         }
+    }
+
+    /**
+     * On a CAN 2.0 bus the rotor's position and speed, which YAMS reads, come 4 times a second.
+     * Phoenix's simulation sends them with the others, so YAMS is made to answer with old ones here: a
+     * position marked new must be where the mechanism is now.
+     */
+    @Test
+    void theLoggedPositionIsTheOneThatIsTimed() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        TalonFX talon = SimulatedMotors.awaitAnswer(new TalonFX(35, new CANBus("")));
+        MechanismIOYams io =
+                new MechanismIOYams(
+                        new BareMechanism(
+                                new TalonFXWrapper(talon, DCMotor.getKrakenX60(1), config) {
+                                    @Override
+                                    public Angle getRotorPosition() {
+                                        return Rotations.of(0.0);
+                                    }
+
+                                    @Override
+                                    public AngularVelocity getRotorVelocity() {
+                                        return RotationsPerSecond.of(0.0);
+                                    }
+                                }));
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        for (double rotations : new double[] {0.5, -0.25, 1.75}) {
+            talon.getSimState().setRawRotorPosition(rotations * 10.0);
+            talon.getSimState().setRotorVelocity(rotations * 10.0);
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionFresh);
+            assertEquals(rotations, inputs.positionRotations, 0.005, "in mechanism rotations");
+            assertEquals(rotations, inputs.velocityRotationsPerSec, 0.005);
+        }
+    }
+
+    /** What is read is as new as its time says, even if a newer one arrives in between. */
+    @Test
+    void theTimeAndThePositionAreOfOneReading() throws InterruptedException {
+        SmartMechanism mechanism = mechanism(33);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MechanismIOYams.TalonPosition position = new MechanismIOYams.TalonPosition(talon);
+        talon.getSimState().setRawRotorPosition(5.0);
+        Thread.sleep(100);
+        position.time();
+        talon.getSimState().setRawRotorPosition(20.0);
+        Thread.sleep(100);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        position.read(inputs);
+        assertEquals(0.5, inputs.positionRotations, 0.005);
+        position.time();
+        position.read(inputs);
+        assertEquals(2.0, inputs.positionRotations, 0.005);
+    }
+
+    /** YAMS reads the position a little later than its time is read; {@code meanwhile} runs in between. */
+    private static SmartMechanism slowlyRead(int canId, Runnable meanwhile) {
+        var config =
+                new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
+        return new BareMechanism(
+                new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
+                    @Override
+                    public Angle getMechanismPosition() {
+                        meanwhile.run();
+                        return super.getMechanismPosition();
+                    }
+                });
+    }
+
+    @Test
+    void aMotorReadingFromBeforeAResetIsNotNewAfterIt() throws InterruptedException {
+        SmartMechanism mechanism = mechanism(18);
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        for (int i = 0; i < 3; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+        }
+        assertTrue(inputs.positionFresh);
+        assertFalse(inputs.externalEncoder);
+        Thread.sleep(100);
+        SimulatedMotors.setRate(talon.getPosition(), 0.0); // one more came, and that is all
+        Thread.sleep(50);
+        io.resetPosition(0.0);
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh);
+    }
+
+    /** A reading that lands between the time and the value is logged now. It is not new once more. */
+    @Test
+    void aSuppliedTimeThatMovesOnInBetweenCountsOnce() {
+        double[] time = {1.0};
+        double[] step = {0.0};
+        assertTrue(HAL.initialize());
+        SmartMechanism mechanism =
+                slowlyRead(59, () -> time[0] += step[0]);
+        MechanismIOYams io =
+                new MechanismIOYams(mechanism, () -> true, () -> false, r -> true, () -> time[0]);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        time[0] = 2.0;
+        step[0] = 1.0;
+        io.updateInputs(inputs);
+        assertTrue(inputs.positionFresh);
+        step[0] = 0.0;
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh);
+        time[0] = 10.0; // later than all that arrived in that loop
+        io.updateInputs(inputs);
+        assertTrue(inputs.positionFresh);
+    }
+
+    /**
+     * An encoder that keeps step with the loop: each reading arrives while the position is read, just
+     * before or just after YAMS takes the value. All of them count, each with its own value.
+     */
+    @Test
+    void anEncoderInStepWithTheLoopStillCounts() {
+        assertTrue(HAL.initialize());
+        double[] reading = {1.0}; // the time of the newest one, and its value
+        boolean[] arrives = {false};
+        boolean[] beforeTheValue = {false};
+        Runnable arrival =
+                () -> {
+                    if (arrives[0]) {
+                        reading[0] += 1.0;
+                        arrives[0] = false;
+                    }
+                };
+        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(17, new CANBus("")));
+        SmartMechanism mechanism =
+                new BareMechanism(
+                        new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
+                            @Override
+                            public Angle getMechanismPosition() {
+                                if (beforeTheValue[0]) {
+                                    arrival.run();
+                                }
+                                Angle value = Rotations.of(reading[0]);
+                                arrival.run();
+                                return value;
+                            }
+                        });
+        MechanismIOYams io =
+                new MechanismIOYams(mechanism, () -> true, () -> false, r -> true, () -> reading[0]);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        for (int i = 0; i < 20; i++) {
+            arrives[0] = true;
+            beforeTheValue[0] = i % 4 < 2;
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionFresh, "loop " + i);
+            assertEquals(reading[0], inputs.positionRotations, 1e-9, "the newest one, loop " + i);
+        }
+        io.updateInputs(inputs);
+        assertFalse(inputs.positionFresh, "none arrived");
+    }
+
+    private static SmartMechanism mechanismWithEncoder(int canId, Object encoder, boolean used) {
+        return mechanismWithEncoder(canId, encoder, used, new TalonFXConfiguration());
+    }
+
+    private static SmartMechanism mechanismWithEncoder(
+            int canId, Object encoder, boolean used, TalonFXConfiguration talonConfig) {
+        var config =
+                new SmartMotorControllerConfig(new SubsystemBase() {})
+                        .withGearing(10.0)
+                        .withVendorConfig(talonConfig)
+                        .withExternalEncoder(encoder)
+                        .withUseExternalFeedbackEncoder(used);
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
+        return new BareMechanism(new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config));
+    }
+
+    private static SmartMechanism withPhoenixConfig(int canId, TalonFXConfiguration talonConfig) {
+        var config =
+                new SmartMotorControllerConfig(new SubsystemBase() {})
+                        .withGearing(10.0)
+                        .withVendorConfig(talonConfig);
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
+        return new BareMechanism(new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config));
+    }
+
+    /** The same position and speed as YAMS works out from the rotor, for each gearing and direction. */
+    @Test
+    void theLoggedPositionAndSpeedAreThoseOfYams() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        TalonFX talon = SimulatedMotors.awaitAnswer(new TalonFX(15, new CANBus("")));
+        for (double gearing : new double[] {1.0, 4.0, 27.5}) {
+            for (boolean inverted : new boolean[] {false, true}) {
+                String what = gearing + " to 1, inverted " + inverted;
+                var config =
+                        new SmartMotorControllerConfig(new SubsystemBase() {})
+                                .withGearing(gearing)
+                                .withMotorInverted(inverted);
+                var motor = new TalonFXWrapper(talon, DCMotor.getKrakenX60(1), config);
+                MechanismIOYams io = new MechanismIOYams(new BareMechanism(motor));
+                MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+                talon.getSimState().setRawRotorPosition(5.0);
+                talon.getSimState().setRotorVelocity(12.0);
+                Thread.sleep(400); // the rotor's own signals are slow
+                io.updateInputs(inputs);
+                assertEquals(12.0 / gearing, Math.abs(inputs.velocityRotationsPerSec), 0.01, what);
+                assertEquals(
+                        motor.getMechanismVelocity().in(RotationsPerSecond),
+                        inputs.velocityRotationsPerSec,
+                        0.01,
+                        what);
+                assertEquals(
+                        motor.getMechanismPosition().in(Rotations), inputs.positionRotations, 0.01, what);
+            }
+        }
+    }
+
+    /** A CANcoder that is there but not used for the position says nothing about how new that is. */
+    @Test
+    void aCANcoderThatYamsDoesNotReadDoesNotTimeThePosition() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANcoder encoder = new CANcoder(32, new CANBus(""));
+        MechanismIOYams io = new MechanismIOYams(mechanismWithEncoder(32, encoder, false));
+        SimulatedMotors.setRate(encoder.getPosition(), 0.0);
+        Thread.sleep(200);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.updateInputs(inputs);
+        for (int i = 0; i < 3; i++) {
+            Thread.sleep(100);
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionFresh, "loop " + i);
+            assertFalse(inputs.externalEncoder);
+        }
+    }
+
+    /**
+     * An encoder outside the motor: no move to a position, no home position, and no reading that counts
+     * as new. The motor must not even hear of it, so a mechanism that asks anyway stays where it is.
+     */
+    @Test
+    void aMotorWithAnEncoderOutsideItRefusesPositions() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        CANBus bus = new CANBus("");
+        CANcoder cancoder = new CANcoder(34, bus);
+        CANdi candi = new CANdi(36, bus);
+        SmartMechanism[] mechanisms = {
+            mechanismWithEncoder(34, cancoder, true),
+            mechanismWithEncoder(36, candi, true, feedbackFrom(FeedbackSensorSourceValue.FusedCANdiPWM1))
+        };
+        cancoder.getSimState().setRawPosition(0.25);
+        candi.getSimState().setPwm1Connected(true);
+        candi.getSimState().setPwm1Position(0.25);
+        Thread.sleep(200);
+        for (int kind = 0; kind < mechanisms.length; kind++) {
+            for (boolean supplied : new boolean[] {false, true}) {
+                String what = "kind " + kind + ", times supplied " + supplied;
+                SmartMechanism mechanism = mechanisms[kind];
+                TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+                int[] writes = {0};
+                MechanismIOYams io =
+                        supplied
+                                ? new MechanismIOYams(
+                                        mechanism,
+                                        () -> true,
+                                        () -> false,
+                                        r -> ++writes[0] > 0,
+                                        () -> Double.NaN)
+                                : new MechanismIOYams(mechanism);
+                MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+                io.setVoltage(2.0);
+                assertTrue(talon.getAppliedControl() instanceof VoltageOut, what);
+                io.setPosition(3.0);
+                assertFalse(asksForAPosition(talon), what);
+                assertFalse(talon.getAppliedControl() instanceof VoltageOut, "stopped, " + what);
+                double before = talon.getPosition().waitForUpdate(1.0).getValueAsDouble();
+                io.resetPosition(before + 5.0);
+                assertEquals(0.25, before, 0.005, what);
+                assertEquals(0, writes[0], what);
+                for (int i = 0; i < 4; i++) {
+                    Thread.sleep(50);
+                    io.updateInputs(inputs);
+                    assertTrue(inputs.externalEncoder, what);
+                    assertFalse(inputs.positionFresh, what);
+                    assertTrue(inputs.positionTimed, "or an old one would do, " + what);
+                    assertTrue(Double.isNaN(inputs.confirmedResetRotations), what);
+                    assertEquals(before, inputs.positionRotations, 0.05, what);
+                }
+            }
+        }
+    }
+
+    /** An encoder set in Phoenix's configuration only: YAMS puts the motor back on its own sensor. */
+    @Test
+    void anEncoderThatYamsDoesNotKnowIsNotUsed() {
+        assertTrue(HAL.initialize());
+        SmartMechanism mechanism =
+                withPhoenixConfig(37, feedbackFrom(FeedbackSensorSourceValue.RemoteCANcoder));
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        var applied = new FeedbackConfigs();
+        SimulatedMotors.readBack(() -> talon.getConfigurator().refresh(applied));
+        assertEquals(FeedbackSensorSourceValue.RotorSensor, applied.FeedbackSensorSource);
+        assertFalse(MechanismIOYams.usesExternalEncoder(mechanism.getMotorController()));
+    }
+
+    /** The motor's own sensor: nothing is refused. */
+    @Test
+    void aMotorOnItsOwnSensorTakesPositions() throws InterruptedException {
+        SmartMechanism mechanism = mechanism(38);
+        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
+        MechanismIOYams io = new MechanismIOYams(mechanism);
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        io.setPosition(3.0);
+        assertTrue(asksForAPosition(talon), talon.getAppliedControl().getName());
+        io.resetPosition(5.0);
+        Thread.sleep(100);
+        io.updateInputs(inputs);
+        assertFalse(inputs.externalEncoder);
+        assertEquals(5.0, inputs.confirmedResetRotations);
+        assertEquals(5.0, inputs.positionRotations, 0.05);
+    }
+
+    private static boolean asksForAPosition(TalonFX talon) {
+        String name = talon.getAppliedControl().getName();
+        return name.contains("Position") || name.contains("MotionMagic");
+    }
+
+    private static TalonFXConfiguration feedbackFrom(FeedbackSensorSourceValue source) {
+        var config = new TalonFXConfiguration();
+        config.Feedback.FeedbackSensorSource = source;
+        return config;
     }
 
     /** The simulated TalonFX always answers, so what counts as a yes is checked by itself. */

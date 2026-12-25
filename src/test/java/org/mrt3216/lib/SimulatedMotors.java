@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.hardware.TalonFX;
+import java.util.function.Supplier;
 
 /** Start-up for tests that use the motors Phoenix simulates. */
 public final class SimulatedMotors {
@@ -47,5 +48,18 @@ public final class SimulatedMotors {
             status = signal.setUpdateFrequency(rateHz, CALL_TIMEOUT_SECS);
         } while (!status.isOK() && System.nanoTime() < end);
         assertTrue(status.isOK(), "could not set the rate of " + signal.getName() + ": " + status);
+    }
+
+    /**
+     * Reads settings back from a device. Repeated until an answer comes: the simulated bus can lose
+     * one ("CAN frame not received", seen twice on GitHub), as a real one can.
+     */
+    public static void readBack(Supplier<StatusCode> refresh) {
+        long end = System.nanoTime() + (long) (START_LIMIT_SECS * 1e9);
+        StatusCode status;
+        do {
+            status = refresh.get();
+        } while (!status.isOK() && System.nanoTime() < end);
+        assertTrue(status.isOK(), "could not read the settings: " + status);
     }
 }

@@ -53,6 +53,11 @@ public class MotorInputs {
      */
     public boolean resetOccurred = false;
     /**
+     * True when the motor controller is set up to use Phoenix Pro (FOC, a fused CANcoder) and says that
+     * it has no license. False when it has one, has not answered yet, or the IO cannot tell.
+     */
+    public boolean proLicenseMissing = false;
+    /**
      * Whether the motor controller answers, as far as the IO knows right now: no delay is added. A
      * TalonFX itself takes up to half a second to be called silent, so {@link #positionFresh} is what
      * shows that it answers in this loop. While false every other field is its last known value, so
@@ -82,6 +87,11 @@ public class MotorInputs {
      * not wrapped.
      */
     public boolean continuousWrap = false;
+    /**
+     * Whether the position is that of an encoder outside the motor (CANcoder, CANdi). It can fail and
+     * go on sending an old position, so nothing may home or go to a position on it.
+     */
+    public boolean externalEncoder = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.

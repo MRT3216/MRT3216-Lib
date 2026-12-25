@@ -45,6 +45,14 @@ import org.wpilib.util.Alert;
  * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
  * but needs no new homing when it comes back without a reboot. It takes a moment to be sure that a
  * motor is silent, so a goal is reached only on positions sent after it was set. Both raise an alert.
+ *
+ * <p>A motor can answer while its position no longer arrives. Then no goal counts as reached, and an
+ * alert says so. The goal stays with the motor: dropping it here could drop a loaded arm that is still
+ * held.
+ *
+ * <p>With an encoder outside the motor ({@code inputs.externalEncoder}) it takes no home position and
+ * no goal, and an alert says why from the start: such an encoder can fail and go on sending its last
+ * position, and how soon a motor reports that was never measured. {@link #runVoltsCommand} still works.
  */
 public class BenchMechanism extends SubsystemBase {
     private final String logName;
@@ -57,6 +65,8 @@ public class BenchMechanism extends SubsystemBase {
 
     private final Alert positionLostAlert;
     private final Alert disconnectedAlert;
+    private final Alert noPositionAlert;
+    private final Alert externalEncoderAlert;
     /**
      * Holds whether the position is lost. At boot it is not, as the bench fixture starts at its zero;
      * after that only {@link #checkHoming} says it is known again.
@@ -133,6 +143,16 @@ public class BenchMechanism extends SubsystemBase {
                         logName + " lost its position (motor reboot or failed homing)."
                                 + " It stays stopped until homed.");
         disconnectedAlert = alert(logName + "/Disconnected", logName + " motor is disconnected.");
+        noPositionAlert =
+                alert(
+                        logName + "/NoPosition",
+                        logName + " motor answers but its position is not updating."
+                                + " No goal counts as reached.");
+        externalEncoderAlert =
+                alert(
+                        logName + "/ExternalEncoder",
+                        logName + " will not home or go to a position. Its encoder is outside the motor,"
+                                + " and how fast the motor notices a dead one is not measured yet.");
     }
 
     private static Alert alert(String name, String text) {
@@ -155,12 +175,19 @@ public class BenchMechanism extends SubsystemBase {
             stop();
             failHoming(); // a home position on its way is forgotten again, or never arrived
         }
+        if (inputs.externalEncoder && (isHoming() || !Double.isNaN(goalRotations))) {
+            // Asked for before the first loop, when nobody knew yet. The IO refused it as well.
+            pendingHomeRotations = Double.NaN;
+            release();
+        }
         checkHoming();
         if (!inputs.connected && !Double.isNaN(goalRotations)) {
             // The motor would act on a goal left behind the moment it returns, before a reboot shows.
             release();
         }
-        positionLostAlert.set(resetMonitor.positionLost());
+        externalEncoderAlert.set(inputs.externalEncoder);
+        // Homing it would not help with an encoder outside the motor
+        positionLostAlert.set(resetMonitor.positionLost() && !inputs.externalEncoder);
         disconnectedAlert.set(disconnected);
 
         // A disabled robot drops any held goal, so re-enabling never resumes a stale one.
@@ -188,6 +215,11 @@ public class BenchMechanism extends SubsystemBase {
                 goalFreshReadings = 0; // positions on both sides of a silence are not in a row
             }
         }
+        noPositionAlert.set(
+                inputs.connected
+                        && inputs.positionTimed
+                        && !inputs.externalEncoder // has its own alert
+                        && stalePositionLoops >= DISCONNECTED_ALERT_LOOPS);
         boolean positionIsCurrent =
                 !inputs.positionTimed
                         || (goalFreshReadings >= GOAL_FRESH_READINGS && stalePositionLoops < GOAL_STALE_LOOPS);
@@ -241,10 +273,11 @@ public class BenchMechanism extends SubsystemBase {
 
     /**
      * True when the position may be wrong, so no goal is accepted: from a motor reboot, and from
-     * {@link #setHome}, until the motor confirms the position it was homed to.
+     * {@link #setHome}, until the motor confirms the position it was homed to. Always with an encoder
+     * outside the motor.
      */
     public boolean positionLost() {
-        return resetMonitor.positionLost() || isHoming();
+        return resetMonitor.positionLost() || isHoming() || inputs.externalEncoder;
     }
 
     /**
@@ -258,9 +291,14 @@ public class BenchMechanism extends SubsystemBase {
      * happen in {@link #HOME_CONFIRM_LOOPS} loops, or the mechanism is driven before it does, the
      * position counts as lost, with the alert on, until it is homed again. So does a home position
      * that is not a real number.
+     *
+     * <p>With an encoder outside the motor it is refused: nothing is sent to the motor but a stop.
      */
     public void setHome(double rotations) {
         release();
+        if (inputs.externalEncoder) {
+            return;
+        }
         if (!Double.isFinite(rotations)) {
             failHoming();
             return;
@@ -307,8 +345,8 @@ public class BenchMechanism extends SubsystemBase {
      * this unloaded bench fixture; a loaded mechanism needs its own safe de-energized state (see
      * docs/how-to-add-a-mechanism.md).
      *
-     * <p>While the position is lost or the motor does not answer it moves nothing and does not finish,
-     * so a sequence waits here instead of going on without the mechanism.
+     * <p>While the position is lost, the motor does not answer or its encoder is outside it, it moves
+     * nothing and does not finish, so a sequence waits here instead of going on without the mechanism.
      */
     public Command goToCommand(double rotations) {
         if (!Double.isFinite(rotations)) {

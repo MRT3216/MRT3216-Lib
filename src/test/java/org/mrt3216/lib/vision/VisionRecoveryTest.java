@@ -5,6 +5,7 @@ package org.mrt3216.lib.vision;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,9 +25,12 @@ import org.mrt3216.lib.drive.ModuleIO;
 import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.driverstation.RobotState;
+import org.wpilib.driverstation.internal.DriverStationBackend;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -35,6 +40,7 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
+import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 
@@ -143,7 +149,7 @@ class VisionRecoveryTest {
     }
 
     /** Forwards to the real drive and notes what was fused. */
-    private final class Watcher implements VisionConsumer {
+    private final class Watcher implements VisionConsumer, VisionConsumer.HeadingControl {
         @Override
         public void addVisionMeasurement(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
             fused.add(timestamp);
@@ -153,6 +159,32 @@ class VisionRecoveryTest {
         @Override
         public Rotation2d getRotation() {
             return drive.getRotation();
+        }
+
+        @Override
+        public Optional<HeadingControl> headingControl() {
+            return Optional.of(this);
+        }
+
+        @Override
+        public boolean turnHeading(Rotation2d by) {
+            headingTurns++;
+            return drive.turnHeading(by);
+        }
+
+        @Override
+        public boolean mayTurnHeading() {
+            return mayTurn && drive.mayTurnHeading();
+        }
+
+        @Override
+        public int headingSetCount() {
+            return drive.headingSetCount();
+        }
+
+        @Override
+        public int headingSetByDriverCount() {
+            return drive.headingSetByDriverCount();
         }
 
         @Override
@@ -179,8 +211,10 @@ class VisionRecoveryTest {
     private final List<CameraIO> cameras = new ArrayList<>();
     private SwerveDrive drive;
     private Vision vision;
-    /** Where the robot really stands, for a heading reset that is wrong; null: where the sim says. */
-    private Pose2d standingAt = null;
+    private int headingTurns = 0;
+    private boolean gateBlocked = false;
+    private boolean mayTurn = true;
+    private VisionConsumer consumer = new Watcher();
 
     @BeforeEach
     void start() {
@@ -194,6 +228,7 @@ class VisionRecoveryTest {
     @AfterEach
     void stop() {
         SimHooks.resumeTiming();
+        driverStation(false, false, false);
         CommandScheduler.getInstance().unregisterSubsystem(drive);
         CommandScheduler.getInstance().unregisterSubsystem(vision);
     }
@@ -212,13 +247,14 @@ class VisionRecoveryTest {
         }
         vision =
                 new Vision(
-                        new Watcher(),
+                        consumer,
                         FIELD,
                         Set.of(),
                         VisionParams.defaults(),
                         Arrays.stream(names).map(name -> new CameraConfig(name, ROBOT_TO_CAMERA)).toList(),
                         cameras.toArray(new VisionIO[0]));
         drive.periodic();
+        drive.setSimTruePose(START);
         drive.setPose(START);
     }
 
@@ -239,9 +275,7 @@ class VisionRecoveryTest {
                 wheel.meters += metersPerTick;
             }
             drive.periodic();
-            truths.add(
-                    new Truth(
-                            Timer.getTimestamp(), standingAt != null ? standingAt : drive.getSimTruePose()));
+            truths.add(new Truth(Timer.getTimestamp(), drive.getSimTruePose()));
             vision.periodic();
         }
     }
@@ -338,7 +372,6 @@ class VisionRecoveryTest {
         double lastFrame = Timer.getTimestamp() - cameras.get(0).ageSecs;
         cameras.get(0).dark = true;
         ticks(5, 0.0);
-        standingAt = START;
         drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(90.0)));
         ticks(60, 0.0);
         cameras.get(0).dark = false;
@@ -431,6 +464,324 @@ class VisionRecoveryTest {
         cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(15.0));
         ticks(5, 0.0);
         assertEquals(5, fused.size());
+    }
+
+    private static void driverStation(boolean field, boolean enabled, boolean autonomous) {
+        DriverStationSim.setDsAttached(field);
+        DriverStationSim.setFmsAttached(field);
+        DriverStationSim.setRobotMode(autonomous ? RobotMode.AUTONOMOUS : RobotMode.TELEOPERATED);
+        DriverStationSim.setEnabled(enabled);
+        DriverStationSim.notifyNewData();
+    }
+
+    /** Any packet marks the station as attached, so this is without one. */
+    private static void noStation() {
+        driverStation(false, false, false);
+        DriverStationSim.setDsAttached(false);
+        DriverStationBackend.refreshData();
+        assertFalse(RobotState.isDSAttached());
+    }
+
+    /** The code restarted with the robot turned from where it thinks it faces. */
+    private void restarted(String camera, double turnedDeg) {
+        addCameras(camera);
+        facing(turnedDeg);
+        truths.clear(); // no pictures from before the restart
+    }
+
+    /** Turns the simulated robot where it stands; the robot is not told. */
+    private void facing(double degrees) {
+        drive.setSimTruePose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(degrees)));
+    }
+
+    @Test
+    void aRestartDuringAMatchGetsItsHeadingBackFromTheCamerasOnce() {
+        for (double turned : new double[] {90.0, -30.0}) {
+            headingTurns = 0;
+            cameras.clear();
+            driverStation(true, true, false);
+            restarted("restart" + turned, turned);
+            vision.correctHeadingAfterRestart();
+            Pose2d truth = drive.getSimTruePose();
+            int headingsSet = drive.headingSetCount();
+            ticks(20, 0.0);
+            assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9, "not after 0.4 s");
+            Pose2d place = drive.getPose();
+            ticks(15, 0.0);
+            assertEquals(1, headingTurns);
+            assertEquals(headingsSet, drive.headingSetCount(), "the driver did not set it");
+            assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
+            assertFalse(vision.isHeadingMismatched());
+            assertEquals(truth, drive.getSimTruePose(), "the simulated robot itself does not turn");
+            assertEquals(
+                    0.0,
+                    drive.getPose().getTranslation().getDistance(place.getTranslation()),
+                    0.01,
+                    "and it keeps its place");
+            ticks(10, 0.0);
+            assertFalse(vision.isHeadingMismatched());
+
+            // Once: the next time it is off, only the alert says so.
+            facing(turned + 20.0);
+            ticks(100, 0.0);
+            assertEquals(1, headingTurns);
+            assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
+            assertTrue(vision.isHeadingMismatched());
+            CommandScheduler.getInstance().unregisterSubsystem(vision);
+        }
+    }
+
+    @Test
+    void theHeadingIsLeftAloneUnlessTheRobotAsksForIt() {
+        noStation();
+        restarted("restart-off", 90.0);
+        driverStation(true, true, false);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+        assertTrue(vision.isHeadingMismatched());
+    }
+
+    @Test
+    void aNormalStartLeavesTheHeadingToTheDriver() {
+        driverStation(true, false, false);
+        restarted("restart-normal", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        driverStation(true, true, false);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    /** Asked for in the middle of a match, the robot already enabled: that is no restart. */
+    @Test
+    void askingLateDoesNotLookLikeARestart() {
+        driverStation(true, false, false);
+        restarted("restart-asked-late", 90.0);
+        ticks(5, 0.0);
+        driverStation(true, true, false);
+        ticks(5, 0.0);
+        vision.correctHeadingAfterRestart();
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    @Test
+    void enabledAwayFromAFieldLeavesTheHeadingAlone() {
+        driverStation(true, true, false);
+        DriverStationSim.setFmsAttached(false);
+        DriverStationSim.notifyNewData();
+        restarted("restart-shop", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(1, 0.0);
+        driverStation(true, true, false); // on a field only later: not a restart either
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    @Test
+    void theDriverSettingTheHeadingAfterARestartEndsIt() {
+        driverStation(true, true, false);
+        restarted("restart-driver", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        drive.setPose(START);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    @Test
+    void anAutoThatStartsOverAfterARestartIsStillCorrected() {
+        driverStation(true, true, true);
+        restarted("restart-auto", 40.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
+        ticks(20, 0.0);
+        assertEquals(0, headingTurns, "only 0.4 s since");
+        ticks(15, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(40.0, drive.getRotation().getDegrees(), 1e-6);
+    }
+
+    /** As a robot with a practice tag map is wired. While blocked the map is wrong, and so is this. */
+    @Test
+    void theTagMapGatePassesTheCorrectionOnUnlessItIsBlocked() {
+        consumer = TagMap.gate(new Watcher(), () -> gateBlocked);
+        gateBlocked = true;
+        driverStation(true, true, false);
+        restarted("restart-gate", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(60, 0.0);
+        assertEquals(0, headingTurns);
+        assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
+        VisionConsumer.HeadingControl control = consumer.headingControl().orElseThrow();
+        assertFalse(control.turnHeading(Rotation2d.fromDegrees(10.0)), "nor when it is just asked");
+        assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
+        gateBlocked = false;
+        mayTurn = false;
+        assertFalse(control.mayTurnHeading(), "what the drive says counts too");
+        mayTurn = true;
+        ticks(20, 0.0);
+        assertEquals(0, headingTurns, "what was seen with the wrong map does not count");
+        ticks(15, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
+        ticks(60, 0.0);
+        assertEquals(1, headingTurns);
+    }
+
+    /** A wrapper from before the correction, or one that forgets it: say so at boot, not in a match. */
+    @Test
+    void aWrapperThatDoesNotPassTheCorrectionOnFailsAtBoot() {
+        VisionConsumer forgets =
+                new VisionConsumer() {
+                    @Override
+                    public void addVisionMeasurement(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
+                        drive.addVisionMeasurement(pose, timestamp, stdDevs);
+                    }
+
+                    @Override
+                    public Rotation2d getRotation() {
+                        return drive.getRotation();
+                    }
+                };
+        for (boolean gated : new boolean[] {false, true}) {
+            consumer = gated ? TagMap.gate(forgets, () -> false) : forgets;
+            cameras.clear();
+            restarted("restart-forgets-" + gated, 90.0);
+            ticks(5, 0.0); // without asking for the correction it works as ever
+            assertThrows(IllegalStateException.class, vision::correctHeadingAfterRestart);
+        }
+    }
+
+    @Test
+    void theTagMapGateLetsTheDriversResetWin() {
+        consumer = TagMap.gate(new Watcher(), () -> false);
+        driverStation(true, true, false);
+        restarted("restart-gate-driver", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        drive.setPose(START);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    /**
+     * Restarts with everything around them at random, several things in the same loop, against the rule
+     * that {@link RestartOrdersTest} plays in every order.
+     */
+    @Test
+    void aWholeRobotFollowsTheRuleForTheHeadingAfterARestart() {
+        Random random = new Random(3216);
+        consumer = TagMap.gate(new Watcher(), () -> gateBlocked);
+        int corrected = 0;
+        for (int start = 0; start < 150; start++) {
+            if (vision != null) {
+                CommandScheduler.getInstance().unregisterSubsystem(vision);
+            }
+            noStation();
+            cameras.clear();
+            truths.clear();
+            gateBlocked = false;
+            addCameras("restart-any-" + start);
+            vision.correctHeadingAfterRestart();
+            double truth = random.nextInt(360) - 179.5;
+            facing(truth);
+            RestartOrdersTest.Rule rule = new RestartOrdersTest.Rule();
+            double expected = 0.0;
+            boolean station = false;
+            boolean field = random.nextInt(8) > 0;
+            boolean enabled = random.nextInt(8) > 0;
+            boolean auto = random.nextBoolean();
+            RestartOrdersTest.SetBy setBy = RestartOrdersTest.SetBy.NOBODY;
+            for (int loop = 0; loop < 100; loop++) {
+                station |= random.nextInt(4) == 0;
+                if (loop > 10 && random.nextInt(40) == 0) {
+                    enabled = !enabled;
+                }
+                if (random.nextInt(40) == 0) {
+                    auto = !auto;
+                }
+                gateBlocked = random.nextInt(gateBlocked ? 4 : 60) == 0 != gateBlocked;
+                driverStation(station, station && enabled, auto);
+                DriverStationSim.setFmsAttached(station && field);
+                DriverStationSim.notifyNewData();
+                if (!station) {
+                    noStation();
+                }
+                CameraIO camera = cameras.get(0);
+                camera.dark = random.nextInt(8) == 0;
+                camera.ageSecs = random.nextInt(8) == 0 ? 0.003 + 0.4 * random.nextInt(4) : 0.043;
+                // Some of it happens before vision in this loop, some after it in the loop before.
+                if (random.nextInt(90) == 0) {
+                    expected = random.nextInt(360) - 179.5;
+                    drive.setPose(
+                            new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected)));
+                    setBy =
+                            station && !(enabled && auto) || setBy == RestartOrdersTest.SetBy.DRIVER
+                                    ? RestartOrdersTest.SetBy.DRIVER
+                                    : RestartOrdersTest.SetBy.CODE;
+                }
+                SimHooks.stepTiming(0.0203);
+                double now = Timer.getTimestamp();
+                drive.periodic();
+                truths.add(new Truth(now, drive.getSimTruePose()));
+                double taken = now - camera.ageSecs;
+                boolean arrives =
+                        !camera.dark
+                                && truthAt(taken).isPresent()
+                                && camera.ageSecs <= VisionParams.defaults().maxAgeSecs();
+                vision.periodic();
+                boolean due =
+                        rule.next(
+                                new RestartOrdersTest.Loop(
+                                        now,
+                                        station,
+                                        station && field,
+                                        station && enabled,
+                                        setBy,
+                                        gateBlocked,
+                                        arrives ? new double[] {taken} : new double[0]));
+                setBy = RestartOrdersTest.SetBy.NOBODY;
+                if (due) {
+                    expected = truth;
+                    corrected++;
+                }
+                assertEquals(
+                        0.0,
+                        drive.getRotation().minus(Rotation2d.fromDegrees(expected)).getDegrees(),
+                        1e-6,
+                        "start " + start + ", loop " + loop + ", due " + due);
+            }
+        }
+        assertTrue(corrected > 30 && corrected < 120, corrected + " corrected");
+    }
+
+    /** Frames that come later and later: 0.7 s of loops, but the pictures span only 0.46 s. */
+    @Test
+    void aSolveCountsFromWhenItsPictureWasTaken() {
+        driverStation(true, true, false);
+        restarted("restart-late", 90.0);
+        vision.correctHeadingAfterRestart();
+        for (int i = 0; i < 35; i++) {
+            cameras.get(0).ageSecs += 0.007;
+            ticks(1, 0.0);
+        }
+        assertEquals(0, headingTurns);
+        ticks(15, 0.0);
+        assertEquals(1, headingTurns);
+    }
+
+    /** One tag cannot measure the heading by itself. */
+    @Test
+    void singleTagsNeverCorrectTheHeadingAfterARestart() {
+        driverStation(true, true, false);
+        restarted("restart-single", 20.0);
+        vision.correctHeadingAfterRestart();
+        cameras.get(0).multiTag = false;
+        ticks(75, 0.02);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
     }
 
     private static SwerveConfig config() {
