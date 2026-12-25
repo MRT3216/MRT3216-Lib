@@ -118,12 +118,17 @@ class SwerveDrivePeriodicTest {
     }
 
     /**
-     * A robot stood at the wrong spot and angle must show in sim: resetting the pose does not put it
-     * right, and it drives off in the direction it really faces.
+     * A robot stood at the wrong spot and angle must show in sim: once it was placed, resetting the
+     * pose does not put it right, and it drives off in the direction it really faces.
      */
     @Test
-    void aPoseResetDoesNotMoveTheSimulatedRobot() {
+    void aPoseResetDoesNotMoveASimulatedRobotThatWasPlaced() {
         flush();
+        Pose2d first = new Pose2d(1.0, 1.0, Rotation2d.fromDegrees(20.0));
+        drive.setPose(first);
+        assertEquals(first, drive.getSimTruePose(), "nobody placed it, so it goes along");
+        drive.setPose(Pose2d.ZERO);
+
         Pose2d standing = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(90.0));
         drive.setSimTruePose(standing);
         assertEquals(standing, drive.getSimTruePose());

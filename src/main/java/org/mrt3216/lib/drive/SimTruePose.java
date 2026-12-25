@@ -65,8 +65,8 @@ public final class SimTruePose {
     }
 
     /**
-     * Picks the robot up and puts it here. Only for placing the simulated robot: when the code resets
-     * its own pose the real robot does not move, so neither does this one.
+     * Picks the robot up and puts it here. Meant for placing the simulated robot: when the code resets
+     * its own pose, a real robot does not move. This also throws away the drift so far.
      */
     public void reset(SwerveModulePosition[] positions, Pose2d newPose) {
         lastPositions = copy(positions);

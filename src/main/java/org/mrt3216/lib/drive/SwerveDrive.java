@@ -124,6 +124,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private ChassisVelocities commandedRobotVelocities = null;
     /** Sim only (null on a real robot): where the simulated robot really is. */
     private final SimTruePose simTruePose;
+    /** Whether {@link #setSimTruePose} was called: then only that call moves the simulated robot. */
+    private boolean simPlaced = false;
 
     /** Builds a drive that does not log CAN bus status. */
     public SwerveDrive(
@@ -592,12 +594,15 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     }
 
     /**
-     * Resets where the robot believes it is. In sim the simulated robot stays where it is; move it
-     * with {@link #setSimTruePose}.
+     * Resets where the robot believes it is. In sim this also moves the simulated robot there, until
+     * {@link #setSimTruePose} was called once: from then on the simulated robot stays where it is.
      */
     public void setPose(Pose2d pose) {
         poseEstimator.resetPosition(rawGyroRotation, odometryGuard.positions(), pose);
         visionCorrections.reset(Timer.getTimestamp());
+        if (simTruePose != null && !simPlaced) {
+            simTruePose.reset(getModulePositions(), pose);
+        }
     }
 
     /**
@@ -611,13 +616,14 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /**
      * Sim only: picks the simulated robot up and puts it here. What the robot believes ({@link
-     * #getPose}) does not change, just as {@link #setPose} does not move the simulated robot, so a
-     * robot placed at the wrong spot or angle shows in sim. A simulated robot that starts an auto
-     * must be placed there first, like a real one; until then it stands at the field's origin,
-     * heading 0. Does nothing on a real robot.
+     * #getPose}) does not change. From the first call on, {@link #setPose} no longer moves the
+     * simulated robot, so a robot placed at the wrong spot or angle shows in sim, as it would for
+     * real. Without any call such a robot always looks right: tests of a start or a heading reset must
+     * use this. Does nothing on a real robot.
      */
     public void setSimTruePose(Pose2d pose) {
         if (simTruePose != null) {
+            simPlaced = true;
             simTruePose.reset(getModulePositions(), pose);
         }
     }
