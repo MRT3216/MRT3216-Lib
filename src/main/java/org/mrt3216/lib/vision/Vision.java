@@ -132,6 +132,8 @@ public class Vision extends SubsystemBase {
     private boolean precisionMode = false;
     /** The last measurement that went to the drive, or null. */
     private Measurement newestFused;
+    /** When the robot was last seen enabled, seconds. */
+    private double enabledSecs = Double.NEGATIVE_INFINITY;
     /** Capture time of the newest multi-tag solve that agreed with the robot's heading, seconds. */
     private double lastHeadingAgreement = Double.NEGATIVE_INFINITY;
 
@@ -253,13 +255,17 @@ public class Vision extends SubsystemBase {
     }
 
     /**
-     * Where the cameras last saw the robot, if that was used for its position and the picture is at most
-     * this old.
+     * Where the cameras last saw the robot, if that was used for its position, the picture is at most this
+     * old, and the heading was not set or turned since. While disabled, the picture has to be from after the
+     * last enable: the robot may have been carried away since then.
      */
     public Optional<Pose2d> recentPose(double maxAgeSecs) {
-        return newestFused == null || Timer.getTimestamp() - newestFused.timestamp() > maxAgeSecs
-                ? Optional.empty()
-                : Optional.of(newestFused.pose().toPose2d());
+        if (newestFused == null
+                || Timer.getTimestamp() - newestFused.timestamp() > maxAgeSecs
+                || (!restartInputs.enabled && newestFused.timestamp() <= enabledSecs)) {
+            return Optional.empty();
+        }
+        return Optional.of(newestFused.pose().toPose2d());
     }
 
     /**
@@ -568,6 +574,7 @@ public class Vision extends SubsystemBase {
         restartInputs.enabled = RobotState.isEnabled();
         Logger.processInputs("Vision/RestartHeading/Inputs", restartInputs);
         wasEnabled |= restartInputs.enabled;
+        enabledSecs = restartInputs.enabled ? now : enabledSecs;
         restartHeading.update(
                 now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled,
                 correctsWhileDisabled);
@@ -585,6 +592,7 @@ public class Vision extends SubsystemBase {
             headingSetCount = control.headingSetCount();
             restartHeading.startOver();
             disabledHeading.headingSet();
+            newestFused = null;
         }
     }
 
@@ -629,6 +637,7 @@ public class Vision extends SubsystemBase {
         restartHeading.camerasSetHeading();
         restartHeading.startOver();
         disabledHeading.headingSet();
+        newestFused = null;
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */

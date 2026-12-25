@@ -31,10 +31,9 @@ import org.wpilib.util.Alert;
  * from the cameras or the driver, and is not made again once the robot has been enabled.
  *
  * <p>A heading that anyone but the cameras set is meant for the alliance of that moment, so if that turns
- * out to be another one, it no longer counts. Once the robot has been enabled, a new guess replaces it only
- * before a match: disabled, on a field, and not enabled there yet. In a match the robot is somewhere else than
- * at its start, and a Driver Station that restarts can say another alliance until the field is back. The
- * heading then stays, and the light is red.
+ * out to be another one, it no longer counts. Until the robot is first enabled, a new guess replaces it. After
+ * that it stays, and the light is red, until the code restarts: in a match the robot is somewhere else than at
+ * its start, and a Driver Station that restarts can say another alliance until the field is back.
  *
  * <p>{@link #autosFromHere} gives autos that begin where the robot really stands. A robot that does not use it
  * has its autos put the pose at their start, wherever it stands.
@@ -75,8 +74,6 @@ public final class StartPosition {
     private Optional<String> standsStill = Optional.empty();
     private StartLight light = new StartLight(StartLight.Color.RED, "");
     private boolean wasEnabled = false;
-    /** Whether the robot was enabled on the field that is connected now. */
-    private boolean inMatch = false;
     private Optional<Basis> guessedFrom = Optional.empty();
     /** How often the heading had been set when last looked at, and for which alliance. */
     private int headingSetCount;
@@ -150,6 +147,8 @@ public final class StartPosition {
         Optional<Alliance> alliance = MatchState.getAlliance();
         Optional<Pose2d> start = startOf(auto, alliance);
         beganFor = alliance;
+        // Only now: while disabled, a Driver Station that restarts can say another alliance for a while.
+        autoRan &= !isForAnother(alliance); // for the other one, someone has placed the robot since
         if (alliance.isEmpty()) {
             standsStill = Optional.of("NO ALLIANCE");
         } else if (start.isPresent()) {
@@ -158,7 +157,7 @@ public final class StartPosition {
                 standsStill = Optional.of(StartLight.NOT_KNOWN);
             } else if (!knowsWhereItIs(autoStart)) {
                 boolean guessed = drive.headingSource() == HeadingSource.GUESS;
-                drive.setPose(autoStart);
+                drive.setPoseForAuto(autoStart);
                 if (guessed) {
                     drive.doubtHeading(); // it still is a guess: cameras that see tags later may correct it
                 }
@@ -219,19 +218,14 @@ public final class StartPosition {
             setFor = Optional.of(alliance.orElse(Alliance.BLUE)); // as AllianceFlipUtil takes a missing one
         }
         wasEnabled |= RobotState.isEnabled();
-        inMatch = RobotState.isFMSAttached() && (inMatch || RobotState.isEnabled());
-        if (inMatch && setFor.isEmpty()) {
-            setFor = alliance; // the code restarted: what it booted with is no better for either
-        }
-        boolean newMatch = RobotState.isFMSAttached() && !inMatch && isForAnother(alliance);
-        if (newMatch) {
-            autoRan = false; // for the other alliance: someone has placed the robot since
-        }
-        if (alliance.isPresent() && (!wasEnabled || newMatch)) {
+        if (!wasEnabled && alliance.isPresent()) {
             guess(new Basis(alliance.get(), start));
+        } else if (wasEnabled && setFor.isEmpty()) {
+            setFor = alliance; // the code restarted: what it booted with is no better for either
         }
         Logger.recordOutput("Dashboard/Heading/Source", drive.headingSource());
         if (RobotState.isDisabled()) {
+            boolean ran = autoRan && !isForAnother(alliance);
             light =
                     StartLight.of(
                             new StartLight.Known(
@@ -241,13 +235,13 @@ public final class StartPosition {
                                     start,
                                     drive.headingSource(),
                                     drive.getPose(),
-                                    autoRan
+                                    ran
                                             ? Optional.of(drive.getPose())
                                             : vision.recentPose(SEEN_SECS),
                                     vision.camerasAgreeWithHeading(SEEN_SECS)
-                                            || (autoRan && !vision.aViewDoubtsHeading(SEEN_SECS)),
+                                            || (ran && !vision.aViewDoubtsHeading(SEEN_SECS)),
                                     vision.camerasDisagree(),
-                                    autoRan,
+                                    ran,
                                     restarted,
                                     beginsHere,
                                     vision.camerasContradictHeading() || isForAnother(alliance)));
@@ -286,7 +280,8 @@ public final class StartPosition {
     /** Whether our heading was set for the other alliance. The cameras' own is the same for both. */
     private boolean isForAnother(Optional<Alliance> alliance) {
         return alliance.isPresent()
-                && alliance.get() != setFor.orElse(Alliance.BLUE) // zero degrees is away from the blue drivers
+                && setFor.isPresent()
+                && alliance.get() != setFor.get()
                 && !drive.headingSource().isSeen();
     }
 

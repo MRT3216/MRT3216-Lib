@@ -48,7 +48,7 @@ public final class AutoSetup {
                 drive::getPose,
                 pose -> {
                     if (!keepsPose) {
-                        drive.setPose(pose);
+                        drive.setPoseForAuto(pose);
                     }
                 },
                 drive::getChassisVelocities,

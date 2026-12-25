@@ -48,16 +48,19 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
   restart of the code while the robot is enabled, this waits for the next disable. To correct the heading before
   that, the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras
   set the heading once after such a restart, by one of the two.
-- `DRIVER`: the heading button. The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
+- `DRIVER`: the heading button (`drive.setPose`), also when it is pressed during auto. The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
   can be green then, but they still can't turn it. If the robot is turned afterwards without the gyro noticing, the
   light says `CHECK HEADING`: press the button again.
-- `AUTO`: an auto set the pose to its start.
+- `AUTO`: an auto set the pose to its start. PathPlanner's autos do; an auto of your own calls `drive.setPoseForAuto`.
 
 `GUESS`, `DRIVER` and `AUTO` are meant for one alliance. If ours turns out to be the other one, such a heading no
-longer counts and becomes a new guess. Once the robot was enabled, that happens only on a field on which it was not
-enabled yet: enabled in the pit on blue and then on the field as red, it starts over. Otherwise the heading stays and
-the light is red. In a match the robot is not at its start any more, also not after a restart of the code while
-enabled, and a Driver Station that restarts can say the wrong alliance for a while.
+longer counts and becomes a new guess, but only until the robot is first enabled. After that no start is assumed until
+the code restarts: the heading stays and the light is red. In a match the robot is not at its start any more, also not
+after a restart of the code while enabled, and a Driver Station that restarts can say the wrong alliance for a while.
+
+So restart the code before each match, as a battery swap does. Without a restart, the heading of the last match stays
+and the cameras don't turn it. Then place the robot facing away from our drivers, press the heading button, and turn
+it to its start.
 
 If the code restarts while the robot is disabled in the middle of a match, that looks like before a match: the robot
 is taken to be at its auto's start. The cameras can correct the heading only while it is still disabled. In teleop the
@@ -65,10 +68,10 @@ driver has to press the heading button.
 
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there:
 
-- Green, `READY`: the cameras saw the robot within 1 m and 5 degrees of its start in the last 2 seconds, while disabled, and
-  by its wheels and gyro it is still there. Turned with the cameras covered and without the gyro noticing, it can stay
-  green for up to 2 seconds. No view since then is more than 4 degrees from our heading. One camera that
-  is steadily wrong is believed.
+- Green, `READY`: the cameras saw the robot within 1 m and 5 degrees of its start in the last 2 seconds, while disabled
+  and since the last enable, and by its wheels and gyro it is still there. Turned with the cameras covered and without
+  the gyro noticing, it can stay green for up to 2 seconds. No view since then is more than 4 degrees from our heading.
+  One camera that is steadily wrong is believed.
 - Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet
   (`CHECKING HEADING`, about a second after the robot was turned), or the auto is no PathPlanner auto with a start
   (`START NOT KNOWN`).
@@ -91,8 +94,8 @@ Nothing of this changes what an auto does, unless the robot takes its autos from
   that was placed wrong then drives wrong; the light was yellow.
 - After an auto that was cut off, the robot goes by where that left it, whatever the field or the cameras say: over
   1 m from its start it stands still. Nobody has moved it in a match. In practice without tags in view, put it back
-  and enable teleop once, or restart the code while disabled; else it stands still. On a field as the other alliance
-  it counts as placed anew.
+  and enable teleop once, or restart the code while disabled; else it stands still. An
+  auto that begins for the other alliance takes it as placed anew.
 - When the code restarts while the robot is enabled, an auto stands still (`POSITION NOT KNOWN`), unless the cameras
   gave it a heading. Teleop, once enabled, allows the next auto.
 - An auto that was cut off within 1 m of its start runs again, from where it really is. So does one that ended there.

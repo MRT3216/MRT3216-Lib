@@ -175,11 +175,36 @@ class AutoFromHereTest extends PlacedRobot {
         Pose2d redStart = AllianceFlipUtil.apply(START, true);
         drive.setSimTruePose(redStart);
         loops(100);
-        assertEquals("NO TAG SEEN", startPosition.light().message());
-        assertNear(redStart, drive.getPose(), 0.01, "placed at the start for red");
+        assertEquals("CHECK HEADING", startPosition.light().message(), "until the code restarts");
         enableAuto();
         loops(300);
-        assertNear(AllianceFlipUtil.apply(END, true), truth(), 0.06, "from there");
+        assertNear(AllianceFlipUtil.apply(END, true), truth(), 0.06, "as if placed at the start for red");
+    }
+
+    /** The robot has moved since its start: another alliance that shows for a while doesn't put it back there. */
+    @Test
+    void aFieldLinkThatDropsAfterACutOffAutoDoesNotMoveTheRobot() {
+        DriverStationSim.setFmsAttached(true);
+        loops(2);
+        enableAuto();
+        loops(50);
+        disable();
+        loops(5);
+        Pose2d before = drive.getPose();
+        double moved = before.getTranslation().getDistance(START.getTranslation());
+        assertTrue(moved > 0.1 && moved < 1.0, "moved " + moved);
+        for (boolean field : new boolean[] {false, true}) {
+            DriverStationSim.setFmsAttached(field);
+            DriverStationSim.setAllianceStationId(AllianceStationID.RED_1);
+            loops(5);
+            assertEquals(StartLight.Color.RED, startPosition.light().color());
+        }
+        DriverStationSim.setAllianceStationId(AllianceStationID.BLUE_1);
+        loops(5);
+        assertNear(before, drive.getPose(), 0.01, "it stayed");
+        enableAuto();
+        loops(300);
+        assertNear(END, truth(), 0.06, "from where it was");
     }
 
     /** Set by the driver and then confirmed by the cameras: as good as the cameras' own. */
@@ -480,6 +505,7 @@ class AutoFromHereTest extends PlacedRobot {
         loops(100); // the gyro follows
         enableAuto();
         loops(5);
+        assertEquals(HeadingSource.AUTO, drive.headingSource());
         disable();
         double before = drive.getRotation().getDegrees();
         uncover(true);

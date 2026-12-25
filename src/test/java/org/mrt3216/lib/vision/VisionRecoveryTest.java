@@ -606,7 +606,7 @@ class VisionRecoveryTest {
         restarted("restart-auto", 40.0);
         vision.correctHeadingAfterRestart();
         ticks(20, 0.0);
-        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
+        drive.setPoseForAuto(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
         ticks(20, 0.0);
         assertEquals(0, headingTurns, "only 0.4 s since");
         ticks(15, 0.0);
@@ -701,7 +701,7 @@ class VisionRecoveryTest {
             ticks(100, 0.0);
             assertEquals(right ? 0 : 1, headingTurns, "not once more");
             driverStation(true, true, true);
-            drive.setPose(START);
+            drive.setPoseForAuto(START);
             ticks(100, 0.0);
             assertEquals(right ? 0 : 1, headingTurns, "nor after an auto");
             CommandScheduler.getInstance().unregisterSubsystem(vision);
@@ -817,10 +817,15 @@ class VisionRecoveryTest {
                 // Some of it happens before vision in this loop, some after it in the loop before.
                 if (random.nextInt(90) == 0) {
                     expected = random.nextInt(360) - 179.5;
-                    drive.setPose(
-                            new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected)));
+                    Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected));
+                    boolean forAuto = random.nextBoolean();
+                    if (forAuto) {
+                        drive.setPoseForAuto(pose);
+                    } else {
+                        drive.setPose(pose); // the button, whatever mode the robot is in
+                    }
                     setBy =
-                            station && !(enabled && auto) || setBy == RestartOrdersTest.SetBy.DRIVER
+                            station && !forAuto || setBy == RestartOrdersTest.SetBy.DRIVER
                                     ? RestartOrdersTest.SetBy.DRIVER
                                     : RestartOrdersTest.SetBy.CODE;
                 }
@@ -905,7 +910,7 @@ class VisionRecoveryTest {
                             ? owed && !source.isSeen()
                             : source == HeadingSource.GUESS
                                     || right
-                                    || (source == HeadingSource.CAMERAS && !wasEnabled);
+                                    || (!source.isDrivers() && !wasEnabled);
             if (may) {
                 did.add(enabled ? "enabled" : right ? "confirmed" : "disabled");
                 boolean turned = enabled || !right;
@@ -987,12 +992,17 @@ class VisionRecoveryTest {
                 boolean set = random.nextInt(150) == 0;
                 if (set) {
                     rule.headingDeg = 10.0 * random.nextInt(36);
-                    drive.setPose(
-                            new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(rule.headingDeg)));
+                    Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(rule.headingDeg));
+                    boolean forAuto = random.nextBoolean();
+                    if (forAuto) {
+                        drive.setPoseForAuto(pose);
+                    } else {
+                        drive.setPose(pose); // the button, whatever mode the robot is in
+                    }
                     rule.source =
                             !station
                                     ? HeadingSource.GUESS
-                                    : enabled && auto ? HeadingSource.AUTO : HeadingSource.DRIVER;
+                                    : forAuto ? HeadingSource.AUTO : HeadingSource.DRIVER;
                 }
                 SimHooks.stepTiming(0.0203);
                 double now = Timer.getTimestamp();
