@@ -25,10 +25,10 @@ import org.wpilib.math.geometry.Rotation2d;
  * its own heading is used again after the half second.
  *
  * <p>A reported reboot is certain, but its new zero can come later than the report, and nothing says how
- * much later. So no countdown ends the wait for it: after a report every jump stays lined up, and so
- * does every return until a jump was seen. The price is small. After a reboot, a turn of more than {@link
- * #JUMP_DEGREES} between two samples is measured by the wheels, and if the new zero was too close to the
- * old yaw to show as a jump, so is the turn during later outages.
+ * much later. So no countdown ends the wait for it, only the new zero itself: a jump to a yaw near zero.
+ * Until then a jump to near zero stays lined up, and so does every return. Any other jump is a hit, also
+ * then. If the new zero is not recognized (the old yaw was near zero too, or the robot turned while the
+ * gyro was gone), the wheels go on measuring the turn during later outages.
  *
  * <p>Not covered, and the heading is then wrong until it is reset. Issue #173 measures on a robot
  * whether a Pigeon ever does either:
@@ -36,10 +36,8 @@ import org.wpilib.math.geometry.Rotation2d;
  * <ul>
  *   <li>A reboot with no missed loop, in which the yaw jumps by {@link #JUMP_DEGREES} or less in another
  *       loop than the first one with a yaw after the report. The heading is off by the jump.
- *   <li>A report later than half a second after the return or the jump, or none. The same goes for a
- *       reported reboot if all of this happens: gyro and wheels disagree by more than {@link
- *       #JUMP_DEGREES} for another reason around the report, the old yaw goes on for over half a second
- *       after it, and the new zero then comes in another outage without a second report.
+ *   <li>A report later than half a second after the return or the jump, or none. That includes a second
+ *       jump to zero after one report: only one new zero is expected of each.
  * </ul>
  *
  * <p>Refusing a gyro that disagrees with the wheels after the half second would cover the second, but
@@ -78,10 +76,13 @@ final class GyroHeading {
      */
     private boolean keepHeading = false;
 
-    /** Whether a reboot was ever reported. Unlike {@link #rebooted}, a reset does not end it. */
-    private boolean everReported = false;
-    /** From the report of a reboot until the yaw jumped: until then it may still be the old one. */
+    /**
+     * From the report of a reboot until its new zero was seen: until then the yaw may still be the old
+     * one. Unlike {@link #rebooted}, a reset of the robot's heading does not end it.
+     */
     private boolean newZeroDue = false;
+    /** Whether the yaw jumped to near zero, unannounced, in the last half second: a report may come. */
+    private boolean zeroSeen = false;
 
     private boolean rebooted = false;
 
@@ -95,9 +96,8 @@ final class GyroHeading {
         if (resetOccurred) {
             rebooted = true;
             keepHeading = true;
-            everReported = true;
-            // Lined up over more than a jump: the new zero came before its report.
-            newZeroDue = Math.abs(linedUp.getDegrees()) <= JUMP_DEGREES;
+            newZeroDue = !zeroSeen;
+            zeroSeen = false;
         }
         outage |= resetOccurred || !available;
         useGyro = available;
@@ -126,14 +126,19 @@ final class GyroHeading {
             heading = heading.minus(linedUp);
             linedUp = Rotation2d.ZERO;
             keepHeading = false;
+            zeroSeen = false;
             fromWheels = heading.plus(new Rotation2d(wheelChangeRad));
         }
         Rotation2d disagreement = fromWheels.minus(yaw.plus(offset).plus(linedUp));
         boolean jumped = everRead && Math.abs(disagreement.getDegrees()) > JUMP_DEGREES;
         if (outage || jumped) {
-            boolean mayBeNewZero = outage ? newZeroDue : everReported;
+            boolean jumpedToZero = jumped && Math.abs(yaw.getDegrees()) <= JUMP_DEGREES;
+            boolean mayBeNewZero = newZeroDue && (outage || jumpedToZero);
             outage = false;
-            newZeroDue &= !jumped;
+            if (jumpedToZero) {
+                zeroSeen = !newZeroDue; // each report is owed one new zero, before it or after it
+                newZeroDue = false;
+            }
             linedUp = fromWheels.minus(yaw.plus(offset));
             linedUpLoopsLeft = LATE_REPORT_LOOPS;
             if (keepHeading || !everRead || mayBeNewZero) {
