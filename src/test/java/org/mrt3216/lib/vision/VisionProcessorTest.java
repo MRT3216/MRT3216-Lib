@@ -354,6 +354,25 @@ class VisionProcessorTest {
         assertRejected(process(multiTagFrame(tipped, NOW - 0.05), STILL_FACING_TAG), RejectReason.ROLL_PITCH);
     }
 
+    /** Each edge of the 16 by 8 m test field, from both sides of the margin. */
+    @Test
+    void aPoseMayBeOutsideTheFieldByTheMarginOnly() {
+        double margin = VisionParams.defaults().fieldMarginMeters();
+        assertTrue(margin > 0.05);
+        for (double past : new double[] {margin - 0.01, margin + 0.01}) {
+            double[][] spots = {{-past, 4.0}, {16.0 + past, 4.0}, {8.0, -past}, {8.0, 8.0 + past}};
+            for (double[] spot : spots) {
+                Pose3d pose = new Pose3d(spot[0], spot[1], 0.0, Rotation3d.ZERO);
+                Result result = process(multiTagFrame(pose, NOW - 0.05), STILL_FACING_TAG);
+                assertEquals(
+                        past > margin,
+                        result.rejected().stream()
+                                .anyMatch(rejection -> rejection.reason() == RejectReason.OUTSIDE_FIELD),
+                        spot[0] + ", " + spot[1]);
+            }
+        }
+    }
+
     @Test
     void tagsOutsideTheAllowedSetAreRejected() {
         Result result =
