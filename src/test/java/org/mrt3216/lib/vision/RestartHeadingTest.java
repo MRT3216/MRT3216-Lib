@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.OptionalDouble;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.vision.RestartHeading.State;
 
 /** Vision may correct the heading once after a restart during a match, and never otherwise. */
@@ -199,7 +200,7 @@ class RestartHeadingTest {
     @Test
     void theDriversOwnResetWins() {
         solves(15, 90.0);
-        restart.headingWasSet(false);
+        restart.driverSetHeading();
         assertEquals(State.DONE, restart.state());
         solves(30, 90.0);
         assertNone("the driver set it");
@@ -209,7 +210,7 @@ class RestartHeadingTest {
     @Test
     void anAutoResetOnlyStartsTheViewsOver() {
         solves(15, 90.0);
-        restart.headingWasSet(true);
+        restart.startOver();
         assertNone("measured against the heading before it");
         solves(9, -20.0);
         assertNone("nine since");
@@ -217,11 +218,62 @@ class RestartHeadingTest {
         assertTurns(-20.0);
     }
 
-    /** A pose set while booting, or in the loop of the first contact, is the code's own start. */
+    /** The first loop can already bring both the restart and the driver's reset. */
     @Test
-    void aResetBeforeTheFirstContactIsNotTheDriver() {
-        restart.headingWasSet(false);
-        solves(15, 90.0);
-        assertTurns(90.0);
+    void theDriversOwnResetWinsInTheFirstLoopToo() {
+        loop();
+        restart.driverSetHeading();
+        solves(30, 90.0);
+        assertNone("the driver set it");
+
+        restart = new RestartHeading();
+        restart.driverSetHeading();
+        solves(30, 90.0);
+        assertNone("the driver set it");
+    }
+
+    @Test
+    void aPictureCountsByItsAgeWhenItArrives() {
+        for (double age : new double[] {0.99, 1.01}) {
+            restart = new RestartHeading();
+            solves(9, 30.0); // over 0.4 s
+            restart.addSample(now - age, Math.toRadians(30.0), 0.0);
+            assertEquals(age < 1.0, restart.correction().isPresent(), age + " s old");
+        }
+    }
+
+    /** What was seen before the views started over can still be on its way. */
+    @Test
+    void aPictureFromBeforeAFreshStartNeverCounts() {
+        solves(5, 30.0);
+        restart.startOver();
+        double fresh = now;
+        solves(9, 30.0); // over 0.4 s
+        restart.addSample(fresh - 0.1, Math.toRadians(30.0), 0.0);
+        restart.addSample(fresh, Math.toRadians(30.0), 0.0);
+        assertNone("taken before");
+        restart.addSample(fresh + 0.001, Math.toRadians(30.0), 0.0);
+        solves(2, 30.0);
+        assertTurns(30.0);
+    }
+
+    @Test
+    void whatTheDriverStationSaysIsLogged() {
+        for (int one = 0; one < 3; one++) {
+            RestartInputs logged = new RestartInputs();
+            logged.dsAttached = one == 0;
+            logged.fmsAttached = one == 1;
+            logged.enabled = one == 2;
+            LogTable table = new LogTable(0);
+            logged.toLog(table);
+            RestartInputs replayed = new RestartInputs();
+            replayed.dsAttached = one != 0;
+            replayed.fmsAttached = one != 1;
+            replayed.enabled = one != 2;
+            replayed.fromLog(table);
+            assertEquals(one == 0, replayed.dsAttached);
+            assertEquals(one == 1, replayed.fmsAttached);
+            assertEquals(one == 2, replayed.enabled);
+        }
     }
 }

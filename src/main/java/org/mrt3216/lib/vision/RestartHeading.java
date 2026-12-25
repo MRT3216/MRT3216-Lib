@@ -19,7 +19,9 @@ import org.wpilib.math.util.MathUtil;
  * <p>The correction needs solves of two or more tags from {@link #MIN_SAMPLES} different moments
  * within {@link #WINDOW_SECS}, spread over {@link #MIN_SPAN_SECS}, that all agree with each other.
  * Several cameras seeing the same moment count once: a bad one is bad for all of them. It can come
- * until {@link #ALLOWED_SECS} after the restart, and never once the driver has set the heading.
+ * until {@link #ALLOWED_SECS} after the restart, and never once the driver has set the heading. A
+ * picture counts from when it was taken, however late it arrives: not when it is older than the
+ * window, nor when something made the views start over since.
  *
  * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -49,6 +51,9 @@ final class RestartHeading {
     private final List<Sample> samples = new ArrayList<>();
     private State state = State.BOOTING;
     private double restartSecs = Double.NaN;
+    private double now = Double.NaN;
+    /** Pictures taken until then do not count. */
+    private double startedOverSecs = Double.NEGATIVE_INFINITY;
 
     State state() {
         return state;
@@ -56,6 +61,7 @@ final class RestartHeading {
 
     /** Call once per loop, before {@link #addSample}. */
     void update(double now, boolean dsAttached, boolean fmsAttached, boolean enabled) {
+        this.now = now;
         if (state == State.BOOTING && dsAttached) {
             state = fmsAttached && enabled ? State.WATCHING : State.DONE;
             restartSecs = now;
@@ -63,26 +69,30 @@ final class RestartHeading {
         if (state == State.WATCHING && now - restartSecs > ALLOWED_SECS) {
             state = State.DONE;
         }
-        samples.removeIf(sample -> now - sample.timestamp() > WINDOW_SECS);
+        samples.removeIf(sample -> !inWindow(sample.timestamp()));
+    }
+
+    private boolean inWindow(double timestamp) {
+        return now - timestamp <= WINDOW_SECS;
     }
 
     /**
-     * Call when something else set the robot's heading. What was seen before no longer says how far
-     * off it is.
-     *
-     * @param autonomous true if it was during auto. That is not the driver but the auto itself, which
-     *     starts by assuming the robot is at its starting place. After a restart it is not.
+     * Forgets what was seen, and every picture taken until now. Call after {@link #update}, when the
+     * robot's heading was set, or while the cameras can not be trusted.
      */
-    void headingWasSet(boolean autonomous) {
+    void startOver() {
         samples.clear();
-        if (state == State.WATCHING && !autonomous) {
-            state = State.DONE;
-        }
+        startedOverSecs = now;
+    }
+
+    /** The driver may have set the heading: it stays, whatever the cameras see. */
+    void driverSetHeading() {
+        state = State.DONE;
     }
 
     /** Takes the robot yaw from one solve of two or more tags, and the robot's heading back then. */
     void addSample(double timestamp, double visionYawRad, double robotYawRad) {
-        if (state == State.WATCHING) {
+        if (state == State.WATCHING && inWindow(timestamp) && timestamp > startedOverSecs) {
             samples.add(new Sample(timestamp, MathUtil.angleModulus(visionYawRad - robotYawRad)));
         }
     }

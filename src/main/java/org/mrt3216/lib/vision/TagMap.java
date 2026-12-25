@@ -182,8 +182,18 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
                 }
 
                 @Override
+                public boolean mayTurnHeading() {
+                    return !blocked.getAsBoolean() && control.mayTurnHeading();
+                }
+
+                @Override
                 public int headingSetCount() {
                     return control.headingSetCount();
+                }
+
+                @Override
+                public int headingSetByDriverCount() {
+                    return control.headingSetByDriverCount();
                 }
             };
         }

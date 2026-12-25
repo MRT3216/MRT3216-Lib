@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,8 @@ import org.mrt3216.lib.drive.ModuleIO;
 import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.driverstation.RobotState;
+import org.wpilib.driverstation.internal.DriverStationBackend;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
 import org.wpilib.hardware.hal.HAL;
@@ -170,8 +173,18 @@ class VisionRecoveryTest {
         }
 
         @Override
+        public boolean mayTurnHeading() {
+            return drive.mayTurnHeading();
+        }
+
+        @Override
         public int headingSetCount() {
             return drive.headingSetCount();
+        }
+
+        @Override
+        public int headingSetByDriverCount() {
+            return drive.headingSetByDriverCount();
         }
 
         @Override
@@ -460,6 +473,14 @@ class VisionRecoveryTest {
         DriverStationSim.notifyNewData();
     }
 
+    /** Any packet marks the station as attached, so this is without one. */
+    private static void noStation() {
+        driverStation(false, false, false);
+        DriverStationSim.setDsAttached(false);
+        DriverStationBackend.refreshData();
+        assertFalse(RobotState.isDSAttached());
+    }
+
     /** The code restarted with the robot turned from where it thinks it faces. */
     private void restarted(String camera, double turnedDeg) {
         addCameras(camera);
@@ -579,8 +600,10 @@ class VisionRecoveryTest {
         assertEquals(0, headingTurns);
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         gateBlocked = false;
-        ticks(1, 0.0);
-        assertEquals(1, headingTurns, "it was only held back");
+        ticks(20, 0.0);
+        assertEquals(0, headingTurns, "what was seen with the wrong map does not count");
+        ticks(15, 0.0);
+        assertEquals(1, headingTurns);
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
         ticks(60, 0.0);
         assertEquals(1, headingTurns);
@@ -620,6 +643,97 @@ class VisionRecoveryTest {
         drive.setPose(START);
         ticks(100, 0.0);
         assertEquals(0, headingTurns);
+    }
+
+    /**
+     * Restarts with everything around them at random, several things in the same loop, against the rule
+     * that {@link RestartOrdersTest} plays in every order.
+     */
+    @Test
+    void aWholeRobotFollowsTheRuleForTheHeadingAfterARestart() {
+        Random random = new Random(3216);
+        consumer = TagMap.gate(new Watcher(), () -> gateBlocked);
+        int corrected = 0;
+        for (int start = 0; start < 150; start++) {
+            if (vision != null) {
+                CommandScheduler.getInstance().unregisterSubsystem(vision);
+            }
+            noStation();
+            cameras.clear();
+            truths.clear();
+            gateBlocked = false;
+            addCameras("restart-any-" + start);
+            vision.correctHeadingAfterRestart();
+            double truth = random.nextInt(360) - 179.5;
+            facing(truth);
+            RestartOrdersTest.Rule rule = new RestartOrdersTest.Rule();
+            double expected = 0.0;
+            boolean station = false;
+            boolean field = random.nextInt(8) > 0;
+            boolean enabled = random.nextInt(8) > 0;
+            boolean auto = random.nextBoolean();
+            RestartOrdersTest.SetBy setBy = RestartOrdersTest.SetBy.NOBODY;
+            for (int loop = 0; loop < 100; loop++) {
+                station |= random.nextInt(4) == 0;
+                if (loop > 10 && random.nextInt(40) == 0) {
+                    enabled = !enabled;
+                }
+                if (random.nextInt(40) == 0) {
+                    auto = !auto;
+                }
+                gateBlocked = random.nextInt(gateBlocked ? 4 : 60) == 0 != gateBlocked;
+                driverStation(station, station && enabled, auto);
+                DriverStationSim.setFmsAttached(station && field);
+                DriverStationSim.notifyNewData();
+                if (!station) {
+                    noStation();
+                }
+                CameraIO camera = cameras.get(0);
+                camera.dark = random.nextInt(8) == 0;
+                camera.ageSecs = random.nextInt(8) == 0 ? 0.003 + 0.4 * random.nextInt(4) : 0.043;
+                // Some of it happens before vision in this loop, some after it in the loop before.
+                if (random.nextInt(90) == 0) {
+                    expected = random.nextInt(360) - 179.5;
+                    drive.setPose(
+                            new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected)));
+                    setBy =
+                            station && !(enabled && auto) || setBy == RestartOrdersTest.SetBy.DRIVER
+                                    ? RestartOrdersTest.SetBy.DRIVER
+                                    : RestartOrdersTest.SetBy.CODE;
+                }
+                SimHooks.stepTiming(0.0203);
+                double now = Timer.getTimestamp();
+                drive.periodic();
+                truths.add(new Truth(now, drive.getSimTruePose()));
+                double taken = now - camera.ageSecs;
+                boolean arrives =
+                        !camera.dark
+                                && truthAt(taken).isPresent()
+                                && camera.ageSecs <= VisionParams.defaults().maxAgeSecs();
+                vision.periodic();
+                boolean due =
+                        rule.next(
+                                new RestartOrdersTest.Loop(
+                                        now,
+                                        station,
+                                        station && field,
+                                        station && enabled,
+                                        setBy,
+                                        gateBlocked,
+                                        arrives ? new double[] {taken} : new double[0]));
+                setBy = RestartOrdersTest.SetBy.NOBODY;
+                if (due) {
+                    expected = truth;
+                    corrected++;
+                }
+                assertEquals(
+                        0.0,
+                        drive.getRotation().minus(Rotation2d.fromDegrees(expected)).getDegrees(),
+                        1e-6,
+                        "start " + start + ", loop " + loop + ", due " + due);
+            }
+        }
+        assertTrue(corrected > 30 && corrected < 120, corrected + " corrected");
     }
 
     /** Frames that come later and later: 0.7 s of loops, but the pictures span only 0.46 s. */

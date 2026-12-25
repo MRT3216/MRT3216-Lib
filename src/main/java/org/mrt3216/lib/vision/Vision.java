@@ -103,6 +103,9 @@ public class Vision extends SubsystemBase {
     /** Set only when the robot asked for the correction. */
     private Optional<VisionConsumer.HeadingControl> headingControl = Optional.empty();
     private int headingSetCount = 0;
+    /** When the correction was asked for, at boot. */
+    private int headingSetByDriverCount = 0;
+    private final RestartInputs restartInputs = new RestartInputs();
     /** Static because an alert name can be used once per program, and tests build several of these. */
     private static final Alert HEADING_MISMATCH_ALERT =
             new Alert("Vision/HeadingMismatch", "", Alert.Level.HIGH);
@@ -292,6 +295,7 @@ public class Vision extends SubsystemBase {
      * while enabled. Off unless this is called, at boot. It needs about a second of steady views of
      * two or more tags, within half a minute of the restart, and does nothing once the driver has set
      * the heading. Logged under {@code Vision/RestartHeading}.
+     * Call it after the robot code has set its own starting pose, if it does.
      *
      * <p>A command that holds a heading or follows a path at that moment turns the robot by the
      * correction: it was driving at a wrong heading until then.
@@ -307,6 +311,7 @@ public class Vision extends SubsystemBase {
                     "Vision cannot correct the heading: the drive, or a wrapper around it, does not pass on"
                             + " headingControl().");
         }
+        headingSetByDriverCount = headingControl.get().headingSetByDriverCount();
     }
 
     /**
@@ -335,16 +340,7 @@ public class Vision extends SubsystemBase {
 
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
-        int headingSets =
-                headingControl
-                        .map(VisionConsumer.HeadingControl::headingSetCount)
-                        .orElse(headingSetCount);
-        if (headingSets != headingSetCount) {
-            headingSetCount = headingSets;
-            restartHeading.headingWasSet(RobotState.isAutonomous());
-        }
-        restartHeading.update(
-                now, RobotState.isDSAttached(), RobotState.isFMSAttached(), RobotState.isEnabled());
+        headingControl.ifPresent(control -> updateRestart(now, control));
         boolean headingTrusted = now - lastHeadingAgreement <= HEADING_TRUST_SECS;
         List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
@@ -497,6 +493,23 @@ public class Vision extends SubsystemBase {
                             headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
                             restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
                         });
+    }
+
+    /** Before this loop's frames: whether they may still be used to correct the heading. */
+    private void updateRestart(double now, VisionConsumer.HeadingControl control) {
+        restartInputs.dsAttached = RobotState.isDSAttached();
+        restartInputs.fmsAttached = RobotState.isFMSAttached();
+        restartInputs.enabled = RobotState.isEnabled();
+        Logger.processInputs("Vision/RestartHeading/Inputs", restartInputs);
+        restartHeading.update(
+                now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled);
+        if (control.headingSetByDriverCount() != headingSetByDriverCount) {
+            restartHeading.driverSetHeading();
+        }
+        if (control.headingSetCount() != headingSetCount || !control.mayTurnHeading()) {
+            headingSetCount = control.headingSetCount();
+            restartHeading.startOver();
+        }
     }
 
     private void updateRestartHeading() {

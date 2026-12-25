@@ -32,8 +32,8 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
     }
 
     /**
-     * Turning the robot's heading, together with knowing who else set it: without the second, vision
-     * would overrule the driver.
+     * Turning the robot's heading, together with knowing when it may be and who else set it: without
+     * those, vision would use a wrong tag map or overrule the driver.
      */
     interface HeadingControl {
         /**
@@ -44,8 +44,20 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
          */
         boolean turnHeading(Rotation2d by);
 
+        /**
+         * Whether a heading from vision may be used now. While it may not, what the cameras see is not
+         * kept for later either.
+         */
+        boolean mayTurnHeading();
+
         /** How many times the robot's heading was set, other than by {@link #turnHeading}. */
         int headingSetCount();
+
+        /**
+         * How many of those can have been the driver: with a Driver Station connected, and not during
+         * auto. Without one it is the robot code's own start, and in auto it is the auto itself.
+         */
+        int headingSetByDriverCount();
     }
 
     @Override

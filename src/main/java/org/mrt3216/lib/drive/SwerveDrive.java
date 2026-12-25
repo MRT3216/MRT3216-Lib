@@ -117,6 +117,7 @@ public class SwerveDrive extends SubsystemBase
     private final Translation2d[] moduleTranslations;
     private final SwerveDriveKinematics kinematics;
     private int headingSetCount = 0;
+    private int headingSetByDriverCount = 0;
     private final GyroHeading gyroHeading = new GyroHeading();
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
     private boolean yawFromWheelsThisLoop = false;
@@ -632,6 +633,9 @@ public class SwerveDrive extends SubsystemBase
      */
     public void setPose(Pose2d pose) {
         headingSetCount++;
+        if (RobotState.isDSAttached() && !RobotState.isAutonomousEnabled()) {
+            headingSetByDriverCount++;
+        }
         resetEstimate(pose);
         if (simTruePose != null && !simPlaced) {
             simTruePose.reset(getModulePositions(), pose);
@@ -657,8 +661,18 @@ public class SwerveDrive extends SubsystemBase
     }
 
     @Override
+    public boolean mayTurnHeading() {
+        return true;
+    }
+
+    @Override
     public int headingSetCount() {
         return headingSetCount;
+    }
+
+    @Override
+    public int headingSetByDriverCount() {
+        return headingSetByDriverCount;
     }
 
     /**
