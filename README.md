@@ -85,6 +85,9 @@ When auto stands still, the alert and the log value `Robot/AutoHeld` say why. Th
   `RobotContainer`. Without the field, auto starts over each time.
 - Auto does not start while the alliance is unknown, and stops if the alliance changes.
 
+The sticks of the drive commands in `DriveCommands` do nothing during auto. Buttons are the robot's own: bind
+them so that they do nothing in auto either.
+
 `mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to
 deploy while `tuningMode` is true (`-PallowTuningMode` overrides) or while `lib/` has uncommitted
 changes (`-PallowDirtyLib` overrides), then commits the robot repo's changes before deploying.
