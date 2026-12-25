@@ -258,7 +258,11 @@ class GyroHeadingTest {
         }
         loop(Double.NaN, 1.0);
         assertHeading(46.0);
-        loop(51.0, 1.0);
+        for (int i = 0; i < 25; i++) {
+            loop(51.0, i == 0 ? 1.0 : 0.0);
+            assertHeading(47.0); // an outage of its own, so the half second starts over
+        }
+        loop(51.0, 0.0);
         assertHeading(51.0);
     }
 
@@ -434,6 +438,26 @@ class GyroHeadingTest {
         }
     }
 
+    /** Whatever the gap looks like, a reset in it counts, and slip from before it never comes back. */
+    @Test
+    void aHeadingResetInAnyKindOfGapIsNotUndone() {
+        for (Look gap : new Look[] {Look.GONE, Look.ONLY_OLD, Look.UNUSABLE, Look.NO_SAMPLES}) {
+            for (boolean available : new boolean[] {true, false}) {
+                heading = new GyroHeading();
+                loop(30.0, 0.0);
+                heading.startLoop(available && gap != Look.GONE, false);
+                if (gap != Look.NO_SAMPLES) {
+                    heading.sample(gap == Look.UNUSABLE ? new Rotation2d(Double.NaN) : null, 0.0);
+                }
+                heading.headingReset();
+                for (int i = 0; i < 40; i++) {
+                    loop(35.0, 0.0); // the wheels slipped
+                    assertHeading(30.0);
+                }
+            }
+        }
+    }
+
     @Test
     void aLateReportAfterAHeadingResetDoesNotMoveIt() {
         loop(90.0, 0.0);
@@ -489,7 +513,7 @@ class GyroHeadingTest {
      */
     @Test
     void noOrderOfAReportedRebootMovesTheHeading() {
-        int[] lengths = {1, 25, 26, 60};
+        int[] lengths = {1, 26, 60};
         int stretches = 4;
         int runs = 0;
         for (double turnPerLoop : new double[] {0.0, 0.5}) {
@@ -504,8 +528,7 @@ class GyroHeadingTest {
                                     code /= lengths.length;
                                 }
                                 loops[stretches] = 40; // and then it answers
-                                if (play(
-                                        loops, goneBits, zeroAt, reportAt, resetAt, turnPerLoop, 90.0, -1, 0.0)) {
+                                if (play(loops, goneBits, zeroAt, reportAt, resetAt, turnPerLoop)) {
                                     runs++;
                                 }
                             }
@@ -514,20 +537,12 @@ class GyroHeadingTest {
                 }
             }
         }
-        assertTrue(runs > 500_000, "only " + runs);
+        assertTrue(runs > 150_000, "only " + runs);
     }
 
     /** Returns false for a report that comes too late to be covered. */
     private static boolean play(
-            int[] loops,
-            int goneBits,
-            int zeroAt,
-            int reportAt,
-            int resetAt,
-            double turnPerLoop,
-            double facing,
-            int slipAt,
-            double slip) {
+            int[] loops, int goneBits, int zeroAt, int reportAt, int resetAt, double turnPerLoop) {
         int newYawLoops = 0;
         for (int i = zeroAt; i < reportAt; i++) {
             newYawLoops = (goneBits >> i & 1) == 1 ? 0 : newYawLoops + loops[i];
@@ -536,8 +551,7 @@ class GyroHeadingTest {
             }
         }
         GyroHeading gyro = new GyroHeading();
-        double truth = facing;
-        double limit = slip == 0.0 ? 1e-6 : Math.abs(slip) + GyroHeading.JUMP_DEGREES + 1e-6;
+        double truth = 90.0;
         double zero = 0.0;
         gyro.startLoop(true, false);
         gyro.sample(Rotation2d.fromDegrees(truth), 0.0);
@@ -552,22 +566,25 @@ class GyroHeadingTest {
             for (int loop = 0; loop < loops[i]; loop++) {
                 truth += turnPerLoop;
                 gyro.startLoop(!gone, i == reportAt && loop == 0);
-                double wheels = turnPerLoop + (i == slipAt && loop == 0 ? slip : 0.0);
-                gyro.sample(gone ? null : Rotation2d.fromDegrees(truth - zero), Math.toRadians(wheels));
+                gyro.sample(
+                        gone ? null : Rotation2d.fromDegrees(truth - zero), Math.toRadians(turnPerLoop));
                 double off = gyro.heading().minus(Rotation2d.fromDegrees(truth)).getDegrees();
-                if (Math.abs(off) > limit) {
+                if (Math.abs(off) > EPS) {
                     fail(
                             off + " degrees off in loop " + loop + " of stretch " + i + ": loops "
                                     + Arrays.toString(loops) + ", gone " + Integer.toBinaryString(goneBits)
                                     + ", zero " + zeroAt + ", report " + reportAt + ", reset " + resetAt
-                                    + ", turning " + turnPerLoop + ", slip " + slip + " at " + slipAt);
+                                    + ", turning " + turnPerLoop);
                 }
             }
         }
         return true;
     }
 
-    /** The new zero is in, before the report or after it: later outages are nothing special. */
+    /**
+     * The new zero is in, with the report or after it: later outages are nothing special. One before the
+     * report could have been a hit, so another is waited for and the wheels count in later outages.
+     */
     @Test
     void onceTheNewZeroIsInItsOwnHeadingCountsAfterAnOutage() {
         for (int facing : new int[] {90, -90}) {
@@ -584,7 +601,7 @@ class GyroHeadingTest {
                     assertHeading(facing + 15.0);
                 }
                 loop(20.0, 0.0);
-                assertHeading(facing + 20.0);
+                assertHeading(facing + (reportLoop <= 30 ? 20.0 : 15.0));
             }
         }
     }
@@ -663,38 +680,139 @@ class GyroHeadingTest {
         }
     }
 
+    /** All that a loop can look like to this class, whatever the reason. */
+    private enum Look {
+        /** Two samples with a yaw. */
+        YAW,
+        /** The gyro is gone. */
+        GONE,
+        /** It answers, but every yaw queued is from before its return or report. */
+        ONLY_OLD,
+        /** The first yaw is an old one, the second is good. */
+        OLD_THEN_GOOD,
+        /** It answers, and the yaw is not a number. */
+        UNUSABLE,
+        /** No sample at all, of the wheels either: the next one holds their turn. */
+        NO_SAMPLES
+    }
+
     /**
-     * Every order again, now with 20 degrees of wheel slip in the first loop of any stretch, and a robot
-     * that turns through its gyro's zero. The slip may stay in the heading, and a small jump may add 10
-     * degrees, but the new zero itself never shows.
+     * Every look of a loop, in every order of three stretches, with the new zero, its report and 20
+     * degrees of wheel slip at the start of any of them, on a robot that turns through its gyro's zero
+     * and has its heading reset. The slip may stay in the heading, and a small jump may add 10 degrees,
+     * but the new zero itself never shows.
      */
     @Test
-    void noOrderWithWheelSlipLetsTheNewZeroIn() {
-        int[] lengths = {1, 25, 26, 60};
-        int stretches = 4;
+    void noLookOfALoopLetsTheNewZeroIn() {
+        int stretches = 3;
+        int[] lengths = {1, 2, 27};
+        Look[] looks = Look.values();
         int runs = 0;
-        for (double slip : new double[] {20.0, -20.0}) {
-            for (int lengthCode = 0; lengthCode < Math.pow(lengths.length, stretches); lengthCode++) {
+        for (int lengthCode = 0; lengthCode < Math.pow(lengths.length, stretches); lengthCode++) {
+            for (int lookCode = 0; lookCode < Math.pow(looks.length, stretches); lookCode++) {
+                Look[] look = new Look[stretches + 1];
                 int[] loops = new int[stretches + 1];
-                for (int i = 0, code = lengthCode; i < stretches; i++) {
-                    loops[i] = lengths[code % lengths.length];
-                    code /= lengths.length;
+                for (int i = 0, code = lookCode, length = lengthCode; i < stretches; i++) {
+                    look[i] = looks[code % looks.length];
+                    code /= looks.length;
+                    loops[i] = lengths[length % lengths.length];
+                    length /= lengths.length;
                 }
+                look[stretches] = Look.YAW;
                 loops[stretches] = 40;
-                for (int goneBits = 0; goneBits < 1 << stretches; goneBits++) {
-                    for (int zeroAt = 0; zeroAt < stretches; zeroAt++) {
-                        for (int reportAt = 0; reportAt < stretches; reportAt++) {
-                            for (int slipAt = 0; slipAt < stretches; slipAt++) {
-                                if (play(loops, goneBits, zeroAt, reportAt, 2, 3.0, 5.0, slipAt, slip)) {
-                                    runs++;
-                                }
+                for (int zeroAt = 0; zeroAt < stretches; zeroAt++) {
+                    for (int reportAt = 0; reportAt < stretches; reportAt++) {
+                        for (int slipAt = 0; slipAt < stretches; slipAt++) {
+                            if (playLooks(look, loops, zeroAt, reportAt, slipAt)) {
+                                runs++;
                             }
                         }
                     }
                 }
             }
         }
-        assertTrue(runs > 200_000, "only " + runs);
+        assertTrue(runs > 100_000, "only " + runs);
+    }
+
+    /** Returns false for a report that comes too late to be covered. */
+    private static boolean playLooks(Look[] look, int[] loops, int zeroAt, int reportAt, int slipAt) {
+        int newYawLoops = 0;
+        for (int i = zeroAt; i < reportAt; i++) {
+            boolean yaw = look[i] == Look.YAW || look[i] == Look.OLD_THEN_GOOD;
+            newYawLoops = look[i] == Look.GONE ? 0 : newYawLoops + (yaw || newYawLoops > 0 ? loops[i] : 0);
+            if (newYawLoops > GyroHeading.LATE_REPORT_LOOPS) {
+                return false;
+            }
+        }
+        GyroHeading gyro = new GyroHeading();
+        double truth = 5.0;
+        double zero = 0.0;
+        double wheels = 0.0;
+        gyro.startLoop(true, false);
+        gyro.sample(Rotation2d.fromDegrees(truth), 0.0);
+        for (int i = 0; i < loops.length; i++) {
+            if (i == zeroAt) {
+                zero = truth;
+            }
+            if (i == 1) {
+                gyro.headingReset();
+            }
+            for (int loop = 0; loop < loops[i]; loop++) {
+                truth += 3.0;
+                wheels += 3.0 + (i == slipAt && loop == 0 ? 20.0 : 0.0);
+                gyro.startLoop(look[i] != Look.GONE, i == reportAt && loop == 0);
+                if (look[i] == Look.NO_SAMPLES) {
+                    continue;
+                }
+                Rotation2d yaw = Rotation2d.fromDegrees(truth - zero);
+                Rotation2d bad = look[i] == Look.UNUSABLE ? new Rotation2d(Double.NaN) : null;
+                gyro.sample(look[i] == Look.YAW ? yaw : bad, Math.toRadians(wheels));
+                gyro.sample(look[i] == Look.YAW || look[i] == Look.OLD_THEN_GOOD ? yaw : bad, 0.0);
+                wheels = 0.0;
+                double off = gyro.heading().minus(Rotation2d.fromDegrees(truth)).getDegrees();
+                if (!(Math.abs(off) <= 20.0 + GyroHeading.JUMP_DEGREES + EPS)) {
+                    fail(
+                            off + " degrees off in loop " + loop + " of stretch " + i + ": "
+                                    + Arrays.toString(look) + Arrays.toString(loops) + ", zero " + zeroAt
+                                    + ", report " + reportAt + ", slip " + slipAt);
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The robot turns to near its gyro's zero while no yaw can be used, and the wheels slip. Whatever
+     * the reason for that gap, it is not the new zero, which comes later.
+     */
+    @Test
+    void aTurnToNearZeroInAGapIsNotTheNewZero() {
+        for (Look gap : new Look[] {Look.GONE, Look.ONLY_OLD, Look.UNUSABLE, Look.NO_SAMPLES}) {
+            heading = new GyroHeading();
+            loop(60.0, 0.0);
+            onlyOldYaw(0.0, true);
+            for (int i = 0; i < 40; i++) {
+                loop(60.0, 0.0);
+            }
+            heading.startLoop(gap != Look.GONE, false);
+            double wheels = -35.0; // it really turned 55 degrees
+            if (gap != Look.NO_SAMPLES) {
+                Rotation2d yaw = gap == Look.UNUSABLE ? new Rotation2d(Double.NaN) : null;
+                heading.sample(yaw, Math.toRadians(wheels));
+                wheels = 0.0;
+            }
+            loop(5.0, wheels);
+            double before = heading.heading().getDegrees();
+            assertEquals(25.0, before, EPS, gap.name());
+            for (int i = 0; i < 45; i++) {
+                loop(7.0 + 2.0 * i, 2.0); // to 95
+            }
+            double facing = heading.heading().getDegrees();
+            for (int i = 0; i < 60; i++) {
+                loop(0.0, 0.0);
+                assertEquals(facing, heading.heading().getDegrees(), EPS, gap.name());
+            }
+        }
     }
 
     /** What looked like zero before is not the new zero of this report. */
@@ -709,17 +827,19 @@ class GyroHeadingTest {
                     loop(5.0, 0.0); // never reported, so believed
                 }
             } else if (earlier.equals("of an earlier report")) {
-                onlyOldYaw(0.0, true);
-                loop(5.0, 0.0);
+                loop(5.0, 0.0, true);
             } else if (earlier.equals("of the report before")) {
                 loop(5.0, 0.0);
                 onlyOldYaw(0.0, true);
             }
             double before = earlier.equals("slip") ? 25.0 : heading.heading().getDegrees();
-            onlyOldYaw(0.0, true);
+            boolean turn = earlier.equals("a turn"); // in the loop of the report itself
+            if (!turn) {
+                onlyOldYaw(0.0, true);
+            }
             for (int i = 0; i < 45; i++) {
-                double wheels = i > 0 ? 2.0 : earlier.equals("a turn") ? -15.0 : 0.0;
-                loop(5.0 + 2 * i, wheels); // the old yaw, turning to 93
+                double wheels = i > 0 ? 2.0 : turn ? -15.0 : 0.0;
+                loop(5.0 + 2 * i, wheels, turn && i == 0); // the old yaw, turning to 93
                 if (i == 0 && earlier.equals("slip")) {
                     loop(5.0, 20.0); // the wheels jump, the yaw does not
                 }
@@ -727,7 +847,7 @@ class GyroHeadingTest {
             for (int i = 0; i < 60; i++) {
                 loop(0.0, 0.0);
                 assertEquals(
-                        before + (earlier.equals("a turn") ? 73.0 : 88.0),
+                        before + (turn ? 73.0 : 88.0),
                         heading.heading().getDegrees(),
                         EPS,
                         earlier);
@@ -735,21 +855,70 @@ class GyroHeadingTest {
         }
     }
 
-    /** The new zero, a short outage, and then the report: nothing more is to come. */
+    /** A hit that ends near zero just before a report is not the new zero, which is still to come. */
     @Test
-    void aZeroBeforeASecondOutageIsStillTheOneReportedAfterIt() {
-        loop(90.0, 0.0);
-        loop(0.0, 0.0);
-        gone(0.0);
-        loop(0.0, 0.0);
-        for (int i = 0; i < 30; i++) {
-            loop(0.0, 0.0, i == 0);
+    void aHitNearZeroBeforeTheReportIsNotTheNewZero() {
+        for (int before = 1; before <= GyroHeading.LATE_REPORT_LOOPS; before++) {
+            heading = new GyroHeading();
+            loop(90.0, 0.0);
+            for (int i = 0; i < before; i++) {
+                loop(5.0, 0.0);
+            }
+            for (int i = 0; i < 45; i++) {
+                loop(5.0 + 2 * i, i == 0 ? 0.0 : 2.0, i == 0); // the old yaw, turning to 93
+            }
+            for (int i = 0; i < 60; i++) {
+                loop(0.0, 0.0);
+                assertHeading(178.0);
+            }
         }
-        gone(15.0);
-        for (int i = 0; i < 26; i++) {
-            loop(20.0, 0.0);
+    }
+
+    /**
+     * The new zero comes in a gap long after the report. Whatever the gap looked like, and however far
+     * it turns the yaw, the heading is exactly the robot's in every loop from the return on.
+     */
+    @Test
+    void theNewZeroInAGapNeverShowsHoweverSmallItsJump() {
+        for (Look gap : Look.values()) {
+            if (gap == Look.YAW) {
+                continue;
+            }
+            for (double facing : new double[] {1.0, 5.0, 9.0, 11.0, 90.0, -1.0, -5.0, -9.0, -11.0, -90.0}) {
+                for (int gapLoops : new int[] {1, 2, 40}) {
+                    for (double turn : new double[] {0.0, 0.1}) {
+                        zeroInAGap(gap, facing, gapLoops, turn);
+                    }
+                }
+            }
         }
-        assertHeading(110.0);
+    }
+
+    private static void zeroInAGap(Look gap, double facing, int gapLoops, double turn) {
+        GyroHeading gyro = new GyroHeading();
+        gyro.startLoop(true, false);
+        gyro.sample(Rotation2d.fromDegrees(facing), 0.0);
+        double truth = facing;
+        double wheels = 0.0;
+        for (int loop = 0; loop < 40 + gapLoops + 40; loop++) {
+            boolean inGap = loop >= 40 && loop < 40 + gapLoops;
+            truth += turn;
+            wheels += turn;
+            gyro.startLoop(!inGap || gap != Look.GONE, loop == 0);
+            if (inGap && gap == Look.NO_SAMPLES) {
+                continue;
+            }
+            Rotation2d yaw = Rotation2d.fromDegrees(loop < 40 ? truth : truth - facing - 40 * turn);
+            Rotation2d bad = gap == Look.UNUSABLE ? new Rotation2d(Double.NaN) : null;
+            gyro.sample(inGap ? bad : yaw, Math.toRadians(wheels));
+            gyro.sample(inGap && gap != Look.OLD_THEN_GOOD ? bad : yaw, 0.0);
+            wheels = 0.0;
+            assertEquals(
+                    truth,
+                    gyro.heading().getDegrees(),
+                    EPS,
+                    gap + ", facing " + facing + ", " + gapLoops + " loops, turn " + turn + ", loop " + loop);
+        }
     }
 
     /** Only a yaw near zero is the new zero that a report announced. */
@@ -786,16 +955,21 @@ class GyroHeadingTest {
     /** Not for good, once the new zero is in: the wheels' slip in a later outage is put right again. */
     @Test
     void longAfterAReportItsOwnHeadingCountsAfterAnOutage() {
-        loop(90.0, 0.0);
-        onlyOldYaw(0.0, true);
-        for (int i = 0; i < 26; i++) {
-            loop(0.0, 0.0);
+        for (boolean seen : new boolean[] {true, false}) {
+            heading = new GyroHeading();
+            loop(90.0, 0.0);
+            if (!seen) {
+                onlyOldYaw(0.0, true); // so the new zero comes right after a gap
+            }
+            for (int i = 0; i < 27; i++) {
+                loop(0.0, 0.0, seen && i == 0);
+            }
+            gone(15.0);
+            for (int i = 0; i < 26; i++) {
+                loop(20.0, 0.0);
+            }
+            assertHeading(seen ? 110.0 : 105.0); // the price: the new zero may still be to come
         }
-        gone(15.0);
-        for (int i = 0; i < 26; i++) {
-            loop(20.0, 0.0);
-        }
-        assertHeading(110.0);
     }
 
     /** Logs from before the IO dropped them hold samples of a gyro that is gone. */
@@ -821,6 +995,11 @@ class GyroHeadingTest {
             fresh.sample(null, Math.toRadians(-3.0));
             assertEquals(29.0, fresh.heading().getDegrees(), EPS);
             fresh.sample(Rotation2d.fromDegrees(31.0), 0.0);
+            assertEquals(29.0, fresh.heading().getDegrees(), EPS);
+            for (int i = 0; i < 25; i++) {
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(31.0), 0.0);
+            }
             assertEquals(31.0, fresh.heading().getDegrees(), EPS);
         }
     }

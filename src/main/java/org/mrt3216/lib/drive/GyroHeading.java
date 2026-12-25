@@ -26,9 +26,10 @@ import org.wpilib.math.geometry.Rotation2d;
  *
  * <p>A reported reboot is certain, but its new zero can come later than the report, and nothing says how
  * much later. So no countdown ends the wait for it, only the new zero itself: the yaw, and not just the
- * wheels, jumps to near zero from one loop with the gyro to the next. Until then every return stays lined
- * up. Any other jump is a hit or slip, also then. A new zero that comes in an outage is not told apart from
- * a robot that turned while the wheels slipped, so the wait goes on. All that costs is that the wheels
+ * wheels, jumps to near zero from one sample to the next. Any other jump between two samples is a hit or
+ * slip. An outage is any loop or sample without a usable yaw. A new zero that comes in one is not told
+ * apart from a robot that turned while the wheels slipped, nor one that came before its report from a hit.
+ * So the wait goes on then, and the yaw stays lined up after every outage. All that costs is that the wheels
  * measure the turn during later outages too.
  *
  * <p>Not covered, and the heading is then wrong until it is reset. Issue #173 measures on a robot
@@ -39,7 +40,7 @@ import org.wpilib.math.geometry.Rotation2d;
  *       loop than the first one with a yaw after the report. The heading is off by the jump.
  *   <li>A report later than half a second after the return or the jump, or none. That includes a second
  *       jump to zero after one report: only one new zero is expected of each.
- *   <li>While a new zero is waited for: a hit that turns the robot by more than {@link #JUMP_DEGREES}
+ *   <li>While a new zero is waited for, a hit that turns the robot by more than {@link #JUMP_DEGREES}
  *       between two samples and leaves the gyro's yaw near zero. It looks the same. The heading is off by
  *       what the wheels missed, and a real new zero after it counts as never reported.
  * </ul>
@@ -71,7 +72,10 @@ final class GyroHeading {
     private int linedUpLoopsLeft = 0;
 
     private boolean everRead = false;
-    /** From the first loop without the gyro, or with a report, until its yaw is used again. */
+    /**
+     * From the first sample without a usable yaw, loop without samples, or report, until its yaw is used
+     * again. Why there was none makes no difference: gyro gone, only old yaws, not a number.
+     */
     private boolean outage = false;
     private boolean useGyro = false;
     /**
@@ -85,12 +89,11 @@ final class GyroHeading {
      * one. Unlike {@link #rebooted}, a reset of the robot's heading does not end it.
      */
     private boolean newZeroDue = false;
-    /** The gyro's yaw when it was last used, and whether a loop without the gyro came since. */
-    private Rotation2d lastYaw = Rotation2d.ZERO;
+    /** The yaw of the last sample, or null if it had none that could be used. */
+    private Rotation2d lastYaw = null;
 
-    private boolean goneSinceLastYaw = false;
-    /** Whether the yaw jumped to near zero, unannounced, in the last half second: a report may come. */
-    private boolean zeroSeen = false;
+    /** False after a loop without samples; the next one then notes the outage. */
+    private boolean sampledThisLoop = true;
 
     private boolean rebooted = false;
 
@@ -104,11 +107,13 @@ final class GyroHeading {
         if (resetOccurred) {
             rebooted = true;
             keepHeading = true;
-            newZeroDue = !zeroSeen;
-            zeroSeen = false;
+            newZeroDue = true;
         }
-        outage |= resetOccurred || !available;
-        goneSinceLastYaw |= !available;
+        if (!sampledThisLoop) {
+            noYaw();
+        }
+        outage |= resetOccurred;
+        sampledThisLoop = false;
         useGyro = available;
         if (linedUpLoopsLeft > 0) {
             linedUpLoopsLeft--; // running out changes nothing by itself: see sample
@@ -125,7 +130,9 @@ final class GyroHeading {
      */
     Rotation2d sample(Rotation2d yaw, double wheelChangeRad) {
         Rotation2d fromWheels = heading.plus(new Rotation2d(wheelChangeRad));
+        sampledThisLoop = true;
         if (!usesGyro(yaw)) {
+            noYaw();
             heading = fromWheels;
             return heading;
         }
@@ -135,7 +142,6 @@ final class GyroHeading {
             heading = heading.minus(linedUp);
             linedUp = Rotation2d.ZERO;
             keepHeading = false;
-            zeroSeen = false;
             fromWheels = heading.plus(new Rotation2d(wheelChangeRad));
         }
         Rotation2d disagreement = fromWheels.minus(yaw.plus(offset).plus(linedUp));
@@ -143,15 +149,12 @@ final class GyroHeading {
         if (outage || jumped) {
             boolean newZero =
                     jumped
-                            && !goneSinceLastYaw
+                            && lastYaw != null
                             && Math.abs(yaw.minus(lastYaw).getDegrees()) > JUMP_DEGREES
                             && Math.abs(yaw.getDegrees()) <= JUMP_DEGREES;
             boolean mayBeNewZero = newZeroDue && (outage || newZero);
             outage = false;
-            if (newZero) {
-                zeroSeen = !newZeroDue; // each report is owed one new zero, before it or after it
-                newZeroDue = false;
-            }
+            newZeroDue &= !newZero;
             linedUp = fromWheels.minus(yaw.plus(offset));
             linedUpLoopsLeft = LATE_REPORT_LOOPS;
             if (keepHeading || !everRead || mayBeNewZero) {
@@ -160,9 +163,13 @@ final class GyroHeading {
         }
         everRead = true;
         lastYaw = yaw;
-        goneSinceLastYaw = false;
         heading = yaw.plus(offset).plus(linedUp);
         return heading;
+    }
+
+    private void noYaw() {
+        outage = true;
+        lastYaw = null;
     }
 
     private void stayLinedUp() {
@@ -177,7 +184,7 @@ final class GyroHeading {
 
     /** Call when the robot's heading is reset: what the gyro said before no longer matters. */
     void headingReset() {
-        keepHeading |= outage;
+        keepHeading |= outage || !sampledThisLoop;
         stayLinedUp();
         rebooted = false;
     }
