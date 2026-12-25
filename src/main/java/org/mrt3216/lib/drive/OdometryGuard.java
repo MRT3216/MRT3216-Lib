@@ -40,6 +40,8 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * <p>Known limit: an encoder that jumps while nothing is heard, onward and about as far as its wheel
  * would have rolled, counts. Nothing can tell it from a real pause. It is one module of four, and at
  * most 0.32 m at a top speed of 4 m/s, 0.395 m at 5 m/s: the time is fixed, so it grows with the speed.
+ * While the guard waits, with fewer than two good modules, the same goes for the modules it waits with,
+ * even if another motor is still heard.
  *
  * <p>Known limit: a wheel's speed is known about 20 ms after its first good sample. When the bus pauses
  * before that, the step is called a jump. For one module that just came back nothing is lost, because
@@ -93,7 +95,8 @@ final class OdometryGuard {
 
     /**
      * The last message of one device before a pause, or its first one after it, can be a sample away
-     * from those of the others. So its own pause may be this much longer than that of all together.
+     * from those of the others. So its own pause may be this much longer than that of all together, or
+     * one sample longer when the samples themselves are farther apart (a slow bus, a busy computer).
      */
     private static final double MAX_SPREAD_SECS = 0.012;
 
@@ -119,6 +122,7 @@ final class OdometryGuard {
     private final Reject[] rejects;
     private final long[] rejectCounts;
     private double lastTimestamp = Double.NaN;
+    private double sampleGapSecs = Double.NaN; // since the sample before
     private double headingChangeRad = 0.0;
     private int usedCount = 0;
     private boolean waiting = false;
@@ -166,6 +170,7 @@ final class OdometryGuard {
             boolean[] turnNew,
             SwerveModulePosition[] raw) {
         double dt = timestamp - lastTimestamp;
+        sampleGapSecs = dt;
         if (!(dt > MIN_DT_SECS)) { // also NaN: the first sample
             dt = MIN_DT_SECS;
         }
@@ -269,7 +274,7 @@ final class OdometryGuard {
     private boolean fitsPause(int module, double timestamp, double travel, double maxTravel) {
         double pause = timestamp - lastMessageTime[module];
         return pause <= MAX_PAUSE_SECS
-                && pause - longestSilence[module] <= MAX_SPREAD_SECS
+                && pause - longestSilence[module] <= Math.max(MAX_SPREAD_SECS, sampleGapSecs + 1e-9)
                 && Math.abs(travel - speed[module] * pause) <= maxTravel
                 && Math.abs(travel) <= maxSpeedMetersPerSec * SPEED_MARGIN * pause + SLACK_METERS;
     }

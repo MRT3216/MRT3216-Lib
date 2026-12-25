@@ -138,6 +138,15 @@ public class ModuleIOTalonFX implements ModuleIO {
             SwerveConfig config,
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
                     constants) {
+        this(config, constants, PhoenixOdometryThread.getInstance());
+    }
+
+    /** For tests, which read a thread of their own by hand. */
+    ModuleIOTalonFX(
+            SwerveConfig config,
+            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+                    constants,
+            PhoenixOdometryThread odometryThread) {
         this.constants = constants;
         this.odometryFrequencyHz = config.odometryFrequencyHz();
         this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
@@ -211,7 +220,6 @@ public class ModuleIOTalonFX implements ModuleIO {
                 () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
 
         // Register with the odometry thread
-        PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         timestampQueue = odometryThread.makeTimestampQueue();
 

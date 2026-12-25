@@ -638,6 +638,45 @@ class OdometryGuardTest {
         }
     }
 
+    /** On a slow bus or a busy computer the samples are farther apart than messages usually are. */
+    @Test
+    void aPauseWithSlowSamplesLosesNothing() {
+        for (double sampleSecs : new double[] {0.01, 0.0121, 0.014, 0.019}) {
+            for (int samples = 1; (samples + 1) * sampleSecs < OdometryGuard.MAX_PAUSE_SECS - 1e-6; samples++) {
+                for (boolean late : new boolean[] {false, true}) { // or repeated, and still called good
+                    FourWheels wheels = new FourWheels();
+                    wheels.sampleSecs = sampleSecs;
+                    wheels.samples(20);
+                    for (int i = 0; i < samples; i++) {
+                        if (late) {
+                            sampleWithLate(wheels, new boolean[] {true, true, true, true});
+                        } else {
+                            wheels.sample(0, 1, 2, 3);
+                        }
+                    }
+                    sampleWithLate(wheels, NONE);
+                    assertEquals(
+                            wheels.truth[0] - 4.0 * sampleSecs,
+                            wheels.guard.positions()[0].distance,
+                            1e-9,
+                            samples + " samples of " + sampleSecs + " s, late " + late);
+                }
+            }
+        }
+    }
+
+    /** Nor do slow samples make room for a wheel that is silent alone. */
+    @Test
+    void oneWheelThatIsSilentAloneGetsNoRoomWithSlowSamplesEither() {
+        FourWheels wheels = new FourWheels();
+        wheels.sampleSecs = 0.014;
+        wheels.samples(20);
+        wheels.samples(2, 1);
+        wheels.truth[1] = wheels.reported[1] + 0.16 - 4.0 * 0.014;
+        wheels.sample();
+        assertEquals(Reject.JUMP, wheels.guard.reject(1));
+    }
+
     /** Only one module goes on for the whole pause. Alone it says nothing, but its distance counts too. */
     @Test
     void theOneModuleThatIsNotLateWaitsForTheOthers() {

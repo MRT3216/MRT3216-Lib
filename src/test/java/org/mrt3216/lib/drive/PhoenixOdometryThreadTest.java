@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -203,6 +205,7 @@ class PhoenixOdometryThreadTest {
             OdometryGuard guard = new OdometryGuard(corners, 4.0);
             double startSecs = System.nanoTime() / 1e9;
             double reading = Double.NaN;
+            double lastGoodTime = Double.NaN;
             double lastGood = Double.NaN; // where the wheel was in the last sample that counted
             int whole = 0; // pauses that ended before the readings were too old
             int uneven = 0; // samples of them in which one motor was late and the other not
@@ -211,16 +214,19 @@ class PhoenixOdometryThreadTest {
                 int unevenNow = 0;
                 double countedBefore = guard.positions()[0].distance;
                 double readBefore = lastGood;
-                for (int sample = 0; sample < 25; sample++) {
-                    TalonFX first = round % 2 == 0 ? drive : steer;
-                    TalonFX second = round % 2 == 0 ? steer : drive;
-                    if (sample == 10 || sample == 11) {
-                        SimulatedMotors.setRate((sample == 10 ? first : second).getPosition(false), 0.0);
-                    } else if (sample == 12 || sample == 13) {
-                        boolean same = round % 4 < 2; // back in the same order, or the other way round
-                        SimulatedMotors.setRate(
-                                ((sample == 12) == same ? first : second).getPosition(false), RATE_HZ);
+                TalonFX first = round % 2 == 0 ? drive : steer;
+                TalonFX second = round % 2 == 0 ? steer : drive;
+                boolean same = round % 4 < 2; // back in the same order, or the other way round
+                CompletableFuture<Void> pause = null;
+                // Until ten samples after the pause
+                for (int sample = 0, after = 0; after < 10; sample++) {
+                    if (sample == 10) {
+                        // Beside the samples, so that slow calls to the motors do not make it longer
+                        pause =
+                                CompletableFuture.runAsync(
+                                        () -> pause(first, second, same ? first : second, same ? second : first));
                     }
+                    after += pause != null && pause.isDone() ? 1 : 0;
                     // 3 m/s, with one meter for each rotation
                     drive.getSimState().setRawRotorPosition(3.0 * (System.nanoTime() / 1e9 - startSecs));
                     thread.sampleOnce();
@@ -251,12 +257,16 @@ class PhoenixOdometryThreadTest {
                         isLate[i] = arrival == Arrival.LATE;
                         raw[i] = new SwerveModulePosition(reading, Rotation2d.ZERO);
                     }
-                    guard.update(times.remove(), good, isLate, driveNew, turnNew, raw);
+                    double time = times.remove();
+                    guard.update(time, good, isLate, driveNew, turnNew, raw);
                     if (arrival == Arrival.GOOD) {
                         lastGood = reading;
+                        // Just under the guard's longest pause
+                        tooOld |= time - lastGoodTime > OdometryGuard.MAX_PAUSE_SECS - 0.01;
+                        lastGoodTime = time;
                     }
-                    tooOld |= guard.rejectCount(0) > 0 && guard.reject(0) == OdometryGuard.Reject.JUMP;
                 }
+                pause.join(); // fails here if it failed there
                 if (round > 0 && !tooOld && oldest(positions) < 0.02) {
                     whole++;
                     uneven += unevenNow;
@@ -270,6 +280,18 @@ class PhoenixOdometryThreadTest {
             assertTrue(whole >= 5, "only " + whole + " pauses were short enough on this machine");
             assertTrue(uneven > 0, "the two motors were never late apart");
         }
+    }
+
+    /** Two motors go silent one after the other, and come back one after the other. */
+    private static void pause(TalonFX silentFirst, TalonFX silentNext, TalonFX backFirst, TalonFX backNext) {
+        long start = System.nanoTime();
+        SimulatedMotors.setRate(silentFirst.getPosition(false), 0.0);
+        LockSupport.parkNanos(4_000_000);
+        SimulatedMotors.setRate(silentNext.getPosition(false), 0.0);
+        LockSupport.parkNanos(14_000_000 - (System.nanoTime() - start));
+        SimulatedMotors.setRate(backFirst.getPosition(false), RATE_HZ);
+        LockSupport.parkNanos(18_000_000 - (System.nanoTime() - start));
+        SimulatedMotors.setRate(backNext.getPosition(false), RATE_HZ);
     }
 
     /** The same through a whole module's hardware code: what it logs of each sample. */
@@ -294,8 +316,21 @@ class PhoenixOdometryThreadTest {
         SwerveConfig config =
                 new SwerveConfig(
                         bus, 0, null, m, m, m, m, 4.0, RATE_HZ, true, 50.0, 5.0, 1.5, null, null, null);
-        ModuleIO io = new ModuleIOTalonFX(config, m);
-        PhoenixOdometryThread thread = PhoenixOdometryThread.getInstance();
+        // A thread of its own: any other test in this JVM may have started the shared one
+        PhoenixOdometryThread thread = new PhoenixOdometryThread();
+        ModuleIO io = new ModuleIOTalonFX(config, m, thread);
+        // All of these are in one message with the position, which comes as often as any of them asks for
+        for (BaseStatusSignal signal :
+                List.of(
+                        steer.getVelocity(false),
+                        steer.getMotorVoltage(false),
+                        steer.getStatorCurrent(false),
+                        steer.getSupplyCurrent(false),
+                        steer.getDeviceTemp(false),
+                        steer.getFaultField(false),
+                        new ProLicense(steer).signal())) {
+            SimulatedMotors.setRate(signal, 0.0);
+        }
         ModuleIO.ModuleIOInputs inputs = new ModuleIO.ModuleIOInputs();
         int good = 0;
         int late = 0;
@@ -307,19 +342,7 @@ class PhoenixOdometryThreadTest {
             SimulatedMotors.setRate(steer.getPosition(false), RATE_HZ);
             for (int i = 0; i < 40; i++) {
                 if (i == 20) {
-                    // All of these are in one message, which comes as often as any of them asks for
-                    for (BaseStatusSignal signal :
-                            List.of(
-                                    steer.getPosition(false),
-                                    steer.getVelocity(false),
-                                    steer.getMotorVoltage(false),
-                                    steer.getStatorCurrent(false),
-                                    steer.getSupplyCurrent(false),
-                                    steer.getDeviceTemp(false),
-                                    steer.getFaultField(false),
-                                    new ProLicense(steer).signal())) {
-                        SimulatedMotors.setRate(signal, 0.0);
-                    }
+                    SimulatedMotors.setRate(steer.getPosition(false), 0.0);
                 }
                 thread.sampleOnce();
                 io.updateInputs(inputs);
