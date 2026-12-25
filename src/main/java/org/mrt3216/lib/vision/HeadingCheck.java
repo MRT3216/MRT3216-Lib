@@ -58,6 +58,11 @@ public final class HeadingCheck {
         samples.removeIf(sample -> now - sample.timestamp() > windowSecs);
     }
 
+    /** Forgets every sample, when the robot's heading was changed: they say how far off it was. */
+    public void clear() {
+        samples.clear();
+    }
+
     /** Number of samples in the window. */
     public int sampleCount() {
         return samples.size();

@@ -44,7 +44,8 @@ import org.wpilib.util.Alert;
  * through this code and give the same answers. Robot code builds one with the IO implementations
  * for real, sim or replay, then wires PathPlanner with {@code AutoSetup.configurePathPlanner}.
  */
-public class SwerveDrive extends SubsystemBase implements VisionConsumer {
+public class SwerveDrive extends SubsystemBase
+        implements VisionConsumer, VisionConsumer.HeadingControl {
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
@@ -115,6 +116,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     private final Translation2d[] moduleTranslations;
     private final SwerveDriveKinematics kinematics;
+    private int headingSetCount = 0;
+    private int headingSetByDriverCount = 0;
+    private final HeadingSetInputs headingSet = new HeadingSetInputs();
     private final GyroHeading gyroHeading = new GyroHeading();
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
     private boolean yawFromWheelsThisLoop = false;
@@ -629,12 +633,49 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
      * {@link #setSimTruePose} was called once: from then on the simulated robot stays where it is.
      */
     public void setPose(Pose2d pose) {
-        gyroHeading.headingReset();
-        poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
-        visionCorrections.reset(Timer.getTimestamp());
+        headingSetCount++;
+        headingSet.byDriver = RobotState.isDSAttached() && !RobotState.isAutonomousEnabled();
+        Logger.processInputs("Drive/HeadingSet", headingSet); // so that a replay decides the same
+        if (headingSet.byDriver) {
+            headingSetByDriverCount++;
+        }
+        resetEstimate(pose);
         if (simTruePose != null && !simPlaced) {
             simTruePose.reset(getModulePositions(), pose);
         }
+    }
+
+    private void resetEstimate(Pose2d pose) {
+        gyroHeading.headingReset();
+        poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
+        visionCorrections.reset(Timer.getTimestamp());
+    }
+
+    @Override
+    public Optional<HeadingControl> headingControl() {
+        return Optional.of(this);
+    }
+
+    @Override
+    public boolean turnHeading(Rotation2d by) {
+        Pose2d pose = getPose();
+        resetEstimate(new Pose2d(pose.getTranslation(), pose.getRotation().plus(by)));
+        return true;
+    }
+
+    @Override
+    public boolean mayTurnHeading() {
+        return true;
+    }
+
+    @Override
+    public int headingSetCount() {
+        return headingSetCount;
+    }
+
+    @Override
+    public int headingSetByDriverCount() {
+        return headingSetByDriverCount;
     }
 
     /**
