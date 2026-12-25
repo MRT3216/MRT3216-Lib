@@ -44,7 +44,7 @@ public final class AutoSetup {
         SwerveConfig config = drive.getConfig();
         AutoBuilder.configure(
                 drive::getPose,
-                drive::setPose,
+                drive::setPoseForAuto,
                 drive::getChassisVelocities,
                 drive::runVelocity,
                 new PPHolonomicDriveController(

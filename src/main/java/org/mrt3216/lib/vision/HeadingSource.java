@@ -13,7 +13,7 @@ public enum HeadingSource {
     DRIVER,
     /** The driver's button, and views of two or more tags agreed with it since. */
     DRIVER_CONFIRMED,
-    /** An auto set it to its start while it ran. */
+    /** An auto set it to its start. */
     AUTO;
 
     /** Whether the cameras have seen that the heading was right. */
