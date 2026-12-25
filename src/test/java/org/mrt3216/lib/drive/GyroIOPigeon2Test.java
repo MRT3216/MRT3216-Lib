@@ -240,7 +240,7 @@ class GyroIOPigeon2Test {
      * Every signal the IO reads, because several share one CAN frame. One at a time: a frame keeps the
      * highest rate asked of it, and one call for all of them leaves it running.
      */
-    private static void setRates(Pigeon2 pigeon, double hz) {
+    static void setRates(Pigeon2 pigeon, double hz) {
         BaseStatusSignal[] signals = {
             pigeon.getYaw(false),
             pigeon.getAngularVelocityZWorld(false),
@@ -260,7 +260,7 @@ class GyroIOPigeon2Test {
     }
 
     /** The simulated CAN bus starts with the first device, and can take a while on a slow machine. */
-    private static void awaitAnswer(Pigeon2 pigeon) {
+    static void awaitAnswer(Pigeon2 pigeon) {
         long end = System.nanoTime() + (long) (LIMIT_SECS * 1e9);
         StatusCode status;
         do {

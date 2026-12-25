@@ -584,7 +584,7 @@ class SwerveDrivePeriodicTest {
                 null);
     }
 
-    private static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+    static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
             module(double x, double y) {
         SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
                 new SwerveModuleConstants<>();
