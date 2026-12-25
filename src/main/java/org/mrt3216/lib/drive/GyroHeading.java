@@ -26,10 +26,11 @@ import org.wpilib.math.geometry.Rotation2d;
  *
  * <p>A reported reboot is certain, but its new zero can come later than the report, and nothing says how
  * much later. So no countdown ends the wait for it, only the new zero itself: the yaw, and not just the
- * wheels, jumps to near zero from one loop with the gyro to the next. Until then every return stays lined
- * up. Any other jump is a hit or slip, also then. A new zero that comes in an outage is not told apart from
- * a robot that turned while the wheels slipped, so the wait goes on. All that costs is that the wheels
- * measure the turn during later outages too.
+ * wheels, jumps to near zero from one sample to the next. Any other jump between two samples is a hit or
+ * slip. A gap is a loop or a sample without a usable yaw, whatever the reason. A new zero that comes in one
+ * is not told apart from a robot that turned while the wheels slipped. So while a new zero is waited for,
+ * the yaw stays lined up after every gap, and the wait goes on. All that costs is that the wheels measure
+ * the turn during later gaps too.
  *
  * <p>Not covered, and the heading is then wrong until it is reset. Issue #173 measures on a robot
  * whether a Pigeon ever does either:
@@ -42,6 +43,8 @@ import org.wpilib.math.geometry.Rotation2d;
  *   <li>While a new zero is waited for: a hit that turns the robot by more than {@link #JUMP_DEGREES}
  *       between two samples and leaves the gyro's yaw near zero. It looks the same. The heading is off by
  *       what the wheels missed, and a real new zero after it counts as never reported.
+ *   <li>Such a hit in the half second before a report whose new zero is still to come: the hit is taken
+ *       for that new zero.
  * </ul>
  *
  * <p>Refusing a gyro that disagrees with the wheels after the half second would cover the second, but
@@ -85,10 +88,10 @@ final class GyroHeading {
      * one. Unlike {@link #rebooted}, a reset of the robot's heading does not end it.
      */
     private boolean newZeroDue = false;
-    /** The gyro's yaw when it was last used, and whether a loop without the gyro came since. */
-    private Rotation2d lastYaw = Rotation2d.ZERO;
+    /** The yaw of the last sample, or null if it had none that could be used, for whatever reason. */
+    private Rotation2d lastYaw = null;
 
-    private boolean goneSinceLastYaw = false;
+    private boolean sampledThisLoop = true;
     /** Whether the yaw jumped to near zero, unannounced, in the last half second: a report may come. */
     private boolean zeroSeen = false;
 
@@ -108,7 +111,10 @@ final class GyroHeading {
             zeroSeen = false;
         }
         outage |= resetOccurred || !available;
-        goneSinceLastYaw |= !available;
+        if (!sampledThisLoop) {
+            lastYaw = null; // a loop without any sample is a gap too
+        }
+        sampledThisLoop = false;
         useGyro = available;
         if (linedUpLoopsLeft > 0) {
             linedUpLoopsLeft--; // running out changes nothing by itself: see sample
@@ -125,7 +131,9 @@ final class GyroHeading {
      */
     Rotation2d sample(Rotation2d yaw, double wheelChangeRad) {
         Rotation2d fromWheels = heading.plus(new Rotation2d(wheelChangeRad));
+        sampledThisLoop = true;
         if (!usesGyro(yaw)) {
+            lastYaw = null;
             heading = fromWheels;
             return heading;
         }
@@ -141,12 +149,13 @@ final class GyroHeading {
         Rotation2d disagreement = fromWheels.minus(yaw.plus(offset).plus(linedUp));
         boolean jumped = everRead && Math.abs(disagreement.getDegrees()) > JUMP_DEGREES;
         if (outage || jumped) {
+            boolean gap = lastYaw == null;
             boolean newZero =
                     jumped
-                            && !goneSinceLastYaw
+                            && !gap
                             && Math.abs(yaw.minus(lastYaw).getDegrees()) > JUMP_DEGREES
                             && Math.abs(yaw.getDegrees()) <= JUMP_DEGREES;
-            boolean mayBeNewZero = newZeroDue && (outage || newZero);
+            boolean mayBeNewZero = newZeroDue && (gap || newZero);
             outage = false;
             if (newZero) {
                 zeroSeen = !newZeroDue; // each report is owed one new zero, before it or after it
@@ -160,7 +169,6 @@ final class GyroHeading {
         }
         everRead = true;
         lastYaw = yaw;
-        goneSinceLastYaw = false;
         heading = yaw.plus(offset).plus(linedUp);
         return heading;
     }
