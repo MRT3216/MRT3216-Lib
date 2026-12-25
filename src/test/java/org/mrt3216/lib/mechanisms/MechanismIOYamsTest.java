@@ -227,8 +227,15 @@ class MechanismIOYamsTest {
 
         ScriptedTimes(int canId) {
             MechanismIOYams io =
-                    new MechanismIOYams(mechanism(canId), () -> answers, () -> reset, r -> true, () -> time);
+                    new MechanismIOYams(mechanism(canId), () -> answers, this::resetSinceLastAsked, r -> true, () -> time);
             mechanism = new BenchMechanism("Test/YamsTimes", owner -> io, 0.02);
+        }
+
+        /** Like the TalonFX: each reboot is reported to one call, whenever that comes. */
+        private boolean resetSinceLastAsked() {
+            boolean answer = reset;
+            reset = false;
+            return answer;
         }
 
         /** One loop per time; true as soon as the mechanism counts as homed. */
@@ -399,9 +406,10 @@ class MechanismIOYamsTest {
                 motor.time = 5.0;
                 motor.reset = true; // the boot itself, which means nothing
                 motor.mechanism.setHome(0.0);
-                motor.reset = reboots;
+                if (reboots) {
+                    motor.reset = true;
+                }
                 motor.see(5.01);
-                motor.reset = false;
                 assertEquals(!reboots, motor.homesOn(5.02, 5.03, 5.04, 5.05, 5.06, 5.07));
             }
         }
@@ -414,8 +422,11 @@ class MechanismIOYamsTest {
         for (boolean known : new boolean[] {true, false}) {
             time[0] = Double.NaN;
             MechanismIOYams io =
-                    new MechanismIOYams(
-                            mechanism(known ? 39 : 40), () -> true, () -> false, r -> true, () -> time[0], known);
+                    known
+                            ? new MechanismIOYams(
+                                    mechanism(39), () -> true, () -> false, r -> true, () -> time[0], true)
+                            : new MechanismIOYams(
+                                    mechanism(40), () -> true, () -> false, r -> true, () -> time[0]);
             MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
             io.updateInputs(inputs);
             assertEquals(known, inputs.positionTimed);
