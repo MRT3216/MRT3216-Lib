@@ -7,6 +7,7 @@ package org.mrt3216.lib.drive;
 
 import static org.wpilib.units.Units.Volts;
 
+import java.util.Arrays;
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.CollisionDetector;
@@ -115,6 +116,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     // The first sample only sets the modules' starting positions, so it always holds.
     private boolean odometryStarted = false;
     private final SwerveDrivePoseEstimator poseEstimator;
+    private final VisionCorrections visionCorrections;
     /**
      * Robot-relative velocity last sent to the modules (after wheel-speed limiting), or null when
      * the drive is not under velocity control (disabled, characterization).
@@ -160,6 +162,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         poseEstimator =
                 new SwerveDrivePoseEstimator(
                         kinematics, rawGyroRotation, odometryGuard.positions(), Pose2d.ZERO);
+        visionCorrections = new VisionCorrections(poseEstimator::addVisionMeasurement);
         simTruePose =
                 RobotBase.isSimulation()
                         ? new SimTruePose(kinematics, odometryGuard.positions(), Pose2d.ZERO)
@@ -333,6 +336,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                 simTruePose.update(modulePositions);
             }
         }
+        // AdvantageKit logs this time once per loop, so a replay ignores the same camera frames.
+        visionCorrections.odometryUpdated(Timer.getTimestamp(), Arrays.copyOf(sampleTimestamps, sampleCount));
         if (simTruePose != null) {
             Logger.recordOutput("Drive/SimTruePose", simTruePose.getPose());
             Logger.recordOutput("Drive/SimSlipFraction", simTruePose.getSlipFraction());
@@ -589,6 +594,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     /** Resets the estimated pose. */
     public void setPose(Pose2d pose) {
         poseEstimator.resetPosition(rawGyroRotation, odometryGuard.positions(), pose);
+        visionCorrections.reset(Timer.getTimestamp());
         if (simTruePose != null) {
             simTruePose.reset(getModulePositions(), pose);
         }
@@ -616,7 +622,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     @Override
     public void addVisionMeasurement(
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
-        poseEstimator.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
+        visionCorrections.add(visionRobotPose, timestampSeconds, stdDevs);
     }
 
     /** Estimated heading at a past time, from the pose estimator's history (about 1.5 s). */

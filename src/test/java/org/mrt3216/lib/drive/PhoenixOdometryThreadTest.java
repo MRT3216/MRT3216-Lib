@@ -10,7 +10,6 @@ import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.List;
@@ -46,7 +45,7 @@ class PhoenixOdometryThreadTest {
                 talons[i] = new TalonFX(40 + i, bus);
                 SimulatedMotors.awaitAnswer(talons[i]);
                 signals[i] = talons[i].getPosition();
-                assertTrue(signals[i].setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+                SimulatedMotors.setRate(signals[i], RATE_HZ);
             }
             waitSeconds(0.3, signals);
             BaseStatusSignal silent = signals[MOTORS - 1];
@@ -54,8 +53,7 @@ class PhoenixOdometryThreadTest {
             assertTrue(BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, signals).isOK());
             assertTrue(silent.getStatus().isOK(), "every device is sending");
 
-            StatusCode stopped = talons[MOTORS - 1].getPosition(false).setUpdateFrequency(0.0, CALL_TIMEOUT_SECS);
-            assertTrue(stopped.isOK());
+            SimulatedMotors.setRate(talons[MOTORS - 1].getPosition(false), 0.0);
             waitSeconds(1.5, signals);
 
             double silentAge = silent.getTimestamp().getLatency();
@@ -91,8 +89,8 @@ class PhoenixOdometryThreadTest {
                 TalonFX faulty = new TalonFX(51, bus)) {
             StatusSignal<Angle> livePosition = SimulatedMotors.awaitAnswer(live).getPosition();
             StatusSignal<Angle> faultyPosition = SimulatedMotors.awaitAnswer(faulty).getPosition();
-            assertTrue(livePosition.setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
-            assertTrue(faultyPosition.setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+            SimulatedMotors.setRate(livePosition, RATE_HZ);
+            SimulatedMotors.setRate(faultyPosition, RATE_HZ);
             assertTrue(
                     BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, livePosition, faultyPosition).isOK());
 
@@ -106,7 +104,7 @@ class PhoenixOdometryThreadTest {
 
             sampleUntil(thread, bothGood, true, liveGood, timestamps);
 
-            assertTrue(faulty.getPosition(false).setUpdateFrequency(0.0, CALL_TIMEOUT_SECS).isOK());
+            SimulatedMotors.setRate(faulty.getPosition(false), 0.0);
             sampleUntil(thread, bothGood, false, liveGood, timestamps);
             int samples = 0;
             int liveSamples = 0;
@@ -124,7 +122,7 @@ class PhoenixOdometryThreadTest {
 
             // Back in the middle of a robot loop: the queue holds bad samples, then good ones.
             thread.sampleOnce();
-            assertTrue(faulty.getPosition(false).setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+            SimulatedMotors.setRate(faulty.getPosition(false), RATE_HZ);
             assertFalse(bothGood.remove(), "the sample taken before the motor was back");
             sampleUntil(thread, bothGood, true, liveGood, timestamps);
         }
@@ -159,7 +157,7 @@ class PhoenixOdometryThreadTest {
             thread.configure(RATE_HZ, true);
             for (TalonFX talon : List.of(first, second)) {
                 var position = SimulatedMotors.awaitAnswer(talon).getPosition();
-                assertTrue(position.setUpdateFrequency(RATE_HZ, CALL_TIMEOUT_SECS).isOK());
+                SimulatedMotors.setRate(position, RATE_HZ);
                 thread.registerSignal(position);
             }
             Queue<Double> timestamps = thread.makeTimestampQueue();
@@ -167,7 +165,7 @@ class PhoenixOdometryThreadTest {
             for (int round = 0; round < 6; round++) {
                 double rateHz = round % 2 == 0 ? RATE_HZ : 0.0; // 0 stops the frames
                 for (TalonFX talon : List.of(first, second)) {
-                    assertTrue(talon.getPosition(false).setUpdateFrequency(rateHz, CALL_TIMEOUT_SECS).isOK());
+                    SimulatedMotors.setRate(talon.getPosition(false), rateHz);
                 }
                 for (long end = System.nanoTime() + 200_000_000L; System.nanoTime() < end; ) {
                     thread.sampleOnce();
