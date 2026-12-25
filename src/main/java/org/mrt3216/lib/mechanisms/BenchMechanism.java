@@ -184,6 +184,9 @@ public class BenchMechanism extends SubsystemBase {
             stalePositionLoops = 0;
         } else {
             stalePositionLoops++;
+            if (stalePositionLoops >= GOAL_STALE_LOOPS) {
+                goalFreshReadings = 0; // positions on both sides of a silence are not in a row
+            }
         }
         boolean positionIsCurrent =
                 !inputs.positionTimed

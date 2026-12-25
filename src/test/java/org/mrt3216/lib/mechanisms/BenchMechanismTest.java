@@ -1304,13 +1304,41 @@ class BenchMechanismTest {
         assertTrue(goTo.isFinished());
     }
 
+    /** One position at the goal, ten quiet loops, one more: who knows where it was in between. */
+    @Test
+    void positionsAtTheGoalOnBothSidesOfASilenceAreNotInARow() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        Command goTo = mechanism.goToCommand(2.0);
+        goTo.initialize();
+        goTo.execute();
+        io.reads = 2.0;
+        for (int time = 0; time < 2; time++) {
+            io.fresh = true;
+            loop(mechanism, goTo);
+            assertFalse(goTo.isFinished(), "one position, time " + time);
+            io.fresh = false;
+            for (int i = 0; i < 10; i++) {
+                loop(mechanism, goTo);
+                assertFalse(goTo.isFinished(), "quiet, loop " + i);
+            }
+        }
+        io.fresh = true;
+        loop(mechanism, goTo);
+        assertFalse(goTo.isFinished());
+        loop(mechanism, goTo);
+        assertTrue(goTo.isFinished());
+    }
+
     /** The motor goes quiet after it arrived, while it still counts as connected. */
     @Test
     void aReachedGoalStopsCountingAfterThreeLoopsWithoutANewPosition() {
         SpyIO io = new SpyIO();
         BenchMechanism mechanism = simMechanism(io);
         driveToAndFinish(mechanism, 2.0);
-        for (int time = 0; time < 2; time++) { // one that comes back counts again at once
+        for (int time = 0; time < 2; time++) { // one that comes back needs two positions again
+            mechanism.periodic();
+            assertEquals(time == 0, mechanism.atSetpoint());
             mechanism.periodic();
             assertTrue(mechanism.atSetpoint());
             io.fresh = false;
