@@ -45,6 +45,10 @@ import org.wpilib.util.Alert;
  * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
  * but needs no new homing when it comes back without a reboot. It takes a moment to be sure that a
  * motor is silent, so a goal is reached only on positions sent after it was set. Both raise an alert.
+ *
+ * <p>A motor can answer while its position no longer arrives: its external encoder has died. Then no
+ * goal counts as reached, and an alert says why. The goal stays with the motor, which stops by itself
+ * or goes on with its own sensor: dropping it here could drop a loaded arm that is still held.
  */
 public class BenchMechanism extends SubsystemBase {
     private final String logName;
@@ -57,6 +61,7 @@ public class BenchMechanism extends SubsystemBase {
 
     private final Alert positionLostAlert;
     private final Alert disconnectedAlert;
+    private final Alert noPositionAlert;
     /**
      * Holds whether the position is lost. At boot it is not, as the bench fixture starts at its zero;
      * after that only {@link #checkHoming} says it is known again.
@@ -133,6 +138,11 @@ public class BenchMechanism extends SubsystemBase {
                         logName + " lost its position (motor reboot or failed homing)."
                                 + " It stays stopped until homed.");
         disconnectedAlert = alert(logName + "/Disconnected", logName + " motor is disconnected.");
+        noPositionAlert =
+                alert(
+                        logName + "/NoPosition",
+                        logName + " motor answers but its position is not updating."
+                                + " Check its encoder. No goal counts as reached.");
     }
 
     private static Alert alert(String name, String text) {
@@ -188,6 +198,10 @@ public class BenchMechanism extends SubsystemBase {
                 goalFreshReadings = 0; // positions on both sides of a silence are not in a row
             }
         }
+        noPositionAlert.set(
+                inputs.connected
+                        && inputs.positionTimed
+                        && stalePositionLoops >= DISCONNECTED_ALERT_LOOPS);
         boolean positionIsCurrent =
                 !inputs.positionTimed
                         || (goalFreshReadings >= GOAL_FRESH_READINGS && stalePositionLoops < GOAL_STALE_LOOPS);

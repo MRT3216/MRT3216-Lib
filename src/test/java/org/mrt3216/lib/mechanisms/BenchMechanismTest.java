@@ -1304,6 +1304,55 @@ class BenchMechanismTest {
         assertTrue(goTo.isFinished());
     }
 
+    private static final String NO_POSITION =
+            "Test/Bench motor answers but its position is not updating."
+                    + " Check its encoder. No goal counts as reached.";
+
+    /**
+     * Its external encoder dies while it holds a goal; the motor itself still answers. It no longer
+     * counts as there, the crew is told, and the goal stays with the motor.
+     */
+    @Test
+    void aMotorWhosePositionStopsArrivingIsNotAtItsGoalAndSaysSo() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+        assertTrue(mechanism.atSetpoint());
+
+        io.reads = mechanism.getPositionRotations(); // the last one stays
+        io.fresh = false;
+        for (int i = 1; i < BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
+            mechanism.periodic();
+            assertEquals(i < BenchMechanism.GOAL_STALE_LOOPS, mechanism.atSetpoint(), "loop " + i);
+            assertFalse(isAlertOn(NO_POSITION), "a short hiccup, loop " + i);
+        }
+        mechanism.periodic();
+        assertTrue(isAlertOn(NO_POSITION));
+        assertEquals(2.0, io.lastSetpointRotations, "still held by the motor");
+
+        io.connected = false;
+        mechanism.periodic();
+        assertFalse(isAlertOn(NO_POSITION), "a silent motor has its own alert");
+        io.connected = true;
+        mechanism.periodic();
+        assertTrue(isAlertOn(NO_POSITION));
+        io.fresh = true;
+        mechanism.periodic();
+        assertFalse(isAlertOn(NO_POSITION));
+    }
+
+    @Test
+    void anIoThatCannotTimeItsPositionsRaisesNoPositionAlert() {
+        SpyIO io = new SpyIO();
+        io.fresh = false;
+        io.timed = false;
+        BenchMechanism mechanism = simMechanism(io);
+        for (int i = 0; i < 2 * BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
+            mechanism.periodic();
+        }
+        assertFalse(isAlertOn(NO_POSITION));
+    }
+
     /** One position at the goal, ten quiet loops, one more: who knows where it was in between. */
     @Test
     void positionsAtTheGoalOnBothSidesOfASilenceAreNotInARow() {
