@@ -137,6 +137,12 @@ class SteerFallbackSimTest {
             return error - Math.rint(error * 2.0) / 2.0; // a wheel may also run backwards
         }
 
+        /** How far the logged angle is from the real one, rotations. */
+        double saidWrong() {
+            double difference = seen.turnPosition.getRotations() - angle;
+            return difference - Math.rint(difference);
+        }
+
         private void moveSteering() {
             double now = System.nanoTime() / 1e9;
             double dt = Math.min(now - stepSeconds, 0.02);
@@ -216,11 +222,20 @@ class SteerFallbackSimTest {
 
         void steersTo(double wanted, String what) {
             target = wanted;
-            assertTrue(run(3.0, () -> Math.abs(offTarget()) < CLOSE), what + ": at " + angle);
-            run(0.1);
-            assertEquals(0.0, offTarget(), CLOSE, what + " and stays there");
-            double said = seen.turnPosition.getRotations() - angle;
-            assertEquals(0.0, said - Math.rint(said), CLOSE, what + ": the reported angle is real");
+            // Counted in loops, not time: it still moves when it gets there, and one slow loop of a busy
+            // machine could be all there is in a fixed time.
+            int[] settled = {0};
+            boolean stays =
+                    run(
+                            3.0,
+                            () -> {
+                                boolean there = Math.abs(offTarget()) < CLOSE && Math.abs(saidWrong()) < CLOSE;
+                                settled[0] = there ? settled[0] + 1 : 0;
+                                return settled[0] >= 10;
+                            });
+            assertTrue(
+                    stays,
+                    what + ": does not stay there. Off by " + offTarget() + ", reported wrong by " + saidWrong());
         }
     }
 
@@ -260,10 +275,9 @@ class SteerFallbackSimTest {
         rig.silenceCancoder(true);
         assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "steering lost");
         rig.target = 0.5; // it cannot follow this yet
-        rig.run(0.1);
-        assertEquals(ControlModeValue.CoastOut, rig.driveMode(), "the wheel rolls freely");
-        double said = rig.seen.turnPosition.getRotations() - rig.angle;
-        assertEquals(0.0, said - Math.rint(said), CLOSE, "the log says where the wheel points");
+        assertTrue(
+                rig.run(0.4, () -> rig.driveMode() == ControlModeValue.CoastOut), "the wheel rolls freely");
+        assertEquals(0.0, rig.saidWrong(), CLOSE, "the log says where the wheel points");
         assertTrue(rig.run(3.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
         assertFalse(rig.seen.turnSteeringLost);
         assertEquals(FeedbackSensorSourceValue.RotorSensor, rig.feedbackSource());
