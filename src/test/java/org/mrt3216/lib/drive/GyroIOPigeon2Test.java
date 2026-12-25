@@ -16,7 +16,9 @@ import com.ctre.phoenix6.hardware.Pigeon2;
 import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.GyroIO.GyroIOInputs;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 
@@ -57,6 +59,61 @@ class GyroIOPigeon2Test {
             bench.silence(true, false);
             bench.silence(true, true);
         }
+    }
+
+    @Test
+    void aRebootIsReportedOnceAndItsRatesAreSentAgainOnlyWhileDisabled() {
+        assertTrue(HAL.initialize());
+        CANBus bus = new CANBus("");
+        boolean[] reset = {true};
+        try (Pigeon2 pigeon = new Pigeon2(PIGEON_ID, bus)) {
+            awaitAnswer(pigeon);
+            GyroIOPigeon2 io =
+                    new GyroIOPigeon2(config(bus), pigeon, new PhoenixOdometryThread(), () -> reset[0]);
+            GyroIOInputs inputs = new GyroIOInputs();
+            setEnabled(false);
+            forgetRates(pigeon);
+            io.updateInputs(inputs);
+            assertFalse(inputs.resetOccurred, "the first answer is the boot");
+            assertEquals(SLOW_HZ, yawRateHz(pigeon), 1.0);
+
+            setEnabled(true);
+            io.updateInputs(inputs);
+            assertTrue(inputs.resetOccurred);
+            reset[0] = false;
+            io.updateInputs(inputs);
+            assertFalse(inputs.resetOccurred);
+            assertEquals(SLOW_HZ, yawRateHz(pigeon), 1.0, "it blocks, so not while enabled");
+
+            setEnabled(false);
+            io.updateInputs(inputs);
+            assertFalse(inputs.resetOccurred);
+            assertEquals(RATE_HZ, yawRateHz(pigeon), 1.0);
+
+            forgetRates(pigeon);
+            io.updateInputs(inputs);
+            assertEquals(SLOW_HZ, yawRateHz(pigeon), 1.0, "once per reboot");
+        } finally {
+            setEnabled(false);
+        }
+    }
+
+    private static final double SLOW_HZ = 20.0;
+
+    /** Every rate somewhere else, as after a reboot. Through 0: a frame keeps its highest rate. */
+    private static void forgetRates(Pigeon2 pigeon) {
+        setRates(pigeon, 0.0);
+        setRates(pigeon, SLOW_HZ);
+    }
+
+    private static double yawRateHz(Pigeon2 pigeon) {
+        return pigeon.getYaw(false).getAppliedUpdateFrequency();
+    }
+
+    private static void setEnabled(boolean enabled) {
+        DriverStationSim.setEnabled(enabled);
+        DriverStationSim.notifyNewData();
+        assertEquals(enabled, !RobotState.isDisabled());
     }
 
     /** Runs the IO, and judges each loop against each signal's own age and limit. */

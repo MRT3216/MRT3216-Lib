@@ -13,7 +13,10 @@ import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.ArrayDeque;
 import java.util.Queue;
+import java.util.Arrays;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.wpilib.simulation.AlertSim;
 import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.MatchSummary;
@@ -73,11 +76,13 @@ class SwerveDrivePeriodicTest {
     /** Scripted gyro. */
     private static final class FakeGyroIO implements GyroIO {
         boolean connected = true;
+        boolean resetOccurred = false;
         Rotation2d[] yawPositions = new Rotation2d[] {Rotation2d.ZERO, Rotation2d.ZERO};
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = connected;
+            inputs.resetOccurred = resetOccurred;
             inputs.yawPosition =
                     yawPositions.length > 0 ? yawPositions[yawPositions.length - 1] : Rotation2d.ZERO;
             inputs.odometryYawTimestamps = new double[yawPositions.length];
@@ -339,6 +344,76 @@ class SwerveDrivePeriodicTest {
         gyro.yawPositions = new Rotation2d[] {new Rotation2d(1.0), new Rotation2d(1.0)};
         spinInPlace(0.2);
         assertEquals(0.2, drive.getRotation().getRadians(), 1e-3);
+    }
+
+    /** Issue #118: the gyro restarts at 0 while the robot faces 90 degrees. */
+    @Test
+    void aGyroRebootKeepsTheHeadingAndRaisesAnAlertUntilTheHeadingIsReset() {
+        for (double facing : new double[] {90.0, -120.0}) {
+            flush();
+            int before = rebootsInSummary();
+            gyroLoops(facing, 2);
+            assertEquals(facing, drive.getRotation().getDegrees(), EPS);
+            assertFalse(isRebootAlertOn());
+
+            gyro.resetOccurred = true;
+            gyroLoops(0.0, 1);
+            gyro.resetOccurred = false;
+            assertEquals(facing, drive.getRotation().getDegrees(), EPS);
+            assertTrue(isRebootAlertOn());
+            gyroLoops(0.0, 3);
+            assertEquals(facing, drive.getRotation().getDegrees(), EPS);
+            assertTrue(drive.isGyroYawFromGyro(), "it is used again");
+            gyroLoops(25.0, 1);
+            assertEquals(facing + 25.0, drive.getRotation().getDegrees(), EPS, "and still turns it");
+            assertTrue(isRebootAlertOn());
+            assertEquals(before + 1, rebootsInSummary());
+
+            drive.setPose(new Pose2d(1.0, 2.0, Rotation2d.fromDegrees(10.0)));
+            gyroLoops(30.0, 1);
+            assertEquals(15.0, drive.getRotation().getDegrees(), EPS);
+            assertFalse(isRebootAlertOn());
+        }
+    }
+
+    /** The wheels supply the turn while it is gone, and its own zero is not believed after. */
+    @Test
+    void aGyroThatWasGoneAndRebootedGoesOnFromTheWheels() {
+        flush();
+        gyroLoops(90.0, 2);
+        gyro.connected = false;
+        gyro.yawPositions = new Rotation2d[] {};
+        spinInPlace(0.2);
+        gyro.connected = true;
+        gyro.resetOccurred = true;
+        gyroLoops(0.0, 1);
+        gyro.resetOccurred = false;
+        gyroLoops(0.0, 3);
+        assertEquals(90.0 + Math.toDegrees(0.2), drive.getRotation().getDegrees(), 0.1);
+        drive.setPose(Pose2d.ZERO);
+    }
+
+    /** Loops at rest with the gyro reading {@code yawDegrees}. */
+    private void gyroLoops(double yawDegrees, int loops) {
+        for (int i = 0; i < loops; i++) {
+            clock += 0.02;
+            for (FakeModuleIO m : modules) {
+                m.flush(base, clock);
+            }
+            gyro.yawPositions = new Rotation2d[] {Rotation2d.fromDegrees(yawDegrees)};
+            drive.periodic();
+        }
+    }
+
+    private static boolean isRebootAlertOn() {
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(alert -> alert.text.startsWith("Gyro rebooted."));
+    }
+
+    private static int rebootsInSummary() {
+        var match =
+                Pattern.compile("\"Drive/GyroRebooted\":(\\d+)").matcher(MatchSummary.shared().toJson());
+        return match.find() ? Integer.parseInt(match.group(1)) : 0;
     }
 
     /** Two samples in which the wheels turn the robot CCW by {@code theta} radians. */

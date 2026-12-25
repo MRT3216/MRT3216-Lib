@@ -61,6 +61,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                     "Drive/GyroDisconnected",
                     "Disconnected gyro, using kinematics as fallback.",
                     Alert.Level.HIGH);
+    private static final Alert gyroRebootedAlert =
+            new Alert(
+                    "Drive/GyroRebooted",
+                    "Gyro rebooted. The wheels kept the heading, so it may be a little off:"
+                            + " reset it when you can.",
+                    Alert.Level.HIGH);
 
     private static final Alert imuYawReversedAlert =
             new Alert(
@@ -84,7 +90,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     private final Translation2d[] moduleTranslations;
     private final SwerveDriveKinematics kinematics;
-    private Rotation2d rawGyroRotation = Rotation2d.ZERO;
+    private final GyroHeading gyroHeading = new GyroHeading();
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
     private boolean yawFromWheelsThisLoop = false;
     private final OdometryGuard odometryGuard;
@@ -135,7 +141,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         odometryGuard = new OdometryGuard(moduleTranslations, config.maxLinearSpeedMetersPerSec());
         poseEstimator =
                 new SwerveDrivePoseEstimator(
-                        kinematics, rawGyroRotation, odometryGuard.positions(), Pose2d.ZERO);
+                        kinematics, gyroHeading.heading(), odometryGuard.positions(), Pose2d.ZERO);
         simTruePose =
                 RobotBase.isSimulation()
                         ? new SimTruePose(kinematics, odometryGuard.positions(), Pose2d.ZERO)
@@ -262,6 +268,9 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
         // Replay every odometry sample through the estimator
         yawFromWheelsThisLoop = false;
+        gyroHeading.startLoop(
+                gyroInputs.connected && gyroInputs.odometryYawPositions.length > 0,
+                gyroInputs.resetOccurred);
         double[] sampleTimestamps = modules[0].getOdometryTimestamps();
         int sampleCount = sampleTimestamps.length;
         for (Module module : modules) {
@@ -289,17 +298,13 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
             }
             odometryHeld |= odometryGuard.isHolding();
 
-            if (gyroInputs.connected && i < gyroInputs.odometryYawPositions.length) {
-                rawGyroRotation = gyroInputs.odometryYawPositions[i];
-            } else {
-                yawFromWheelsThisLoop = true;
-                // No gyro: integrate the rotation from the modules instead
-                rawGyroRotation =
-                        rawGyroRotation.plus(new Rotation2d(odometryGuard.headingChangeRad()));
-            }
+            Rotation2d yaw =
+                    i < gyroInputs.odometryYawPositions.length ? gyroInputs.odometryYawPositions[i] : null;
+            yawFromWheelsThisLoop |= !gyroHeading.usesGyro(yaw);
+            Rotation2d heading = gyroHeading.sample(yaw, odometryGuard.headingChangeRad());
 
             poseEstimator.updateWithTime(
-                    sampleTimestamps[i], rawGyroRotation, odometryGuard.positions());
+                    sampleTimestamps[i], heading, odometryGuard.positions());
             if (simTruePose != null) {
                 simTruePose.update(modulePositions);
             }
@@ -324,6 +329,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         MatchSummary.shared().recordConnection("Drive/Gyro", gyroInputs.connected);
         MatchSummary.shared()
                 .recordAlert("Drive/GyroDisconnected", !gyroInputs.connected && RobotBase.isReal());
+        gyroRebootedAlert.set(gyroHeading.rebooted());
+        MatchSummary.shared().recordAlert("Drive/GyroRebooted", gyroHeading.rebooted());
 
         updateImuMountCheck();
 
@@ -483,7 +490,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Raw gyro yaw from logged inputs (not fused with vision). */
     public Rotation2d getGyroRotation() {
-        return rawGyroRotation;
+        return gyroHeading.heading();
     }
 
     /** Estimated robot pose on the field. */
@@ -498,7 +505,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Resets the estimated pose. */
     public void setPose(Pose2d pose) {
-        poseEstimator.resetPosition(rawGyroRotation, odometryGuard.positions(), pose);
+        gyroHeading.headingReset();
+        poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
         if (simTruePose != null) {
             simTruePose.reset(getModulePositions(), pose);
         }

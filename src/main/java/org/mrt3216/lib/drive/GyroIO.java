@@ -19,6 +19,8 @@ public interface GyroIO {
          * that a wire that fails now and then can be seen; nothing decides from it.
          */
         public boolean connectedRaw = false;
+        /** True for the loop in which the gyro reported a reboot: its yaw then counts from anew. */
+        public boolean resetOccurred = false;
         public Rotation2d yawPosition = Rotation2d.ZERO;
         public double yawVelocityRadPerSec = 0.0;
         /**
