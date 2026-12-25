@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.littletonrobotics.junction.LogTable;
@@ -26,6 +28,8 @@ import org.wpilib.driverstation.MatchType;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 
@@ -43,16 +47,21 @@ class AutoRunsOnceTest {
             void play(Field field) {
                 field.robot.runsDisabled = true; // even such an auto stops at the second enable
                 field.auto(5);
-                field.robot.position = 3.0;
+                Pose2d there = new Pose2d(3.0, 1.0, Rotation2d.fromDegrees(70.0));
+                field.robot.pose = there;
                 for (int disabledLoops : new int[] {1, 25}) {
                     field.disabled(disabledLoops);
-                    // The field is back, its match number only later.
+                    // The robot is enabled first, then the field is back, then its match number.
+                    DriverStationSim.setFmsAttached(false);
                     DriverStationSim.setMatchNumber(0);
+                    field.auto(2);
+                    field.expect(1, false, AutoGuard.ALREADY_RAN);
+                    DriverStationSim.setFmsAttached(true);
                     field.auto(2);
                     DriverStationSim.setMatchNumber(field.match);
                     field.auto(3);
                     field.expect(1, false, AutoGuard.ALREADY_RAN);
-                    assertEquals(3.0, field.robot.position, "it keeps its position");
+                    assertEquals(there, field.robot.pose, "it keeps its position and heading");
                 }
                 field.disabled(2);
                 field.expect(1, false, AutoGuard.ALREADY_RAN); // time to read why
@@ -93,6 +102,18 @@ class AutoRunsOnceTest {
                 field.disabled(5);
                 field.auto(5);
                 field.expect(2, true, "");
+            }
+        },
+        NO_AUTO_THE_FIRST_TIME {
+            @Override
+            void play(Field field) {
+                field.robot.hasAuto = false;
+                field.auto(5);
+                field.expect(0, false, "");
+                field.disabled(5);
+                field.robot.hasAuto = true;
+                field.auto(5);
+                field.expect(1, true, ""); // it had never run
             }
         },
         A_ROBOT_THAT_WANTS_TO_REPEAT {
@@ -159,11 +180,12 @@ class AutoRunsOnceTest {
     }
 
     private static final class TestRobot extends MrtRobot {
-        double position = 0.0;
+        Pose2d pose = Pose2d.ZERO;
         int starts = 0;
         int steps = 0;
         boolean repeats = false;
         boolean runsDisabled = false;
+        boolean hasAuto = true;
         private Command auto;
 
         TestRobot() {
@@ -175,11 +197,15 @@ class AutoRunsOnceTest {
             return new RobotBody() {
                 @Override
                 public Command getAutonomousCommand() {
+                    if (!hasAuto) {
+                        auto = null;
+                        return null;
+                    }
                     auto =
                             Commands.startRun(
                                     () -> {
                                         starts++;
-                                        position = 0.0;
+                                        pose = Pose2d.ZERO;
                                     },
                                     () -> steps++)
                                     .ignoringDisable(runsDisabled);
@@ -212,6 +238,8 @@ class AutoRunsOnceTest {
         final AllianceStationID station;
         final AllianceStationID otherStation;
         final AllianceStationID sameAllianceStation;
+        String lastHeld = "";
+        int lastTimesHeld = 0;
 
         Field(TestRobot robot, int match, boolean red) {
             this.robot = robot;
@@ -223,6 +251,7 @@ class AutoRunsOnceTest {
             robot.steps = 0;
             robot.repeats = false;
             robot.runsDisabled = false;
+            robot.hasAuto = true;
             DriverStationSim.setDsAttached(true);
             DriverStationSim.setFmsAttached(true);
             DriverStationSim.setAllianceStationId(station);
@@ -230,6 +259,7 @@ class AutoRunsOnceTest {
             DriverStationSim.setMatchNumber(match);
             DriverStationSim.setReplayNumber(1);
             disabled(5);
+            lastTimesHeld = timesHeld();
             expect(0, false, "");
         }
 
@@ -270,15 +300,26 @@ class AutoRunsOnceTest {
             return seen;
         }
 
+        private static int timesHeld() {
+            Matcher count =
+                    Pattern.compile("\"Robot/AutoHeld\":(\\d+)").matcher(MatchSummary.shared().toJson());
+            return count.find() ? Integer.parseInt(count.group(1)) : 0;
+        }
+
         void expect(int starts, boolean running, String held) {
             assertEquals(starts, robot.starts, "starts of the auto");
             assertEquals(running, robot.auto != null && robot.auto.isScheduled(), "the auto runs");
             assertEquals(held, robot.autoHeldText());
             assertEquals(held, logged(held), "in the log");
-            if (!held.isEmpty()) {
-                assertTrue(
-                        MatchSummary.shared().toJson().contains("Robot/AutoHeld"), "in the match summary");
+            // The summary counts how often the alert came on.
+            int count = timesHeld();
+            if (!held.isEmpty() && lastHeld.isEmpty()) {
+                assertTrue(count > lastTimesHeld, "in the match summary");
+            } else if (held.isEmpty() && lastHeld.isEmpty()) {
+                assertEquals(lastTimesHeld, count, "in the match summary");
             }
+            lastHeld = held;
+            lastTimesHeld = count;
         }
     }
 

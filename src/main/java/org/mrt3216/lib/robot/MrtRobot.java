@@ -23,6 +23,7 @@ import org.mrt3216.lib.util.MatchSummaryWriter;
 import org.mrt3216.lib.util.SystemLoadMonitor;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.AllianceStationID;
@@ -276,17 +277,17 @@ public abstract class MrtRobot extends LoggedRobot {
     @Override
     public void autonomousInit() {
         cancelAuto();
+        double now = logTimestampSecs(Logger.getTimestamp());
+        boolean onField = RobotState.isFMSAttached();
+        Optional<Alliance> alliance = MatchState.getAlliance();
         autoHeld =
-                autoGuard.start(
-                        RobotState.isFMSAttached(),
-                        knownMatchKey(),
-                        MatchState.getAlliance(),
-                        body.repeatsAutoInMatch());
+                autoGuard.enabled(now, onField, knownMatchKey(), alliance, body.repeatsAutoInMatch());
         if (autoHeld.isPresent()) {
             return;
         }
         autonomousCommand = body.getAutonomousCommand();
         if (autonomousCommand != null) {
+            autoGuard.started(now, onField, knownMatchKey(), alliance);
             CommandScheduler.getInstance().schedule(autonomousCommand);
         }
     }
@@ -296,7 +297,10 @@ public abstract class MrtRobot extends LoggedRobot {
         if (RobotState.isAutonomousEnabled()) {
             Optional<String> stop =
                     autoGuard.check(
-                            RobotState.isFMSAttached(), knownMatchKey(), MatchState.getAlliance());
+                            logTimestampSecs(Logger.getTimestamp()),
+                            RobotState.isFMSAttached(),
+                            knownMatchKey(),
+                            MatchState.getAlliance());
             if (stop.isPresent()) {
                 cancelAuto();
                 autoHeld = stop;

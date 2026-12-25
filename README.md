@@ -85,7 +85,9 @@ When auto stands still, the alert and the log value `Robot/AutoHeld` say why. Th
   `RobotContainer`. Without the field, auto starts over each time.
 - Auto does not start while the alliance is unknown, and stops if the alliance changes.
 
-The sticks of the drive commands in `DriveCommands` do nothing during auto. Buttons are the robot's own: bind
+The sticks of the drive commands in `DriveCommands` do nothing during auto. `joystickDriveAtAngle` and
+`joystickDriveFacingPoint` still turn the robot to their heading then, so don't make one the default command of
+the drive if the robot must stand still. Buttons are the robot's own: bind
 them so that they do nothing in auto either.
 
 `mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to
