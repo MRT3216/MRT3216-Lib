@@ -24,9 +24,17 @@ import org.wpilib.math.geometry.Rotation2d;
  * reboot can come before its report. A healthy gyro whose robot is hit that hard loses nothing by it, as
  * its own heading is used again after the half second.
  *
- * <p>Not covered: a report later than half a second, or none, and a jump too small to notice. The
- * heading is then wrong until it is reset. Refusing a gyro that disagrees with the wheels after the half
- * second would cover the first, but also throw away a right heading whenever the wheels slipped a lot.
+ * <p>Not covered, and the heading is then wrong until it is reset. Issue #173 measures on a robot
+ * whether a Pigeon ever does either:
+ *
+ * <ul>
+ *   <li>A reboot with no missed loop, in which the yaw jumps by {@link #JUMP_DEGREES} or less in a loop
+ *       before the report, even if that report comes in time. The heading is off by the jump.
+ *   <li>A report later than half a second after the return or the jump, or none.
+ * </ul>
+ *
+ * <p>Refusing a gyro that disagrees with the wheels after the half second would cover the second, but
+ * also throw away a right heading whenever the wheels slipped a lot.
  *
  * <p>Pure: fed logged inputs, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -48,7 +56,7 @@ final class GyroHeading {
     private Rotation2d offset = Rotation2d.ZERO;
     /** Added on top while a gyro that returned is only lined up with the wheels; else zero. */
     private Rotation2d linedUp = Rotation2d.ZERO;
-    /** Loops until its own heading is trusted again. */
+    /** Loops until its own heading may be trusted again. */
     private int linedUpLoopsLeft = 0;
 
     private boolean everRead = false;
@@ -75,10 +83,8 @@ final class GyroHeading {
             keepHeading = true;
             outage = true;
             settled = false; // this loop's first samples can still be from before the reboot
-        } else if (!outage && linedUpLoopsLeft > 0 && --linedUpLoopsLeft == 0) {
-            // No report came: it only dropped out, and knows best.
-            heading = heading.minus(linedUp);
-            linedUp = Rotation2d.ZERO;
+        } else if (linedUpLoopsLeft > 0) {
+            linedUpLoopsLeft--; // running out changes nothing by itself: see sample
         }
 
         if (!available) {
@@ -105,6 +111,13 @@ final class GyroHeading {
         if (!usesGyro(yaw)) {
             heading = fromWheels;
             return heading;
+        }
+        if (!outage && linedUpLoopsLeft == 0) {
+            // No report came: it only dropped out, and knows best. Done here, with a yaw at hand, so
+            // the heading never moves while the gyro is gone. After an outage the count starts over.
+            heading = heading.minus(linedUp);
+            linedUp = Rotation2d.ZERO;
+            fromWheels = heading.plus(new Rotation2d(wheelChangeRad));
         }
         Rotation2d disagreement = fromWheels.minus(yaw.plus(offset).plus(linedUp));
         boolean jumped = everRead && Math.abs(disagreement.getDegrees()) > JUMP_DEGREES;

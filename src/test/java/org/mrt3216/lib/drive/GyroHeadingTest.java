@@ -14,7 +14,7 @@ import org.wpilib.math.geometry.Rotation2d;
 class GyroHeadingTest {
     private static final double EPS = 1e-9;
 
-    private final GyroHeading heading = new GyroHeading();
+    private GyroHeading heading = new GyroHeading();
 
     /** One loop of one sample; the wheels say the robot turned {@code wheelDegrees}. */
     private void loop(double yawDegrees, double wheelDegrees, boolean reset) {
@@ -210,6 +210,49 @@ class GyroHeadingTest {
             loop(0.0, 0.0, i == 0);
             assertHeading(90.0);
         }
+    }
+
+    /**
+     * The gyro's own heading (50) is only taken in a loop with a yaw. The second outage starts after
+     * every number of good loops, so also when the half second is about to run out. It rebooted in that
+     * second outage: whatever the heading was when it started stays.
+     */
+    @Test
+    void aSecondOutageNeverMovesTheHeadingWhenItStarts() {
+        for (int goodLoops = 1; goodLoops <= 30; goodLoops++) {
+            heading = new GyroHeading();
+            loop(30.0, 0.0);
+            gone(15.0);
+            loop(50.0, 0.0); // the loop of its return stays on the wheels
+            for (int i = 0; i < goodLoops; i++) {
+                loop(50.0, 0.0);
+            }
+            double before = goodLoops <= 25 ? 45.0 : 50.0;
+            assertHeading(before);
+            for (int i = 0; i < 3; i++) {
+                gone(1.0);
+                assertHeading(before + 1.0 + i);
+            }
+            for (int i = 0; i < 40; i++) {
+                loop(0.0, 0.0, i == 0);
+                assertHeading(before + 3.0);
+            }
+        }
+    }
+
+    /** The same when the gyro answers, but with no yaw that can be used. */
+    @Test
+    void anUnusableYawDoesNotMoveTheHeadingWhenTheHalfSecondRunsOut() {
+        loop(30.0, 0.0);
+        gone(15.0);
+        loop(50.0, 0.0);
+        for (int i = 0; i < 25; i++) {
+            loop(50.0, 0.0);
+        }
+        loop(Double.NaN, 1.0);
+        assertHeading(46.0);
+        loop(51.0, 1.0);
+        assertHeading(51.0);
     }
 
     /** The gap healed by itself, and then the gyro really reboots, with no loop missed. */
