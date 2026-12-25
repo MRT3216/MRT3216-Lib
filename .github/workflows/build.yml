@@ -23,6 +23,52 @@ jobs:
       - name: Build and run unit tests
         run: ./gradlew build
 
+  robot-build:
+    # The robots compile this repo's sources as their own, so a change can pass here and break them. This builds
+    # Testy's main (public) with this commit at its lib/, through mrtlib.gradle. No secrets, so forks run it too.
+    # Red while Testy itself needs a matching change: make that change on a Testy branch, and say so in the PR.
+    name: Build a robot with this lib
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: MRT3216/MRT3216-2027-Testy
+          path: robot
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: robot/lib
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Use this lib's vendor libraries
+        # A vendor bump starts in this repo and the robot copies the files after it merges: do that copy here.
+        run: |
+          cp robot/lib/vendordeps/*.json robot/vendordeps/
+          git -C robot status --short vendordeps
+      - name: A robot on another WPILib version is refused
+        # The lib asks for a made-up version, with its real one left in comments above and below it.
+        working-directory: robot
+        run: |
+          cp lib/build.gradle "$RUNNER_TEMP/build.gradle"
+          real=$(sed -nE 's/^ *id "org\.wpilib\.GradleRIO" version "([^"]+)".*/\1/p' lib/build.gradle)
+          old="id \"org.wpilib.GradleRIO\" version \"$real\""
+          sed -i -E "s|^ *id \"org\.wpilib\.GradleRIO\".*|    // $old\n    /*\n    $old\n    */\n    ${old/$real/0.0.0-other}\n    // $old|" lib/build.gradle
+          if ./gradlew help > "$RUNNER_TEMP/refused.log" 2>&1; then
+            echo "::error::The robot built against a lib made for another WPILib version."; exit 1
+          fi
+          grep -F "robot has $real, MRT3216-Lib needs 0.0.0-other" "$RUNNER_TEMP/refused.log" || { cat "$RUNNER_TEMP/refused.log"; exit 1; }
+          cp "$RUNNER_TEMP/build.gradle" lib/build.gradle
+      - name: Build the robot and run its tests
+        working-directory: robot
+        run: ./gradlew build
+
   workflow-rules:
     # Fork PRs skip this job: it needs the private agent-workflow package and a secret GitHub never passes to
     # forks. They still get the compile-and-test build. Branches in this repo (people's and agents') always run it.

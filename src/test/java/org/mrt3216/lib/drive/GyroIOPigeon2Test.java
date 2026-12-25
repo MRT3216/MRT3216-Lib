@@ -12,6 +12,8 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.MountPoseConfigs;
+import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
 import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
@@ -269,9 +271,51 @@ class GyroIOPigeon2Test {
         assertTrue(status.isOK(), "simulated Pigeon never answered: " + status);
     }
 
+    /** The mount calibration from Tuner X is a config stored in the Pigeon. */
+    @Test
+    void aStoredMountCalibrationIsKeptUnlessTheRobotGivesItsOwn() {
+        assertTrue(HAL.initialize());
+        CANBus bus = new CANBus("");
+        try (Pigeon2 pigeon = new Pigeon2(PIGEON_ID, bus)) {
+            awaitAnswer(pigeon);
+            storeMount(pigeon, 90.0, -3.0, 1.5);
+            new GyroIOPigeon2(config(bus), pigeon, new PhoenixOdometryThread());
+            assertMount(pigeon, 90.0, -3.0, 1.5);
+
+            Pigeon2Configuration own = new Pigeon2Configuration();
+            own.MountPose.withMountPoseYaw(-45.0).withMountPosePitch(2.0).withMountPoseRoll(4.0);
+            new GyroIOPigeon2(config(bus, own), pigeon, new PhoenixOdometryThread());
+            assertMount(pigeon, -45.0, 2.0, 4.0);
+        }
+    }
+
+    private static void storeMount(Pigeon2 pigeon, double yaw, double pitch, double roll) {
+        MountPoseConfigs mount =
+                new MountPoseConfigs()
+                        .withMountPoseYaw(yaw)
+                        .withMountPosePitch(pitch)
+                        .withMountPoseRoll(roll);
+        StatusCode status = pigeon.getConfigurator().apply(mount, CALL_TIMEOUT_SECS);
+        assertTrue(status.isOK(), "storing the mount: " + status);
+        assertMount(pigeon, yaw, pitch, roll);
+    }
+
+    private static void assertMount(Pigeon2 pigeon, double yaw, double pitch, double roll) {
+        MountPoseConfigs mount = new MountPoseConfigs();
+        StatusCode status = pigeon.getConfigurator().refresh(mount, CALL_TIMEOUT_SECS);
+        assertTrue(status.isOK(), "reading the mount: " + status);
+        assertEquals(yaw, mount.MountPoseYaw, 0.1);
+        assertEquals(pitch, mount.MountPosePitch, 0.1);
+        assertEquals(roll, mount.MountPoseRoll, 0.1);
+    }
+
     private static SwerveConfig config(CANBus bus) {
+        return config(bus, null);
+    }
+
+    private static SwerveConfig config(CANBus bus, Pigeon2Configuration pigeonConfigs) {
         return new SwerveConfig(
-                bus, PIGEON_ID, null, null, null, null, null, 4.0, RATE_HZ, true, 50.0, 5.0, 1.5, null,
+                bus, PIGEON_ID, pigeonConfigs, null, null, null, null, 4.0, RATE_HZ, true, 50.0, 5.0, 1.5, null,
                 null, null);
     }
 }
