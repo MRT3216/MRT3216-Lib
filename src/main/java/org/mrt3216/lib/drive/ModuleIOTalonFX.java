@@ -19,7 +19,6 @@ import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.hardware.CANcoder;
-import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.ctre.phoenix6.signals.InvertedValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
@@ -28,6 +27,7 @@ import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Queue;
 import org.mrt3216.lib.mechanisms.MotorResetMonitor;
 import org.mrt3216.lib.mechanisms.ProLicense;
+import org.mrt3216.lib.util.OneShotTalonFX;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
@@ -59,8 +59,8 @@ public class ModuleIOTalonFX implements ModuleIO {
             constants;
 
     // Hardware objects
-    private final TalonFX driveTalon;
-    private final TalonFX turnTalon;
+    private final OneShotTalonFX driveTalon;
+    private final OneShotTalonFX turnTalon;
     private final CANcoder cancoder;
 
     private final CoastOut coastRequest = new CoastOut();
@@ -139,8 +139,8 @@ public class ModuleIOTalonFX implements ModuleIO {
         this.constants = constants;
         this.odometryFrequencyHz = config.odometryFrequencyHz();
         this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
-        driveTalon = new TalonFX(constants.DriveMotorId, config.canBus());
-        turnTalon = new TalonFX(constants.SteerMotorId, config.canBus());
+        driveTalon = new OneShotTalonFX(constants.DriveMotorId, config.canBus());
+        turnTalon = new OneShotTalonFX(constants.SteerMotorId, config.canBus());
         cancoder = new CANcoder(constants.EncoderId, config.canBus());
 
         // Configure drive motor
@@ -277,6 +277,9 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void updateInputs(ModuleIOInputs inputs) {
+        driveTalon.keepAlive();
+        turnTalon.keepAlive();
+
         var driveStatus =
                 BaseStatusSignal.refreshAll(drivePosition, driveVelocity, driveAppliedVolts, driveCurrent);
         var turnStatus =

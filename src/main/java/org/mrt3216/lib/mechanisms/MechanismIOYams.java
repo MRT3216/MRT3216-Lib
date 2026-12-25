@@ -22,6 +22,7 @@ import java.util.function.DoublePredicate;
 import java.util.function.DoubleSupplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.mrt3216.lib.util.OneShotTalonFX;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.units.measure.Angle;
@@ -39,6 +40,9 @@ import yams.core.motorcontrollers.SmartMotorController;
  *
  * <p>A TalonFX that is set up to use Phoenix Pro but has no license raises an alert from here, not from
  * the subsystem, so every robot's mechanisms have it. The logged inputs say the same.
+ *
+ * <p>Give YAMS an {@link OneShotTalonFX}, not a plain TalonFX, so the motor can't get stuck on an old
+ * command after a restart. {@link #updateInputs} keeps it alive.
  */
 public class MechanismIOYams implements MechanismIO {
     /** YAMS turns FOC off for these, one to four on a gearbox, and on for every other motor. */
@@ -290,6 +294,9 @@ public class MechanismIOYams implements MechanismIO {
 
     @Override
     public void updateInputs(MotorInputs inputs) {
+        if (talon.orElse(null) instanceof OneShotTalonFX oneShot) {
+            oneShot.keepAlive();
+        }
         inputs.proLicenseMissing = license.map(ProLicense::isMissing).orElse(false) && usesPro(motor);
         talon.ifPresent(device -> licenseAlert(device).set(inputs.proLicenseMissing));
         boolean reset = resetOccurred.getAsBoolean() && resetBaselineTaken;

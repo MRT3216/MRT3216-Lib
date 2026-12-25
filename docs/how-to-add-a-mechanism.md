@@ -20,7 +20,7 @@ mechanism is one subsystem, one IO interface, and logged inputs.
 | --- | --- |
 | `Foo.java` | The subsystem. Takes `Function<Subsystem, MechanismIO>` (YAMS needs the subsystem to build its motor). `periodic`: updateInputs, processInputs, decide, `recordOutput`, `io.periodic()`. |
 | `FooConstants.java` | Gear ratio, current limits, tolerances, CAN ID reference (the ID itself lives in `RobotMap`). Robot values never go in the lib. |
-| `FooIOTalonFX.java` | `extends MechanismIOYams`; builds a YAMS `TalonFXWrapper` and the YAMS mechanism on it (`FlyWheel`, `Arm`, `Elevator`...), and passes the mechanism to `super(...)` (the constructor takes a `SmartMechanism` and gets the motor from it). Use `MechanismTelemetry.verbosity()` in every `withTelemetry(...)`. |
+| `FooIOTalonFX.java` | `extends MechanismIOYams`; builds a YAMS `TalonFXWrapper` on an `OneShotTalonFX` (not a plain `TalonFX`, which can get stuck on an old command after a restart; `MechanismIOYams.updateInputs` keeps it alive, so call that every loop) and the YAMS mechanism on it (`FlyWheel`, `Arm`, `Elevator`...), and passes the mechanism to `super(...)` (the constructor takes a `SmartMechanism` and gets the motor from it). Use `MechanismTelemetry.verbosity()` in every `withTelemetry(...)`. |
 | `FooTest.java` | See "What to test". |
 
 Wire it in `RobotContainer` with a switch on the robot mode: real hardware uses `FooIOTalonFX::new`
