@@ -1,8 +1,8 @@
 # How to add a mechanism
 
-Written from `BenchMechanism`, the reference mechanism in `org.mrt3216.lib.mechanisms`, and its
-tests. Copy its shape for an arm, elevator, roller or flywheel. A mechanism is one subsystem, one
-IO interface, and logged inputs.
+Read `BenchMechanism`, the reference mechanism in `org.mrt3216.lib.mechanisms`, and its tests for the
+rules and for what to test. To start a real mechanism, copy the closest one in your robot's repo. A
+mechanism is one subsystem, one IO interface, and logged inputs.
 
 ## The three rules
 
