@@ -82,15 +82,10 @@ public class MotorInputs {
      */
     public boolean positionTimed = false;
     /**
-     * Whether the position is that of an encoder outside the motor (CANcoder, CANdi). It can go on
-     * sending an old position until the motor notices that its data is worth nothing.
+     * Whether the position is that of an encoder outside the motor (CANcoder, CANdi). It can fail and
+     * go on sending an old position, so nothing may home or go to a position on it.
      */
     public boolean externalEncoder = false;
-    /**
-     * Whether the motor says that this encoder's data is worth nothing, or was for a moment since the
-     * last loop. The positions before it may have been repeats, so none of them counts any more.
-     */
-    public boolean encoderFault = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.
