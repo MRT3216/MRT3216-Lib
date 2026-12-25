@@ -358,16 +358,18 @@ class MechanismIOYamsTest {
     /** A reboot does not restart the robot controller's clock, so what was seen before stays old. */
     @Test
     void oldPositionsPlayedBackAfterARebootDoNotHome() {
-        try (ScriptedTimes motor = new ScriptedTimes(48)) {
-            motor.see(100.0, 100.01, 100.02, 100.03, 100.04);
-            motor.reset = true;
-            motor.see(100.05);
-            motor.reset = false;
-            motor.time = 100.0; // an old one is back at the very moment of the reset
-            motor.mechanism.setHome(0.0);
-            assertFalse(motor.homesOn(100.01, 100.02, 100.03, 100.04, 100.05));
-            assertFalse(motor.homesOn(100.06, 100.07, 100.08, 100.09));
-            assertTrue(motor.homesOn(100.10));
+        for (double withTheReboot : new double[] {100.05, 100.0}) { // new, or an old one already
+            try (ScriptedTimes motor = new ScriptedTimes(withTheReboot == 100.0 ? 43 : 48)) {
+                motor.see(100.0, 100.01, 100.02, 100.03, 100.04, 100.05);
+                motor.reset = true;
+                motor.see(withTheReboot);
+                motor.reset = false;
+                motor.time = 100.0; // an old one is back at the very moment of the reset
+                motor.mechanism.setHome(0.0);
+                assertFalse(motor.homesOn(100.01, 100.02, 100.03, 100.04, 100.05));
+                assertFalse(motor.homesOn(100.06, 100.07, 100.08, 100.09));
+                assertTrue(motor.homesOn(100.10));
+            }
         }
     }
 

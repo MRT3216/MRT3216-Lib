@@ -1268,6 +1268,41 @@ class BenchMechanismTest {
         }
     }
 
+    /** The dropped goal is set again when the motor is back, and needs positions of its own. */
+    @Test
+    void aGoalSetAgainAfterAnOutageNeedsNewPositionsToo() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        Command goTo = mechanism.goToCommand(0.5); // not there yet, so it keeps running
+        goTo.initialize();
+        goTo.execute();
+        loop(mechanism, goTo);
+        loop(mechanism, goTo);
+        io.connected = false;
+        loop(mechanism, goTo);
+        io.sim.resetPosition(0.5);
+        io.connected = true;
+        loop(mechanism, goTo); // sets the goal again
+        io.fresh = false;
+        for (int i = 0; i < 10; i++) {
+            io.sim.resetPosition(0.5);
+            loop(mechanism, goTo);
+            assertFalse(goTo.isFinished(), "loop " + i);
+        }
+        io.fresh = true;
+        loop(mechanism, goTo);
+        loop(mechanism, goTo);
+        assertTrue(goTo.isFinished());
+    }
+
+    @Test
+    void theSimSaysHowNewItsPositionsAre() {
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        newSimIO().updateInputs(inputs);
+        assertTrue(inputs.positionTimed);
+        assertTrue(inputs.positionFresh);
+    }
+
     @Test
     void aMotorWhosePositionsHaveNoTimeStillArrives() {
         SpyIO io = new SpyIO();
