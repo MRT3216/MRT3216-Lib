@@ -26,7 +26,7 @@ import org.wpilib.tunable.Selectable;
 /** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
 public final class AutoSetup {
     private static Command noAuto;
-    /** Whether {@link StartPosition#autoFrom} settled where the robot is, so that its auto must not. */
+    /** Whether {@link StartPosition#autosFromHere} settled where the robot is, so that its auto must not. */
     private static boolean keepsPose = false;
 
     private AutoSetup() {}

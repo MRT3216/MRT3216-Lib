@@ -21,6 +21,15 @@ record StartLight(Color color, String message) {
     /** Farthest the robot may stand from the start of its auto, meters. */
     static final double MAX_FROM_START_METERS = 1.0;
 
+    /**
+     * Farthest the robot may be turned from the start of its auto. An auto that sets the pose to its start
+     * keeps the whole error, and so does teleop: 5 degrees are 9 cm to the side for each meter driven.
+     */
+    static final double MAX_TURNED_DEG = 5.0;
+
+    /** Said when nothing says where the robot is, not even that someone just put it at its start. */
+    static final String NOT_KNOWN = "POSITION NOT KNOWN";
+
     enum Color {
         GREEN,
         YELLOW,
@@ -39,6 +48,8 @@ record StartLight(Color color, String message) {
      * @param camerasDisagree whether two cameras say different headings
      * @param autoRan whether an auto was cut off and nobody has driven since: {@code seen} is then where that
      *     left the robot, and the next auto goes by it
+     * @param restarted whether the code started while the robot was enabled, and nobody has driven since
+     * @param turnsItself whether the auto begins where the robot stands, also when that is turned
      * @param camerasContradictHeading whether the cameras say another heading and may not change ours
      */
     record Known(
@@ -50,6 +61,8 @@ record StartLight(Color color, String message) {
             Optional<Pose2d> seen,
             boolean camerasDisagree,
             boolean autoRan,
+            boolean restarted,
+            boolean turnsItself,
             boolean camerasContradictHeading) {}
 
     static StartLight of(Known known) {
@@ -74,6 +87,9 @@ record StartLight(Color color, String message) {
                 && isTooFar(known.seen().get(), known.start().get())) {
             return new StartLight(Color.RED, tooFar(known.seen().get(), known.start().get()));
         }
+        if (known.restarted() && !checked && known.start().isPresent()) {
+            return new StartLight(Color.RED, NOT_KNOWN);
+        }
         if (known.camerasDisagree()) {
             return new StartLight(Color.YELLOW, "CAMERAS DISAGREE");
         }
@@ -82,6 +98,11 @@ record StartLight(Color color, String message) {
         }
         if (known.start().isEmpty()) {
             return new StartLight(Color.YELLOW, "START NOT KNOWN");
+        }
+        double turnedDeg =
+                known.seen().get().getRotation().minus(known.start().get().getRotation()).getDegrees();
+        if (!known.turnsItself() && !(Math.abs(turnedDeg) <= MAX_TURNED_DEG)) {
+            return new StartLight(Color.RED, "TURN TO START");
         }
         return new StartLight(Color.GREEN, "READY");
     }
