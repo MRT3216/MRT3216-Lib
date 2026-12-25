@@ -61,8 +61,10 @@ if (!problems.isEmpty()) {
 
 // 2b. The same for WPILib itself: alphas and betas change behavior (the 2027 beta moves the field
 // origin), so a robot on another version than the lib can build and then drive wrong.
-def libWpilib = (new File(libDir, "build.gradle").text =~
-        /id\s*\(?\s*["']org\.wpilib\.GradleRIO["']\s*\)?\s+version\s+["']([^"']+)["']/)
+// Comments don't count: an old version left commented out above the real one is not the version.
+def libBuildText = new File(libDir, "build.gradle").text.replaceAll(/(?s)\/\*.*?\*\//, "")
+def libWpilib = (libBuildText =~
+        /(?m)^[ \t]*id\s*\(?\s*["']org\.wpilib\.GradleRIO["']\s*\)?\s+version\s+["']([^"']+)["']/)
 if (!libWpilib.find()) {
     throw new GradleException("Cannot find the GradleRIO version in lib/build.gradle.")
 }
