@@ -14,6 +14,11 @@ public interface GyroIO {
     class GyroIOInputs {
         /** Whether the gyro is reachable, debounced so one late frame does not clear it. */
         public boolean connected = false;
+        /**
+         * The same link before the debounce: false on every loop in which a signal is late. Logged so
+         * that a wire that fails now and then can be seen; nothing decides from it.
+         */
+        public boolean connectedRaw = false;
         public Rotation2d yawPosition = Rotation2d.ZERO;
         public double yawVelocityRadPerSec = 0.0;
         /**
