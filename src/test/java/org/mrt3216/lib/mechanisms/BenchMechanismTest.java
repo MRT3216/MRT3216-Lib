@@ -104,6 +104,8 @@ class BenchMechanismTest {
         boolean fresh = true;
         /** Whether the IO can tell. */
         boolean timed = true;
+        boolean externalEncoder = false;
+        int stops = 0;
         double confirmedReset = Double.NaN;
         /** What the motor says its position is; NaN for where the sim is. */
         double reads = Double.NaN;
@@ -124,6 +126,7 @@ class BenchMechanismTest {
             inputs.confirmedResetRotations = confirmedReset;
             inputs.positionFresh = fresh;
             inputs.positionTimed = timed;
+            inputs.externalEncoder = externalEncoder;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
         }
@@ -145,6 +148,7 @@ class BenchMechanismTest {
 
         @Override
         public void stop() {
+            stops++;
             sim.stop();
         }
 
@@ -1302,6 +1306,165 @@ class BenchMechanismTest {
             loop(mechanism, goTo);
         }
         assertTrue(goTo.isFinished());
+    }
+
+    private static final String NO_POSITION =
+            "Test/Bench motor answers but its position is not updating."
+                    + " No goal counts as reached.";
+
+    /**
+     * The position stops arriving while it holds a goal; the motor itself still answers. It no longer
+     * counts as there, the crew is told, and the goal stays with the motor.
+     */
+    @Test
+    void aMotorWhosePositionStopsArrivingIsNotAtItsGoalAndSaysSo() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+        assertTrue(mechanism.atSetpoint());
+        int stopsBefore = io.stops;
+
+        io.reads = mechanism.getPositionRotations(); // the last one stays
+        io.fresh = false;
+        for (int i = 1; i < BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
+            mechanism.periodic();
+            assertEquals(i < BenchMechanism.GOAL_STALE_LOOPS, mechanism.atSetpoint(), "loop " + i);
+            assertFalse(isAlertOn(NO_POSITION), "a short hiccup, loop " + i);
+        }
+        mechanism.periodic();
+        assertTrue(isAlertOn(NO_POSITION));
+        assertEquals(2.0, io.lastSetpointRotations, "still held by the motor");
+        assertEquals(stopsBefore, io.stops, "and never told to stop");
+
+        io.connected = false;
+        mechanism.periodic();
+        assertFalse(isAlertOn(NO_POSITION), "a silent motor has its own alert");
+        io.connected = true;
+        mechanism.periodic();
+        assertTrue(isAlertOn(NO_POSITION));
+        io.fresh = true;
+        mechanism.periodic();
+        assertFalse(isAlertOn(NO_POSITION));
+    }
+
+    private static final String EXTERNAL_ENCODER =
+            "Test/Bench will not home or go to a position. Its encoder is outside the motor,"
+                    + " and how fast the motor notices a dead one is not measured yet.";
+
+    /**
+     * An encoder outside the motor can repeat an old position, so nothing may move or end on it: not
+     * even when every reading looks new and is just where the mechanism should be.
+     */
+    @Test
+    void aMechanismWithAnEncoderOutsideItsMotorRefusesGoalsAndHoming() {
+        for (boolean timed : new boolean[] {true, false}) {
+            SpyIO io = new SpyIO();
+            io.externalEncoder = true;
+            io.timed = timed;
+            io.reads = 2.0;
+            BenchMechanism mechanism = simMechanism(io);
+            mechanism.periodic();
+            assertTrue(isAlertOn(EXTERNAL_ENCODER), "from the start, before anyone tries");
+            assertTrue(mechanism.positionLost());
+
+            Command goTo = mechanism.goToCommand(2.0);
+            goTo.initialize();
+            for (int i = 0; i < 100; i++) {
+                loop(mechanism, goTo);
+                assertFalse(goTo.isFinished(), "loop " + i);
+                assertFalse(mechanism.atSetpoint());
+                assertTrue(Double.isNaN(mechanism.getGoalRotations()));
+                assertTrue(Double.isNaN(io.lastSetpointRotations), "the motor is told nothing");
+            }
+            goTo.end(true);
+
+            mechanism.setHome(2.0);
+            assertTrue(Double.isNaN(io.confirmedReset), "nor its position");
+            for (int i = 0; i < 100; i++) {
+                mechanism.periodic();
+                assertTrue(mechanism.positionLost(), "never homed, loop " + i);
+            }
+            io.fresh = false; // as MechanismIOYams reports it
+            for (int i = 0; i < 100; i++) {
+                mechanism.periodic();
+            }
+            assertTrue(isAlertOn(EXTERNAL_ENCODER));
+            assertFalse(isAlertOn(NO_POSITION), "one alert is enough");
+        }
+    }
+
+    /** Before the first loop the mechanism does not know its encoder yet. What it took then, it drops. */
+    @Test
+    void aGoalOrHomePositionFromBeforeTheFirstLoopIsDropped() {
+        SpyIO io = new SpyIO();
+        io.externalEncoder = true;
+        BenchMechanism mechanism = simMechanism(io);
+        Command goTo = mechanism.goToCommand(2.0);
+        goTo.initialize();
+        goTo.execute();
+        mechanism.periodic();
+        assertTrue(Double.isNaN(mechanism.getGoalRotations()));
+        mechanism.periodic();
+        assertTrue(Double.isNaN(io.lastSetpointRotations), "the motor was stopped again");
+        assertFalse(goTo.isFinished());
+
+        io = new SpyIO();
+        io.externalEncoder = true;
+        mechanism = simMechanism(io);
+        io.reads = 0.0;
+        mechanism.setHome(0.0);
+        for (int i = 0; i < 2 * BenchMechanism.HOME_CONFIRM_LOOPS; i++) {
+            mechanism.periodic();
+            assertTrue(mechanism.positionLost());
+            assertFalse(isAlertOn(LOST), "homing again would not help, loop " + i);
+        }
+    }
+
+    /** After a reboot too: only the alert that names the real reason is on. */
+    @Test
+    void aRebootWithAnEncoderOutsideTheMotorAsksForNoHoming() {
+        SpyIO io = new SpyIO();
+        io.externalEncoder = true;
+        BenchMechanism mechanism = simMechanism(io);
+        mechanism.periodic();
+        io.rebootNow = true;
+        mechanism.periodic();
+        assertFalse(isAlertOn(LOST));
+        assertTrue(isAlertOn(EXTERNAL_ENCODER));
+    }
+
+    /** It can still be moved by hand, and a motor with its own sensor has no such alert. */
+    @Test
+    void anEncoderOutsideTheMotorStillAllowsVoltage() {
+        SpyIO io = new SpyIO();
+        io.externalEncoder = true;
+        BenchMechanism mechanism = simMechanism(io);
+        mechanism.periodic();
+        Command volts = mechanism.runVoltsCommand(3.0);
+        volts.initialize();
+        volts.execute();
+        mechanism.periodic();
+        assertEquals(3.0, io.lastAppliedVolts, 1e-9);
+        mechanism.setHome(0.0);
+        mechanism.periodic();
+        assertEquals(0.0, io.lastAppliedVolts, 1e-9, "a refused homing leaves it stopped");
+
+        io.externalEncoder = false;
+        mechanism.periodic();
+        assertFalse(isAlertOn(EXTERNAL_ENCODER));
+        driveToAndFinish(mechanism, 1.0);
+    }
+
+    @Test
+    void anIoThatCannotTimeItsPositionsRaisesNoPositionAlert() {
+        SpyIO io = new SpyIO();
+        io.fresh = false;
+        io.timed = false;
+        BenchMechanism mechanism = simMechanism(io);
+        for (int i = 0; i < 2 * BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
+            mechanism.periodic();
+        }
+        assertFalse(isAlertOn(NO_POSITION));
     }
 
     /** One position at the goal, ten quiet loops, one more: who knows where it was in between. */

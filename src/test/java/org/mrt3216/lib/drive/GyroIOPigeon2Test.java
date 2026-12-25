@@ -255,11 +255,7 @@ class GyroIOPigeon2Test {
      */
     static void setRates(Pigeon2 pigeon, double hz) {
         for (BaseStatusSignal signal : signalsOf(pigeon)) {
-            StatusCode status = signal.setUpdateFrequency(hz, CALL_TIMEOUT_SECS);
-            for (int again = 0; again < 4 && !status.isOK(); again++) { // the simulated bus drops some
-                status = signal.setUpdateFrequency(hz, CALL_TIMEOUT_SECS);
-            }
-            assertTrue(status.isOK(), signal.getName() + " rate: " + status);
+            SimulatedMotors.setRate(signal, hz);
         }
     }
 
