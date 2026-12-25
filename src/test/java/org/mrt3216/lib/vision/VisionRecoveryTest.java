@@ -91,6 +91,8 @@ class VisionRecoveryTest {
         Rotation3d wrongTurn = Rotation3d.ZERO;
         /** Puts the solve this far above the floor. */
         double wrongHeight = 0.0;
+        /** No frames at all. */
+        boolean dark = false;
         /** Off: only the first tag, solved by itself. */
         boolean multiTag = true;
 
@@ -101,7 +103,7 @@ class VisionRecoveryTest {
             inputs.tags = new TagObservation[0];
             double captured = Timer.getTimestamp() - ageSecs;
             Optional<Pose2d> truth = truthAt(captured);
-            if (truth.isEmpty()) {
+            if (dark || truth.isEmpty()) {
                 return;
             }
             Pose3d camera = new Pose3d(truth.get()).transformBy(ROBOT_TO_CAMERA);
@@ -191,6 +193,8 @@ class VisionRecoveryTest {
     private SwerveDrive drive;
     private Vision vision;
     private int headingTurns = 0;
+    /** Where the robot really stands, for a heading reset that is wrong; null: where the sim says. */
+    private Pose2d standingAt = null;
 
     @BeforeEach
     void start() {
@@ -250,7 +254,9 @@ class VisionRecoveryTest {
                 wheel.meters += metersPerTick;
             }
             drive.periodic();
-            truths.add(new Truth(Timer.getTimestamp(), drive.getSimTruePose()));
+            truths.add(
+                    new Truth(
+                            Timer.getTimestamp(), standingAt != null ? standingAt : drive.getSimTruePose()));
             vision.periodic();
         }
     }
@@ -337,6 +343,30 @@ class VisionRecoveryTest {
     }
 
     /** A robot heading that goes wrong is reported at once, and positions count again by themselves. */
+    /**
+     * The cameras agree with the heading, then see nothing, and the driver resets the heading wrongly
+     * meanwhile. Ten seconds after the last frame that agreed, positions count again.
+     */
+    @Test
+    void trustInTheHeadingRunsFromTheLastFrameThatAgreed() {
+        withCameras("dark-reset");
+        double lastFrame = Timer.getTimestamp() - cameras.get(0).ageSecs;
+        cameras.get(0).dark = true;
+        ticks(5, 0.0);
+        standingAt = START;
+        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(90.0)));
+        ticks(60, 0.0);
+        cameras.get(0).dark = false;
+        fused.clear();
+        while (Timer.getTimestamp() + TICK < lastFrame + 9.99) {
+            ticks(1, 0.0);
+        }
+        assertTrue(vision.isHeadingMismatched());
+        assertEquals(0, fused.size(), "believed the cameras over the heading too soon");
+        ticks(3, 0.0);
+        assertFalse(fused.isEmpty(), "old frames kept the trust going");
+    }
+
     @Test
     void aWrongRobotHeadingRaisesTheCheckAndPositionsCountAgainLater() {
         withCameras("wrong-heading");
