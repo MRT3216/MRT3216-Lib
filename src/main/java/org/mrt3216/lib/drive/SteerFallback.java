@@ -31,10 +31,13 @@ package org.mrt3216.lib.drive;
  * target. A new or first difference is accepted only while a good CANcoder says the same angle as the
  * motor: a made-up angle can stay for long before the fault comes.
  *
- * <p>The rule for every loop: a wheel is driven only while something shows that its angle is right. When
- * the motor, its own encoder or its fault cannot be read, that is a good CANcoder that agrees with the
- * motor's last angle. Once the motor steers by its own encoder, it is that encoder alone, so the wheel
- * rolls freely in each loop in which it is not heard. A motor that rebooted must be heard again first.
+ * <p>The rule for every loop: a wheel is driven only while its steer motor is heard and something shows
+ * that its angle is right. A silent motor may not have heard the last target either, so its wheel rolls
+ * freely, whatever the CANcoder says; one that rebooted must send a message after that. When only its
+ * own encoder or its fault cannot be read, a good CANcoder must agree with the motor. Once the motor
+ * steers by its own encoder, it is that encoder alone, so it must be heard in every loop. After a
+ * silence, or a step that does not fit its speed, the wheel then waits a moment longer: the motor may
+ * have rebooted and count from somewhere else, and the report of that can still be on its way.
  *
  * <p>Known limit: a made-up angle within 18 degrees of the real one is not seen by itself. The wheel
  * then steers that far off until the fault or the idle motor gives it away.
@@ -71,7 +74,7 @@ final class SteerFallback {
      * @param encoderAnswering whether the CANcoder answers, with a recent angle
      * @param magnetBad whether the CANcoder says its magnet is out of range
      * @param encoderAngle the wheel's angle as the CANcoder itself says it, within one turn
-     * @param position the angle the motor reports and steers by; of a silent one the last it reported
+     * @param position the angle the motor reports and steers by
      * @param positionTime when the message with that angle came, seconds on any steady clock
      * @param rotor the motor's own encoder divided by the steer ratio
      * @param velocity steer speed, rotations per second
@@ -114,9 +117,9 @@ final class SteerFallback {
             return Math.abs(position - rotor) < TOLERANCE + skew();
         }
 
-        /** At speed the readings are not of one moment. A silent motor's last speed says nothing. */
+        /** At speed the readings are not of one moment. */
         double skew() {
-            return motorAnswering ? Math.abs(velocity) * SKEW_SECS : 0.0;
+            return Math.abs(velocity) * SKEW_SECS;
         }
     }
 
@@ -144,6 +147,9 @@ final class SteerFallback {
 
     /** Angles farther apart than this (18 degrees) differ. Well above gear play. */
     static final double TOLERANCE = 0.05;
+
+    /** The report of a reboot has this long to come after the first message with the new count. */
+    static final double REPORT_SECS = 0.25;
 
     /** At speed the two readings may be this much apart in time. RemoteCANcoder lags the most. */
     private static final double SKEW_SECS = 0.04;
@@ -177,6 +183,10 @@ final class SteerFallback {
     private double goodSince = Double.NaN;
     private double settleBy = Double.NaN;
     private boolean resetWhileChanging = false;
+    private double lastBeforeReset = Double.NaN; // the time of a message that can be from before a reboot
+    private double maybeRebootedAt = Double.NEGATIVE_INFINITY;
+    private double lastRotor = Double.NaN;
+    private double lastVelocity = Double.NaN;
     private double changedAt = Double.NaN; // on the clock of Reading.positionTime
     private double lastPositionTime = Double.NaN;
     private int confirmed = 0;
@@ -192,10 +202,23 @@ final class SteerFallback {
         double dt = now - lastUpdate;
         lastUpdate = now;
         unchecked = false;
+        if (!r.readable()) {
+            maybeRebootedAt = now;
+        } else {
+            double step = r.rotor() - lastRotor;
+            double least = Math.min(r.velocity(), lastVelocity) * dt - TOLERANCE;
+            double most = Math.max(r.velocity(), lastVelocity) * dt + TOLERANCE;
+            if (step < least || step > most) {
+                maybeRebootedAt = now;
+            }
+            lastRotor = r.rotor();
+            lastVelocity = r.velocity();
+        }
         if (r.motorReset()) {
             // Its own encoder restarted from somewhere else.
             offset = Double.NaN;
             candidate = Double.NaN;
+            lastBeforeReset = r.positionTime();
             if (mode == Mode.TO_MOTOR && Double.isNaN(settleBy)) {
                 resetWhileChanging = true; // the IO is still busy: wait for finished()
             } else if (mode == Mode.TO_MOTOR || mode == Mode.MOTOR) {
@@ -245,22 +268,21 @@ final class SteerFallback {
         }
         lost = mode != Mode.MOTOR && mode != Mode.CANCODER;
         // No CANcoder to ask here, so without its own encoder nothing shows that the angle is right
-        unchecked = mode == Mode.MOTOR && !(r.readable() && r.onOwnEncoder());
+        unchecked =
+                mode == Mode.MOTOR
+                        && !(r.onOwnEncoder() && now - maybeRebootedAt >= REPORT_SECS);
         trusted = !lost && !unchecked;
         return Action.NONE;
     }
 
     private Action onCancoder(double now, double dt, Reading r) {
         boolean encoderGood = r.encoderGood();
-        if (!r.readable()) {
+        boolean heard = r.motorAnswering() && r.positionTime() != lastBeforeReset;
+        if (!heard || !r.checksAnswering()) {
             idleSince = Double.NaN;
             candidate = Double.NaN;
             deadSince += dt; // the half second waits, it does not start anew
-            // Of a silent motor this compares the last angle: a pushed wheel turns, and only the CANcoder
-            // sees it. After a reboot (no difference known) the last angle is not enough.
-            unchecked =
-                    !r.encoderAgrees(TOLERANCE)
-                            || (!r.motorAnswering() && Double.isNaN(offset));
+            unchecked = !heard || !r.encoderAgrees(TOLERANCE);
             trusted = !lost && !unchecked;
             return Action.NONE;
         }

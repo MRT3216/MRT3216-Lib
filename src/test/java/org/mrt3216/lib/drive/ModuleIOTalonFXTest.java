@@ -52,4 +52,20 @@ class ModuleIOTalonFXTest {
         assertEquals(3.0, ModuleIOTalonFX.coupledDriveSetpoint(3.0, 0.0, RATIO), EPS);
         assertEquals(3.0, ModuleIOTalonFX.uncoupledDriveVelocity(3.0, 0.0, RATIO), EPS);
     }
+
+    /** Another count of whole turns is no turn of the wheel, and a wrong angle is no step at all. */
+    @Test
+    void wholeTurnsThatAppearAreNotCounted() {
+        ModuleIOTalonFX.TurnCount turns = new ModuleIOTalonFX.TurnCount();
+        assertEquals(0.4, turns.follow(0.4, true), EPS);
+        double angle = 0.4;
+        for (int i = 0; i < 30; i++) { // real turns do count
+            angle += 0.1;
+            assertEquals(angle, turns.follow(angle, true), EPS);
+        }
+        assertEquals(3.4, turns.follow(0.0, false), EPS, "a wrong one");
+        assertEquals(3.5, turns.follow(0.5, true), EPS, "three whole turns fewer");
+        assertEquals(3.3, turns.follow(5.3, true), EPS, "five more");
+        assertEquals(3.2, turns.follow(5.2, true), EPS);
+    }
 }

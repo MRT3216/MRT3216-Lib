@@ -159,6 +159,8 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final double couplingRatio;
     // Module angle (continuous rotations) when coupling tracking started; NaN until then
     private double couplingStartTurnRotations = Double.NaN;
+    private final TurnCount loopTurns = new TurnCount();
+    private final TurnCount sampleTurns = new TurnCount();
 
     /**
      * @param config drivetrain config (supplies the CAN bus and odometry rate)
@@ -395,7 +397,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.driveConnected = driveConnectedDebounce.calculate(driveStatus.isOK());
         inputs.drivePositionRad =
                 Units.rotationsToRadians(
-                        uncoupledDriveRotations(drivePosition.getValueAsDouble(), turnRotations));
+                        uncoupledDriveRotations(
+                                drivePosition.getValueAsDouble(),
+                                loopTurns.follow(turnRotations, !inputs.turnSteeringLost)));
         inputs.driveVelocityRadPerSec =
                 Units.rotationsToRadians(
                         uncoupledDriveVelocity(
@@ -428,6 +432,11 @@ public class ModuleIOTalonFX implements ModuleIO {
         double[] turnSamples = turnPositionQueue.stream()
                         .mapToDouble(rotations -> rotations + steerFallback.motorShift())
                         .toArray();
+        inputs.odometryValid = new boolean[odometryValidQueue.size()];
+        for (int i = 0; i < inputs.odometryValid.length; i++) {
+            inputs.odometryValid[i] =
+                    odometryValidQueue.remove() && steerFallback.isOdometryTrusted();
+        }
         double[] driveRotations =
                 drivePositionQueue.stream().mapToDouble(Double::doubleValue).toArray();
         int sampleCount = Math.min(turnSamples.length, driveRotations.length);
@@ -435,13 +444,13 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.odometryTurnPositions = new Rotation2d[sampleCount];
         for (int i = 0; i < sampleCount; i++) {
             inputs.odometryDrivePositionsRad[i] =
-                    Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnSamples[i]));
+                    Units.rotationsToRadians(
+                            uncoupledDriveRotations(
+                                    driveRotations[i],
+                                    sampleTurns.follow(
+                                            turnSamples[i],
+                                            i >= inputs.odometryValid.length || inputs.odometryValid[i])));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnSamples[i]);
-        }
-        inputs.odometryValid = new boolean[odometryValidQueue.size()];
-        for (int i = 0; i < inputs.odometryValid.length; i++) {
-            inputs.odometryValid[i] =
-                    odometryValidQueue.remove() && steerFallback.isOdometryTrusted();
         }
         timestampQueue.clear();
         drivePositionQueue.clear();
@@ -460,17 +469,11 @@ public class ModuleIOTalonFX implements ModuleIO {
         if (ended != null) {
             steerFallback.finished(now, ended.worked(), ended.atSecs());
         }
-        // All angles moved on to the same moment: their messages are sent separately. Not those of a
-        // silent motor: its last speed would carry its last angle on, to one that fits by chance.
+        // All angles moved on to the same moment: their messages are sent separately
         double position =
-                motorAnswering
-                        ? BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnPosition, turnVelocity)
-                        : turnPosition.getValueAsDouble();
+                BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnPosition, turnVelocity);
         double encoderAngle =
-                motorAnswering
-                        ? BaseStatusSignal.getLatencyCompensatedValueAsDouble(
-                                turnAbsolutePosition, turnVelocity)
-                        : turnAbsolutePosition.getValueAsDouble();
+                BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAbsolutePosition, turnVelocity);
         double rotor =
                 BaseStatusSignal.getLatencyCompensatedValueAsDouble(
                                 turnRotorPosition, turnRotorVelocity)
@@ -540,6 +543,30 @@ public class ModuleIOTalonFX implements ModuleIO {
      */
     static double couplingRatio(double couplingGearRatio, double driveGearRatio) {
         return couplingGearRatio / driveGearRatio;
+    }
+
+    /**
+     * How far the module turned, for the coupling. After a dropout or a change of encoder the motor may
+     * count the same angle from another whole turn. The wheel did not turn then, so that must not look as if
+     * the drive motor had been turned with it: of each step only what is left without whole turns counts.
+     */
+    static final class TurnCount {
+        private double last = Double.NaN;
+        private double turned = 0.0;
+
+        /**
+         * @param rotations the module angle now
+         * @param right whether that is known to be right; if not, the next right one is compared with
+         *     the last right one
+         * @return the angle, counted on from the first right one
+         */
+        double follow(double rotations, boolean right) {
+            if (right) {
+                turned = Double.isNaN(last) ? rotations : turned + Math.IEEEremainder(rotations - last, 1.0);
+                last = rotations;
+            }
+            return turned;
+        }
     }
 
     /** Drive position in wheel rotations with the coupling from steering since startup removed. */

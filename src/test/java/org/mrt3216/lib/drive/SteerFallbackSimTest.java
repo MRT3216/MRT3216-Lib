@@ -72,7 +72,7 @@ class SteerFallbackSimTest {
         int lostLoops = 0;
         double longestLoopSecs = 0.0;
         double lastSample = Double.NaN; // the newest good angle for the odometry, rotations
-        double lastDistance = Double.NaN; // and the wheel's distance with it, wheel rotations
+        double lastDistance = Double.NaN; // and the wheel's distance with it, radians
         final double startAngle;
         double pushedPerSec = Double.NaN; // a motor without power does not hold its wheel
         int goodSamplesWhileLost = 0;
@@ -121,10 +121,11 @@ class SteerFallbackSimTest {
                             seen.turnSteeringLost = inputs.turnSteeringLost;
                             seen.turnOnMotorEncoder = inputs.turnOnMotorEncoder;
                             seen.turnPosition = inputs.turnPosition;
+                            seen.drivePositionRad = inputs.drivePositionRad;
                             for (int i = 0; i < inputs.odometryValid.length; i++) {
                                 if (inputs.odometryValid[i]) {
                                     lastSample = inputs.odometryTurnPositions[i].getRotations();
-                                    lastDistance = inputs.odometryDrivePositionsRad[i] / (2.0 * Math.PI);
+                                    lastDistance = inputs.odometryDrivePositionsRad[i];
                                 }
                             }
                             for (boolean valid : inputs.odometryValid) {
@@ -177,12 +178,15 @@ class SteerFallbackSimTest {
         }
 
         /**
-         * The wheel never rolls here, and turning the steering must not look as if it did. A whole turn
-         * is left out: the motor may count from another one after a change of encoder.
+         * The wheel never rolls here, and turning the steering must not look as if it did, nor may another
+         * count of whole turns after a change of encoder. In turns of the module.
          */
         double distanceWrong() {
-            double turns = lastDistance / (COUPLING / DRIVE_RATIO);
-            return turns - Math.rint(turns);
+            return turnsOf(lastDistance);
+        }
+
+        private static double turnsOf(double driveRad) {
+            return driveRad / (2.0 * Math.PI) / (COUPLING / DRIVE_RATIO);
         }
 
         private void moveSteering() {
@@ -306,7 +310,8 @@ class SteerFallbackSimTest {
                                         Math.abs(offTarget()) < CLOSE
                                                 && Math.abs(saidWrong()) < CLOSE
                                                 && Math.abs(sampleWrong()) < CLOSE
-                                                && Math.abs(distanceWrong()) < CLOSE;
+                                                && Math.abs(distanceWrong()) < CLOSE
+                                                && Math.abs(turnsOf(seen.drivePositionRad)) < CLOSE;
                                 settled[0] = there ? settled[0] + 1 : 0;
                                 return settled[0] >= 10;
                             });
@@ -388,11 +393,31 @@ class SteerFallbackSimTest {
         assertTrue(rig.badSamples > 0);
         assertEquals(0, rig.goodSamplesWhileLost, "made-up angles stay out of the odometry");
         rig.steersNothing = 0;
+        double longest = 0.0;
         for (double target : new double[] {0.5, 0.1, -0.15}) {
             rig.steersTo(target, "dead CANcoder, to " + target);
+            longest = Math.max(longest, rig.longestLoopSecs);
         }
         assertEquals(ControlModeValue.VelocityVoltageFOC, rig.driveMode(), "and drives");
-        assertEquals(0, rig.steersNothing);
+        // After a stall of the robot's loop it may wait a moment
+        assertTrue(rig.steersNothing == 0 || longest > 0.06, "told nothing " + rig.steersNothing);
+
+        rig.lostLoops = 0;
+        rig.longestLoopSecs = 0.0;
+        for (int i = 0; i < 12; i++) {
+            rig.target = i % 2 == 0 ? 0.1 : -0.12;
+            rig.run(0.15);
+        }
+        assertTrue(
+                rig.lostLoops == 0 || rig.longestLoopSecs > 0.06, "steering hard, lost in " + rig.lostLoops);
+        rig.steersTo(-0.15, "after steering hard");
+
+        // Pushed around by more than a turn: back on the CANcoder the motor counts from another one
+        rig.pushedPerSec = 1.0;
+        rig.run(1.3);
+        rig.pushedPerSec = Double.NaN;
+        rig.steersTo(0.2, "after more than a turn");
+        assertTrue(rig.angle > 0.8, "it really turned: " + rig.angle);
 
         rig.silenceCancoder(false);
         rig.run(1.5);
@@ -419,24 +444,13 @@ class SteerFallbackSimTest {
         rig.steersTo(0.35, "healthy");
         rig.silenceSteerMotor(true);
         rig.pushedPerSec = 0.0;
-        rig.run(0.2);
-        assertFalse(rig.seen.turnSteeringLost, "it still points there, says the CANcoder");
-
-        // It turned fast when it fell silent. That speed must not carry its last angle on.
-        rig.silenceSteerMotor(false);
-        rig.run(0.2);
+        double silentAt = System.nanoTime() / 1e9;
+        rig.longestLoopSecs = 0.0;
+        assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "free, though it still points there");
+        double tookSecs = System.nanoTime() / 1e9 - silentAt;
+        // Long before Module's own check, half a second after Phoenix no longer calls the message OK
+        assertTrue(tookSecs < 0.12 + 2 * rig.longestLoopSecs, "after " + tookSecs);
         rig.pushedPerSec = 2.0;
-        rig.run(0.2);
-        rig.silenceSteerMotor(true);
-        rig.pushedPerSec = 0.0;
-        rig.run(0.2);
-        for (int i = 0; i < 10; i++) {
-            rig.run(0.03);
-            assertFalse(rig.seen.turnSteeringLost, "it stopped where the motor last said, " + i);
-        }
-
-        rig.pushedPerSec = 2.0;
-        assertTrue(rig.run(1.0, () -> rig.seen.turnSteeringLost), "it was pushed away");
         rig.goodSamplesWhileLost = 0;
         rig.run(0.05);
         rig.pushedPerSec = 0.0;
