@@ -376,6 +376,170 @@ class OdometryGuardTest {
         }
     }
 
+    /** Four wheels at 4 m/s, seen by the guard alone; each can stand still in what it reports. */
+    private static final class FourWheels {
+        final OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        final double[] truth = new double[4];
+        final double[] reported = new double[4];
+        final boolean[] answering = {true, true, true, true};
+        double time = 0.0;
+        double sampleSecs = SAMPLE_SECS;
+        double angle = 0.0;
+
+        /** One sample. The wheels in {@code still} repeat their last reading. */
+        void sample(int... still) {
+            time += sampleSecs;
+            SwerveModulePosition[] raw = new SwerveModulePosition[4];
+            for (int i = 0; i < 4; i++) {
+                truth[i] += 4.0 * sampleSecs;
+                int wheel = i;
+                if (Arrays.stream(still).noneMatch(s -> s == wheel)) {
+                    reported[i] = truth[i];
+                }
+                raw[i] = new SwerveModulePosition(reported[i], new Rotation2d(angle));
+            }
+            guard.update(time, answering, raw);
+        }
+
+        void samples(int count, int... still) {
+            for (int i = 0; i < count; i++) {
+                sample(still);
+            }
+        }
+    }
+
+    /**
+     * One wheel repeats its reading while the others go on, then its count starts anew. The step is as
+     * long as the one of a real pause, but the bus did not pause.
+     */
+    @Test
+    void oneWheelThatStandsStillAloneGetsNoRoomToJump() {
+        for (int lone = 0; lone < 4; lone++) {
+            for (int samples = 5; samples <= 14; samples++) {
+                FourWheels wheels = new FourWheels();
+                wheels.samples(50);
+                wheels.samples(9, 0, 1, 2, 3); // a real pause long before must not help
+                wheels.samples(50);
+                wheels.samples(samples, lone);
+                double before = wheels.guard.positions()[lone].distance;
+                wheels.truth[lone] = wheels.reported[lone] + 0.16 - 4.0 * SAMPLE_SECS;
+                wheels.sample();
+                String what = "wheel " + lone + ", " + samples + " samples";
+                assertEquals(Reject.JUMP, wheels.guard.reject(lone), what);
+                double step = wheels.guard.positions()[lone].distance - before;
+                assertEquals(4.0 * SAMPLE_SECS, step, 1e-9, "the others stand in for it, " + what);
+            }
+        }
+    }
+
+    /** Wheels at rest that only steer show as well that the bus is alive. */
+    @Test
+    void aSteeringAngleThatChangesShowsThatTheBusIsAlive() {
+        for (boolean steers : new boolean[] {false, true}) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(50);
+            for (int i = 0; i < 9; i++) {
+                wheels.angle += steers ? 0.01 : 0.0;
+                wheels.sample(0, 1, 2, 3);
+            }
+            wheels.sample();
+            assertEquals(steers ? Reject.JUMP : Reject.NONE, wheels.guard.reject(0));
+        }
+    }
+
+    /** The messages of one device can be a sample apart from those of the others, on both ends. */
+    @Test
+    void aPauseThatIsNotTheSameForAllWheelsStillCounts() {
+        for (int early = 0; early <= 1; early++) {
+            for (int late = 0; late <= 1; late++) {
+                FourWheels wheels = new FourWheels();
+                wheels.samples(50);
+                wheels.samples(early, 2);
+                wheels.samples(8, 0, 1, 2, 3);
+                wheels.samples(late, 2);
+                wheels.samples(3);
+                assertEquals(
+                        wheels.truth[2] - 4.0 * SAMPLE_SECS, // the first sample is only the baseline
+                        wheels.guard.positions()[2].distance,
+                        1e-9,
+                        "early " + early + ", late " + late);
+            }
+        }
+        // On a slower bus the last wheel can be 10 ms behind.
+        FourWheels wheels = new FourWheels();
+        wheels.sampleSecs = 0.01;
+        wheels.samples(50);
+        wheels.samples(3, 0, 1, 2, 3);
+        wheels.sample(2);
+        wheels.sample();
+        assertEquals(wheels.truth[2] - 0.04, wheels.guard.positions()[2].distance, 1e-9);
+    }
+
+    /** What a dead module reports does not hide a pause of the others. */
+    @Test
+    void aDeadModulesReadingsDoNotHideAPause() {
+        FourWheels wheels = new FourWheels();
+        wheels.samples(50);
+        wheels.answering[3] = false;
+        wheels.samples(10);
+        wheels.samples(8, 0, 1, 2); // the dead one reports something else each time
+        wheels.sample();
+        assertEquals(Reject.NONE, wheels.guard.reject(0));
+        double counted = wheels.truth[0] - 4.0 * SAMPLE_SECS;
+        assertEquals(counted, wheels.guard.positions()[0].distance, 1e-9);
+        assertEquals(counted, wheels.guard.positions()[3].distance, 1e-9, "the others stand in");
+    }
+
+    /** Nor does the reading of a module that dies in the middle of the pause, or is no real number. */
+    @Test
+    void aModuleThatDiesDuringAPauseDoesNotHideIt() {
+        for (boolean notANumber : new boolean[] {false, true}) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(50);
+            wheels.samples(4, 0, 1, 2, 3);
+            wheels.reported[3] = notANumber ? Double.NaN : 0.0;
+            wheels.answering[3] = notANumber;
+            wheels.samples(4, 0, 1, 2, 3);
+            wheels.sample(3);
+            assertEquals(Reject.NONE, wheels.guard.reject(0), "not a number " + notANumber);
+        }
+    }
+
+    /** The bus pauses before the speed of a module that just came back is known: nothing is lost. */
+    @Test
+    void aPauseRightAfterOneModuleComesBackLosesNothing() {
+        for (int samples = 1; samples <= 8; samples++) {
+            FourWheels wheels = new FourWheels();
+            wheels.samples(50);
+            wheels.answering[1] = false;
+            wheels.samples(25);
+            wheels.answering[1] = true;
+            wheels.samples(samples);
+            wheels.samples(8, 0, 1, 2, 3);
+            wheels.samples(5);
+            double counted = wheels.truth[1] - 4.0 * SAMPLE_SECS;
+            for (int i = 0; i < 4; i++) {
+                assertEquals(
+                        counted, wheels.guard.positions()[i].distance, 1e-9, i + " after " + samples);
+            }
+        }
+    }
+
+    /**
+     * When all of them just came back nobody knows a speed yet, so that one pause is lost: a known
+     * limit. It is lost once, and no more than it brought.
+     */
+    @Test
+    void aPauseRightAfterAllModulesComeBackIsLostOnce() {
+        FourWheels wheels = new FourWheels();
+        wheels.samples(2);
+        wheels.samples(8, 0, 1, 2, 3);
+        wheels.samples(50);
+        assertEquals(1, wheels.guard.rejectCount(0));
+        double lost = wheels.truth[0] - 4.0 * SAMPLE_SECS - wheels.guard.positions()[0].distance;
+        assertEquals(4.0 * 9 * SAMPLE_SECS, lost, 1e-9);
+    }
+
     /** The first sample sets the starting positions; then the pose starts at the origin. */
     private void start() {
         roll(0.0, 0.02);

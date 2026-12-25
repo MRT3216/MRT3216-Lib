@@ -19,7 +19,7 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * <ul>
  *   <li>its motors were answering this sample and the one before it,
  *   <li>its position is a real number, and
- *   <li>its wheel moved no farther than it could have since the last sample, or, when its reading had
+ *   <li>its wheel moved no farther than it could have since the last sample, or, when all readings had
  *       stood still for a moment, no farther than that from where its speed would have taken it.
  * </ul>
  *
@@ -27,7 +27,13 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * first frame afterwards brings the distance of the whole pause in one step. The step is compared with
  * the speed the wheel had just before, not with the most it could travel in that time. So a wheel at
  * rest may still not jump any farther than in a normal sample, and one that moves only onward. Nor may
- * the step be farther than the fastest wheel gets in the pause.
+ * the step be farther than the fastest wheel gets in the pause. One wheel whose reading stands still
+ * while others change is not a pause of the bus, so its next step gets no such room.
+ *
+ * <p>Known limit: a wheel's speed is known about 20 ms after its first good sample. When the bus pauses
+ * before that, the step is called a jump. For one module that just came back nothing is lost, because
+ * the others stand in for it. If all of them just came back, the distance of that pause is lost (less
+ * than 0.2 m at 4 m/s), on top of the longer outage they came back from.
  *
  * <p>The baseline is always the newest reading, counted or not. A rejected jump is therefore dropped
  * once, and a module that comes back is used again from its second good sample.
@@ -72,6 +78,12 @@ final class OdometryGuard {
      */
     static final double MAX_PAUSE_SECS = 0.06;
 
+    /**
+     * The last message of one device before a pause, or its first one after it, can be a sample away
+     * from those of the others. So its own pause may be this much longer than that of all together.
+     */
+    private static final double MAX_SPREAD_SECS = 0.012;
+
     /** A wheel's speed is measured over at least this long, so timestamp jitter does not matter. */
     private static final double SPEED_WINDOW_SECS = 0.02;
 
@@ -82,6 +94,10 @@ final class OdometryGuard {
     private final boolean[] hasBaseline;
     /** When each module's distance last changed. */
     private final double[] lastMoveTime;
+    /** Since then, the longest time in which no module's reading changed. */
+    private final double[] longestStill;
+    /** When the distance or angle of any module that counts last changed. */
+    private double lastChangeTime = Double.NaN;
     /** Each wheel's speed before its last pause, and where the measurement now running began. */
     private final double[] speed;
     private final double[] speedStartTime;
@@ -104,6 +120,7 @@ final class OdometryGuard {
         lastRaw = new SwerveModulePosition[n];
         hasBaseline = new boolean[n];
         lastMoveTime = new double[n];
+        longestStill = new double[n];
         speed = new double[n];
         speedStartTime = new double[n];
         speedStartDistance = new double[n];
@@ -133,6 +150,7 @@ final class OdometryGuard {
         double maxTravel = maxSpeedMetersPerSec * SPEED_MARGIN * dt + SLACK_METERS;
 
         int n = modules.length;
+        measureStillness(timestamp, answering, raw);
         Translation2d[] moved = new Translation2d[n];
         usedCount = 0;
         for (int i = 0; i < n; i++) {
@@ -140,8 +158,7 @@ final class OdometryGuard {
             Reject reject;
             if (!answering[i]) {
                 reject = Reject.NOT_ANSWERING;
-            } else if (!Double.isFinite(raw[i].distance)
-                    || !Double.isFinite(raw[i].angle.getRadians())) {
+            } else if (!isFinite(raw[i])) {
                 reject = Reject.NOT_FINITE;
             } else if (!hasBaseline[i]) {
                 reject = Reject.NEW_BASELINE;
@@ -185,14 +202,37 @@ final class OdometryGuard {
         }
     }
 
+    private static boolean isFinite(SwerveModulePosition reading) {
+        return Double.isFinite(reading.distance) && Double.isFinite(reading.angle.getRadians());
+    }
+
+    /** Notes for each module how long all readings stood still together. A dead one's don't count. */
+    private void measureStillness(double timestamp, boolean[] answering, SwerveModulePosition[] raw) {
+        boolean changed = false;
+        for (int i = 0; i < modules.length; i++) {
+            changed |=
+                    answering[i]
+                            && isFinite(raw[i])
+                            && (raw[i].distance != lastRaw[i].distance
+                                    || raw[i].angle.getRadians() != lastRaw[i].angle.getRadians());
+        }
+        if (changed) {
+            for (int i = 0; i < modules.length; i++) {
+                longestStill[i] = Math.max(longestStill[i], timestamp - lastChangeTime);
+            }
+            lastChangeTime = timestamp;
+        }
+    }
+
     /**
-     * Whether a step brings the distance of a pause: about as far as the wheel's last speed would have
+     * Whether a step brings the distance of a pause of the whole bus: about as far as the wheel's last speed would have
      * taken it since its reading stood still, and no farther than the fastest wheel gets in that time.
      * Without a pause that is never more than {@code maxTravel}.
      */
     private boolean fitsPause(int module, double timestamp, double travel, double maxTravel) {
         double pause = timestamp - lastMoveTime[module];
         return pause <= MAX_PAUSE_SECS
+                && pause - longestStill[module] <= MAX_SPREAD_SECS
                 && Math.abs(travel - speed[module] * pause) <= maxTravel
                 && Math.abs(travel) <= maxSpeedMetersPerSec * SPEED_MARGIN * pause + SLACK_METERS;
     }
@@ -208,6 +248,7 @@ final class OdometryGuard {
         double measured = timestamp - speedStartTime[module];
         double distance = lastRaw[module].distance;
         lastMoveTime[module] = timestamp;
+        longestStill[module] = 0.0;
         if (!counted) {
             speed[module] = 0.0; // a new count: the step to it is not a speed
         } else if (measured >= SPEED_WINDOW_SECS) {

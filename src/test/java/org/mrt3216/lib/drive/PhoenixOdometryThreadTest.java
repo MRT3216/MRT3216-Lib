@@ -13,6 +13,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.TalonFX;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -135,8 +136,13 @@ class PhoenixOdometryThreadTest {
                                 <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
                     answers++;
                 }
+                // While both are late it counts as a pause of the bus, but only until it is too old
+                double quietAge = faultyPosition.getTimestamp().getLatency();
                 thread.sampleOnce();
-                assertFalse(bothGood.remove(), "a quiet motor counted as answering");
+                boolean pause =
+                        quietAge <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS
+                                && livePosition.getStatus() == StatusCode.CanMessageStale;
+                assertFalse(bothGood.remove() && !pause, "a quiet motor counted as answering");
                 boolean liveWasGood = liveGood.remove();
                 liveSamples += liveWasGood ? 1 : 0;
                 // Its age only grew since the sample, so if it is fresh now, it was then.
@@ -162,40 +168,65 @@ class PhoenixOdometryThreadTest {
     /**
      * The bus pauses: every device is late at once. Phoenix soon calls the readings stale, but they are
      * the last true ones, so they count until they are too old. The distance would be lost otherwise.
+     * One device that is late while another answers gets none of that time.
      */
     @Test
     void aPauseOfTheWholeBusCountsUntilTheReadingsAreTooOld() throws InterruptedException {
         CANBus bus = new CANBus("");
-        try (TalonFX talon = new TalonFX(9, bus)) {
-            StatusSignal<Angle> position = SimulatedMotors.awaitAnswer(talon).getPosition();
-            SimulatedMotors.setRate(position, RATE_HZ);
-            assertTrue(BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, position).isOK());
+        try (TalonFX first = new TalonFX(9, bus);
+                TalonFX second = new TalonFX(10, bus)) {
             PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
             thread.configure(RATE_HZ, true);
-            thread.registerSignal(position);
-            Queue<Boolean> good = thread.makeArrivingQueue(position);
-            int staleButGood = 0;
-            for (int round = 0; round < 10; round++) {
+            List<StatusSignal<Angle>> positions = new ArrayList<>();
+            for (TalonFX talon : List.of(first, second)) {
+                StatusSignal<Angle> position = SimulatedMotors.awaitAnswer(talon).getPosition();
+                SimulatedMotors.setRate(position, RATE_HZ);
+                thread.registerSignal(position);
+                positions.add(position);
+            }
+            Queue<Boolean> good =
+                    thread.makeArrivingQueue(positions.get(0), positions.get(1));
+            int bothStaleButGood = 0;
+            int oneStaleAndBad = 0;
+            for (int round = 0; round < 20; round++) {
                 sampleUntil(thread, good, true);
-                SimulatedMotors.setRate(talon.getPosition(false), 0.0);
+                boolean both = round % 2 == 0;
+                TalonFX alone = round % 4 == 1 ? first : second; // whichever was registered first
+                for (TalonFX talon : both ? List.of(first, second) : List.of(alone)) {
+                    SimulatedMotors.setRate(talon.getPosition(false), 0.0);
+                }
                 double age;
                 do {
-                    double ageBefore = position.getTimestamp().getLatency();
+                    double ageBefore = oldest(positions);
                     thread.sampleOnce();
                     boolean wasGood = good.remove();
-                    age = position.getTimestamp().getLatency(); // only grew since the sample
-                    if (age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
-                        assertTrue(wasGood, position.getStatus() + ", " + age + " s old");
-                        staleButGood += position.getStatus() == StatusCode.CanMessageStale ? 1 : 0;
+                    age = oldest(positions); // only grew since the sample
+                    long stale =
+                            positions.stream()
+                                    .filter(p -> p.getStatus() == StatusCode.CanMessageStale)
+                                    .count();
+                    if (stale == 1) {
+                        assertFalse(wasGood, "one late motor counted, " + age + " s old");
+                        oneStaleAndBad += age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS ? 1 : 0;
+                    } else if (age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                        assertTrue(wasGood, stale + " stale, " + age + " s old");
+                        bothStaleButGood += stale == 2 ? 1 : 0;
                     } else if (ageBefore > PhoenixOdometryThread.MAX_POSITION_AGE_SECS
                             && age > ageBefore) {
                         assertFalse(wasGood, age + " s old");
                     }
                 } while (age < 0.15);
-                SimulatedMotors.setRate(talon.getPosition(false), RATE_HZ);
+                for (TalonFX talon : List.of(first, second)) {
+                    SimulatedMotors.setRate(talon.getPosition(false), RATE_HZ);
+                }
             }
-            assertTrue(staleButGood > 0, "Phoenix never called a recent reading stale");
+            assertTrue(bothStaleButGood > 0, "Phoenix never called a recent reading stale");
+            assertTrue(oneStaleAndBad > 0, "one motor was never late for a moment only");
         }
+    }
+
+    private static double oldest(List<StatusSignal<Angle>> signals) {
+        return signals.stream().mapToDouble(s -> s.getTimestamp().getLatency()).max().orElseThrow();
     }
 
     /** Takes samples until {@code queue} gives {@code wanted}; empties the other queues. */
