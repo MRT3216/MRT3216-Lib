@@ -82,6 +82,12 @@ public class MotorInputs {
      */
     public boolean positionTimed = false;
     /**
+     * Whether the motor takes the shortest way round to a goal (YAMS continuous wrapping), so that it
+     * can stop a whole number of rotations away from it: the same angle. {@link #positionRotations} is
+     * not wrapped.
+     */
+    public boolean continuousWrap = false;
+    /**
      * Whether the position is that of an encoder outside the motor (CANcoder, CANdi). It can fail and
      * go on sending an old position, so nothing may home or go to a position on it.
      */

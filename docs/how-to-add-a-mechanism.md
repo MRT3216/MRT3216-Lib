@@ -61,6 +61,10 @@ fault. The longest time from the last real position to the fault is the number t
 change is then its own pull request. Until then use the motor's own sensor, with
 `withUseExternalFeedbackEncoder(false)`.
 
+**Continuous wrapping (YAMS) is only for a mechanism that can turn round and round.** With it on, the motor
+takes the short way to a goal. A mechanism with limited travel, such as a turret with a cable, can then
+be sent into its limit, and the go-to command never ends. Leave it off there.
+
 **A loaded mechanism (arm, elevator, wrist, anything gravity or a spring acts on) is not covered.**
 Zero output clears the command; it does not hold the load. A loaded arm or elevator can fall or
 drift when it is stopped or disabled, and nothing here tests that. Before you use this pattern on
