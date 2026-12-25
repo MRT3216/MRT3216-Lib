@@ -277,6 +277,17 @@ class MechanismIOYamsTest {
         }
     }
 
+    /** An old one is back at the very moment of the reset, and the rest follow it once more. */
+    @Test
+    void oldPositionsPlayedBackFromTheResetOnDoNotHome() {
+        try (ScriptedTimes motor = new ScriptedTimes(47)) {
+            motor.see(5.0, 5.01, 5.02, 5.03, 5.04, 5.05, 5.06);
+            motor.time = 5.0;
+            motor.mechanism.setHome(0.0);
+            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04, 5.05, 5.06));
+        }
+    }
+
     /** Old and missing ones in between neither count nor start it over. */
     @Test
     void newPositionsCountAroundOldOnes() {
@@ -336,6 +347,7 @@ class MechanismIOYamsTest {
                 assertTrue(motor.homesOn(0.15));
 
                 // Only for the first homing after a reboot: from then on nothing goes back.
+                motor.time = 0.09; // an old one is back at the very moment of the reset
                 motor.mechanism.setHome(0.0);
                 assertFalse(motor.homesOn(0.10, 0.11, 0.12, 0.13, 0.14, 0.15));
             }
