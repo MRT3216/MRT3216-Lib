@@ -284,16 +284,26 @@ class OdometryGuardTest {
         assertEquals(before + 3.0 * 0.060, wheel.counted(), 1e-9);
     }
 
-    /** The jump itself, right before a pause, is not a speed that makes room for another one. */
+    /**
+     * The jump itself, right before a pause, is not a speed that makes room for another one, nor is the
+     * speed from before it. At each point of the speed measurement.
+     */
     @Test
     void aJumpBeforeAPauseIsNoSpeed() {
-        OneWheel wheel = new OneWheel();
-        wheel.read(0.0, 0.0);
-        wheel.roll(3.0, 0.2);
-        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters - 0.2));
-        wheel.meters -= 0.2;
-        wheel.pause(0.0, 0.032);
-        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters - 0.25));
+        for (int samples = 50; samples < 57; samples++) {
+            for (double next : new double[] {-0.25, 0.2}) {
+                OneWheel wheel = new OneWheel();
+                wheel.read(0.0, 0.0);
+                wheel.roll(3.0, samples * SAMPLE_SECS);
+                assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters - 0.2));
+                wheel.meters -= 0.2;
+                wheel.pause(0.0, 0.032);
+                assertEquals(
+                        Reject.JUMP,
+                        wheel.read(SAMPLE_SECS, wheel.meters + next),
+                        next + " m, " + samples + " samples");
+            }
+        }
     }
 
     /** With no pause, or one lost frame, the limit is what it always was, however fast the wheel is. */
