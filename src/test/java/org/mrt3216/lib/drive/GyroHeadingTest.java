@@ -6,7 +6,9 @@ package org.mrt3216.lib.drive;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.wpilib.math.geometry.Rotation2d;
 
@@ -462,7 +464,7 @@ class GyroHeadingTest {
     /** After its report it goes on with its old yaw, and only then counts from zero. */
     @Test
     void anOldYawAfterTheReportDoesNotLetTheNewZeroIn() {
-        for (int oldLoops : new int[] {1, 2, 23, 24}) {
+        for (int oldLoops : new int[] {1, 2, 23, 24, 25, 26, 27, 50, 100, 1000}) {
             heading = new GyroHeading();
             loop(90.0, 0.0);
             onlyOldYaw(0.0, true);
@@ -477,7 +479,127 @@ class GyroHeadingTest {
         }
     }
 
-    /** That only lasts half a second: the wheels' slip in a later outage is put right again. */
+    /**
+     * A reported reboot in every order: four stretches in which the gyro sends its yaw or is gone, each
+     * from one loop to over a second, the new zero at the start of any of them, its report at the start
+     * of any, and the driver resetting the heading at the start of any or never. The wheels are right,
+     * so the heading must be the robot's in every loop. It never
+     * faces near its zero, as a small jump does not show. Left out is only the report that comes over half
+     * a second after the new zero.
+     */
+    @Test
+    void noOrderOfAReportedRebootMovesTheHeading() {
+        int[] lengths = {1, 25, 26, 60};
+        int stretches = 4;
+        int runs = 0;
+        for (double turnPerLoop : new double[] {0.0, 0.5}) {
+            for (int lengthCode = 0; lengthCode < Math.pow(lengths.length, stretches); lengthCode++) {
+                for (int goneBits = 0; goneBits < 1 << stretches; goneBits++) {
+                    for (int zeroAt = 0; zeroAt < stretches; zeroAt++) {
+                        for (int reportAt = 0; reportAt < stretches; reportAt++) {
+                            for (int resetAt = 0; resetAt <= stretches; resetAt++) {
+                                int[] loops = new int[stretches + 1];
+                                for (int i = 0, code = lengthCode; i < stretches; i++) {
+                                    loops[i] = lengths[code % lengths.length];
+                                    code /= lengths.length;
+                                }
+                                loops[stretches] = 40; // and then it answers
+                                if (play(loops, goneBits, zeroAt, reportAt, resetAt, turnPerLoop)) {
+                                    runs++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(runs > 500_000, "only " + runs);
+    }
+
+    /** Returns false for a report that comes too late to be covered. */
+    private static boolean play(
+            int[] loops, int goneBits, int zeroAt, int reportAt, int resetAt, double turnPerLoop) {
+        int newYawLoops = 0;
+        for (int i = zeroAt; i < reportAt; i++) {
+            newYawLoops = (goneBits >> i & 1) == 1 ? 0 : newYawLoops + loops[i];
+            if (newYawLoops > GyroHeading.LATE_REPORT_LOOPS) {
+                return false;
+            }
+        }
+        GyroHeading gyro = new GyroHeading();
+        double truth = 90.0;
+        double zero = 0.0;
+        gyro.startLoop(true, false);
+        gyro.sample(Rotation2d.fromDegrees(truth), 0.0);
+        for (int i = 0; i < loops.length; i++) {
+            boolean gone = (goneBits >> i & 1) == 1;
+            if (i == zeroAt) {
+                zero = truth;
+            }
+            if (i == resetAt) {
+                gyro.headingReset();
+            }
+            for (int loop = 0; loop < loops[i]; loop++) {
+                truth += turnPerLoop;
+                gyro.startLoop(!gone, i == reportAt && loop == 0);
+                gyro.sample(
+                        gone ? null : Rotation2d.fromDegrees(truth - zero), Math.toRadians(turnPerLoop));
+                double off = gyro.heading().minus(Rotation2d.fromDegrees(truth)).getDegrees();
+                if (Math.abs(off) > 1e-6) {
+                    fail(
+                            off + " degrees off in loop " + loop + " of stretch " + i + ": loops "
+                                    + Arrays.toString(loops) + ", gone " + Integer.toBinaryString(goneBits)
+                                    + ", zero " + zeroAt + ", report " + reportAt + ", reset " + resetAt
+                                    + ", turning " + turnPerLoop);
+                }
+            }
+        }
+        return true;
+    }
+
+    /** The new zero is in, before the report or after it: later outages are nothing special. */
+    @Test
+    void onceTheNewZeroIsInItsOwnHeadingCountsAfterAnOutage() {
+        for (int facing : new int[] {90, -90}) {
+            for (int reportLoop = 0; reportLoop <= 55; reportLoop++) { // the new zero: loop 30
+                heading = new GyroHeading();
+                loop(facing, 0.0);
+                for (int i = 0; i < 90; i++) {
+                    loop(i < 30 ? facing : 0.0, 0.0, i == reportLoop);
+                    assertHeading(facing);
+                }
+                gone(15.0);
+                for (int i = 0; i < 25; i++) {
+                    loop(20.0, 0.0);
+                    assertHeading(facing + 15.0);
+                }
+                loop(20.0, 0.0);
+                assertHeading(facing + 20.0);
+            }
+        }
+    }
+
+    /**
+     * Slip in the outage of the reboot can look like the new zero. A jump long after it is still taken
+     * for one, also when the driver reset the heading meanwhile.
+     */
+    @Test
+    void slipInTheOutageIsNotTakenForTheNewZero() {
+        loop(90.0, 0.0);
+        heading.startLoop(false, true);
+        heading.sample(null, Math.toRadians(20.0));
+        for (int i = 0; i < 60; i++) {
+            loop(90.0, 0.0); // it did not really turn
+            assertHeading(110.0);
+        }
+        heading.headingReset();
+        for (int i = 0; i < 60; i++) {
+            loop(0.0, 0.0);
+            assertHeading(110.0);
+        }
+    }
+
+    /** Not for good, once the new zero is in: the wheels' slip in a later outage is put right again. */
     @Test
     void longAfterAReportItsOwnHeadingCountsAfterAnOutage() {
         loop(90.0, 0.0);
