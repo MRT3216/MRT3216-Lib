@@ -3,6 +3,8 @@
 
 package org.mrt3216.lib.auto;
 
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
@@ -13,6 +15,7 @@ import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.vision.HeadingSource;
 import org.mrt3216.lib.vision.Vision;
 import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
@@ -28,6 +31,9 @@ import org.wpilib.util.Alert;
  * from the cameras or the driver, and is never made once the robot has been enabled. The driver's button
  * sets a heading for the alliance of that moment, so if that turns out to be another one, it no longer counts.
  *
+ * <p>{@link #autoFrom} makes an auto that begins where the robot really stands. A robot that does not use it
+ * has its autos put the pose at their start, wherever it stands.
+ *
  * <p>Call {@link #periodic} every loop, from the robot's own {@code periodic()}. It reads only what is
  * logged, so a replay does the same. Logged and shown on the dashboard: {@code Dashboard/Start/Color}, {@code
  * Dashboard/Start/Message} and {@code Dashboard/Heading/Source}.
@@ -35,6 +41,9 @@ import org.wpilib.util.Alert;
 public final class StartPosition {
     /** A picture may be this old: people walk through the view of the cameras. */
     static final double SEEN_SECS = 2.0;
+
+    /** Longest an auto may take to get to its start: a meter and half a turn take less. */
+    static final double TO_START_SECS = 3.0;
 
     /** Static because an alert name can be used once per program, and tests build several of these. */
     private static final Alert NOT_READY_ALERT = new Alert("Start/NotReady", "", Alert.Level.HIGH);
@@ -45,6 +54,13 @@ public final class StartPosition {
     private final SwerveDrive drive;
     private final Vision vision;
     private final Supplier<Command> chosenAuto;
+    private final Map<Command, Command> autosFromHere = new IdentityHashMap<>();
+    /** Whether an auto of {@link #autoFrom} ran and nobody has driven since: then nobody moved the robot. */
+    private boolean autoRan = false;
+    /** Where the auto that runs starts, for our alliance. */
+    private Pose2d autoStart = Pose2d.ZERO;
+    /** Why the auto stands still, while it does. */
+    private Optional<String> standsStill = Optional.empty();
     private StartLight light = new StartLight(StartLight.Color.RED, "");
     private boolean wasEnabled = false;
     private Optional<Basis> guessedFrom = Optional.empty();
@@ -64,15 +80,88 @@ public final class StartPosition {
         headingSetCount = drive.headingSetCount();
     }
 
+    /**
+     * The auto for {@code getAutonomousCommand()}: this one, begun from where the robot really stands. It drives
+     * straight to the start of its path and then follows it. If the robot is more than {@link
+     * StartLight#MAX_FROM_START_METERS} from there, or the alliance is not known, it stands still.
+     *
+     * <p>Only when nothing says where the robot is, it is taken to stand at the start of the auto: before the
+     * first auto after a boot or teleop, without a heading from the cameras. After an auto that was cut off it
+     * is known, because nobody has driven since. So the auto does not put the pose back to its start then.
+     *
+     * <p>Other code must not schedule {@code auto} itself any more. An auto without a starting pose begins
+     * wherever the robot is, and sets the pose if it says so.
+     *
+     * @param auto the chosen auto; null and the chooser's "None" come back as they are
+     * @param toStart gains and limits for the way to the start
+     * @return the same command each time for the same auto
+     */
+    public Command autoFrom(Command auto, DriveToPose.Config toStart) {
+        return AutoSetup.isAuto(auto) ? autosFromHere.computeIfAbsent(auto, a -> fromHere(a, toStart)) : auto;
+    }
+
+    private Command fromHere(Command auto, DriveToPose.Config config) {
+        boolean hasStart = AutoSetup.blueStart(auto).isPresent();
+        Command run =
+                hasStart
+                        ? new DriveToPose(drive, () -> autoStart, config, true)
+                                .withTimeout(TO_START_SECS)
+                                .andThen(auto)
+                        : auto;
+        return Commands.either(run, Commands.run(drive::stop, drive), () -> begin(auto))
+                .finallyDo(
+                        () -> {
+                            AutoSetup.keepPose(false);
+                            standsStill = Optional.empty();
+                        })
+                .withName(auto.getName());
+    }
+
+    /** Settles where the robot is. Returns whether the auto may run. */
+    private boolean begin(Command auto) {
+        Optional<Alliance> alliance = MatchState.getAlliance();
+        Optional<Pose2d> start = startOf(auto, alliance);
+        if (alliance.isEmpty()) {
+            standsStill = Optional.of("NO ALLIANCE");
+        } else if (start.isPresent()) {
+            autoStart = start.get();
+            if (!knowsWhereItIs(autoStart)) {
+                drive.setPose(autoStart);
+            } else if (StartLight.isTooFar(drive.getPose(), autoStart)) {
+                standsStill = Optional.of(StartLight.tooFar(drive.getPose(), autoStart));
+            }
+            AutoSetup.keepPose(true);
+        }
+        autoRan |= standsStill.isEmpty();
+        return standsStill.isEmpty();
+    }
+
+    /**
+     * Whether the pose is where the robot stands, and not only where it once was. Cameras that see nothing now
+     * may have seen it before it was carried here; then it is somewhere else than at the start.
+     */
+    private boolean knowsWhereItIs(Pose2d start) {
+        return autoRan
+                || (drive.headingSource() == HeadingSource.CAMERAS
+                        && (vision.recentPose(SEEN_SECS).isPresent()
+                                || !StartLight.isTooFar(drive.getPose(), start)));
+    }
+
+    private static Optional<Pose2d> startOf(Command auto, Optional<Alliance> alliance) {
+        return alliance.flatMap(
+                ours ->
+                        AutoSetup.blueStart(auto)
+                                .map(blue -> AllianceFlipUtil.apply(blue, ours == Alliance.RED)));
+    }
+
     /** Call every loop, after the commands ran. */
     public void periodic() {
         Command auto = chosenAuto.get();
         Optional<Alliance> alliance = MatchState.getAlliance();
-        Optional<Pose2d> start =
-                alliance.flatMap(
-                        ours ->
-                                AutoSetup.blueStart(auto)
-                                        .map(blue -> AllianceFlipUtil.apply(blue, ours == Alliance.RED)));
+        Optional<Pose2d> start = startOf(auto, alliance);
+        if (RobotState.isEnabled() && !RobotState.isAutonomous()) {
+            autoRan = false;
+        }
         if (drive.headingSetCount() != headingSetCount) {
             headingSetCount = drive.headingSetCount();
             setFor = alliance.orElse(Alliance.BLUE); // as AllianceFlipUtil takes a missing one
@@ -91,17 +180,25 @@ public final class StartPosition {
                                     AutoSetup.isAuto(auto),
                                     start,
                                     drive.headingSource(),
-                                    vision.recentPose(SEEN_SECS),
+                                    autoRan
+                                            ? Optional.of(drive.getPose())
+                                            : vision.recentPose(SEEN_SECS),
                                     vision.camerasDisagree(),
+                                    autoRan,
                                     vision.driverHeadingLooksWrong()));
             Logger.recordOutput("Dashboard/Start/Color", light.color());
             Logger.recordOutput("Dashboard/Start/Message", light.message());
         }
         boolean notReady =
-                RobotState.isDisabled()
-                        && RobotState.isDSAttached()
-                        && light.color() == StartLight.Color.RED;
-        NOT_READY_ALERT.setText("Auto is not ready: " + light.message());
+                standsStill.isPresent()
+                        || (RobotState.isDisabled()
+                                && RobotState.isDSAttached()
+                                && light.color() == StartLight.Color.RED);
+        NOT_READY_ALERT.setText(
+                standsStill
+                        .map(why -> "Auto stands still: " + why)
+                        .orElse("Auto is not ready: " + light.message()));
+        Logger.recordOutput("Dashboard/Start/StandsStill", standsStill.orElse(""));
         NOT_READY_ALERT.set(notReady);
         MatchSummary.shared().recordAlert("Start/NotReady", notReady);
     }

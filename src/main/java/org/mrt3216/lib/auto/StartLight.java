@@ -37,6 +37,8 @@ record StartLight(Color color, String message) {
      * @param source where the heading comes from
      * @param seen where the cameras see the robot now, if they do
      * @param camerasDisagree whether two cameras say different headings
+     * @param autoRan whether an auto was cut off and nobody has driven since: {@code seen} is then where that
+     *     left the robot, and the next auto goes by it
      * @param driverHeadingLooksWrong whether the cameras say another heading than the driver's button set
      */
     record Known(
@@ -47,13 +49,15 @@ record StartLight(Color color, String message) {
             HeadingSource source,
             Optional<Pose2d> seen,
             boolean camerasDisagree,
+            boolean autoRan,
             boolean driverHeadingLooksWrong) {}
 
     static StartLight of(Known known) {
         if (known.alliance().isEmpty()) {
             return new StartLight(Color.RED, "NO ALLIANCE");
         }
-        boolean checked = known.source() == HeadingSource.CAMERAS && known.seen().isPresent();
+        boolean checked =
+                (known.source() == HeadingSource.CAMERAS || known.autoRan()) && known.seen().isPresent();
         if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
         }
@@ -65,22 +69,28 @@ record StartLight(Color color, String message) {
             // In practice that is often on purpose.
             return new StartLight(known.onField() ? Color.RED : Color.YELLOW, "NO AUTO CHOSEN");
         }
+        if (checked
+                && known.start().isPresent()
+                && isTooFar(known.seen().get(), known.start().get())) {
+            return new StartLight(Color.RED, tooFar(known.seen().get(), known.start().get()));
+        }
         if (known.camerasDisagree()) {
             return new StartLight(Color.YELLOW, "CAMERAS DISAGREE");
         }
         if (!checked) {
             return new StartLight(Color.YELLOW, "NO TAG SEEN");
         }
-        if (known.start().isPresent()) {
-            double meters =
-                    known.start().get().getTranslation().getDistance(known.seen().get().getTranslation());
-            // Written so that a distance that is not a real number is too far.
-            if (!(meters <= MAX_FROM_START_METERS)) {
-                return new StartLight(
-                        Color.RED, String.format(Locale.ROOT, "%.1f M FROM START", meters));
-            }
-        }
         return new StartLight(Color.GREEN, "READY");
+    }
+
+    static boolean isTooFar(Pose2d robot, Pose2d start) {
+        // Written so that a distance that is not a real number is too far.
+        return !(robot.getTranslation().getDistance(start.getTranslation()) <= MAX_FROM_START_METERS);
+    }
+
+    static String tooFar(Pose2d robot, Pose2d start) {
+        double meters = robot.getTranslation().getDistance(start.getTranslation());
+        return String.format(Locale.ROOT, "%.1f M FROM START", meters);
     }
 
     private static boolean atOtherEnd(Pose2d seen, Alliance alliance) {

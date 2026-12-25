@@ -50,7 +50,20 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there. Green: the cameras see
 the robot within 1 m of its start. Yellow: nobody has checked (`NO TAG SEEN`). Red: no alliance, no auto chosen on a
 field, too far from the start, at the other end of the field, or `HEADING BUTTON OFF`: the cameras see another heading
-than the button set. Place the robot facing away from our drivers and press it again. Nothing of this changes what an auto does.
+than the button set. Place the robot facing away from our drivers and press it again. Nothing of this changes what an auto does,
+unless the robot returns `startPosition.autoFrom(chooser.get(), DriveToPose.Config.defaults())` from
+`getAutonomousCommand()`. Such an auto begins where the robot really stands:
+
+- It drives straight to the start of its path, for 3 seconds at most and around nothing, and then follows the path.
+  It does not set the pose, also when the auto says "reset odometry".
+- More than 1 m from its start, or without an alliance, it stands still. `Dashboard/Start/StandsStill` and the alert
+  say why.
+- Without a heading from the cameras it takes the robot to stand at its start, as an auto does without this. A robot
+  that was placed wrong then drives wrong; the light was yellow.
+- After an auto that was cut off, the robot goes by where that left it, whatever the field or the cameras say: over
+  1 m from its start it stands still. Nobody has moved it in a match. In practice without tags in view, put it back
+  and enable teleop once, or restart the code; else it stands still.
+- Don't schedule the chooser's command itself any more: the scheduler throws.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

@@ -26,6 +26,7 @@ class StartLightTest {
     private boolean onField = true;
     private boolean autoChosen = true;
     private boolean disagree = false;
+    private boolean autoRan = false;
     private boolean buttonOff = false;
 
     private static Pose2d at(double x, double y) {
@@ -42,7 +43,7 @@ class StartLightTest {
                 new StartLight(color, message),
                 StartLight.of(
                         new StartLight.Known(
-                                alliance, onField, autoChosen, start, source, seen, disagree, buttonOff)));
+                                alliance, onField, autoChosen, start, source, seen, disagree, autoRan, buttonOff)));
     }
 
     @Test
@@ -78,6 +79,18 @@ class StartLightTest {
         assertLight(Color.YELLOW, "NO TAG SEEN");
         disagree = true;
         assertLight(Color.YELLOW, "CAMERAS DISAGREE");
+    }
+
+    /** The next auto goes by where the last one left it, whatever set the heading. */
+    @Test
+    void afterACutOffAutoTheDistanceCounts() {
+        source = HeadingSource.AUTO;
+        autoRan = true;
+        assertLight(Color.GREEN, "READY");
+        disagree = true;
+        assertLight(Color.YELLOW, "CAMERAS DISAGREE");
+        seen = Optional.of(at(3.5, 3.0));
+        assertLight(Color.RED, "1.5 M FROM START");
     }
 
     /** Teleop drives by that heading too, so it does not wait for an auto. */

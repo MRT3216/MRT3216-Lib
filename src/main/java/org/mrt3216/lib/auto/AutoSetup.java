@@ -26,6 +26,8 @@ import org.wpilib.tunable.Selectable;
 /** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
 public final class AutoSetup {
     private static Command noAuto;
+    /** Whether {@link StartPosition#autoFrom} settled where the robot is, so that its auto must not. */
+    private static boolean keepsPose = false;
 
     private AutoSetup() {}
 
@@ -41,7 +43,11 @@ public final class AutoSetup {
         SwerveConfig config = drive.getConfig();
         AutoBuilder.configure(
                 drive::getPose,
-                drive::setPose,
+                pose -> {
+                    if (!keepsPose) {
+                        drive.setPose(pose);
+                    }
+                },
                 drive::getChassisVelocities,
                 drive::runVelocity,
                 new PPHolonomicDriveController(
@@ -91,6 +97,11 @@ public final class AutoSetup {
         Selectable<Command> chooser = AutoBuilder.buildAutoChooser();
         noAuto = chooser.getSelected(); // PathPlanner's default is "None"
         return new LoggedNetworkChooser<>(key, chooser);
+    }
+
+    /** Whether an auto that resets the odometry at its start is not to. */
+    static void keepPose(boolean keep) {
+        keepsPose = keep;
     }
 
     /** Whether this is a real auto: not missing, and not the "None" of {@link #buildAutoChooser}. */
