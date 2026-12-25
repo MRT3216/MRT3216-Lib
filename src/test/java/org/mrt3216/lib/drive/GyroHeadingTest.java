@@ -258,7 +258,11 @@ class GyroHeadingTest {
         }
         loop(Double.NaN, 1.0);
         assertHeading(46.0);
-        loop(51.0, 1.0);
+        for (int i = 0; i < 25; i++) {
+            loop(51.0, i == 0 ? 1.0 : 0.0);
+            assertHeading(47.0); // an outage of its own, so the half second starts over
+        }
+        loop(51.0, 0.0);
         assertHeading(51.0);
     }
 
@@ -434,6 +438,26 @@ class GyroHeadingTest {
         }
     }
 
+    /** Whatever the gap looks like, a reset in it counts, and slip from before it never comes back. */
+    @Test
+    void aHeadingResetInAnyKindOfGapIsNotUndone() {
+        for (Look gap : new Look[] {Look.GONE, Look.ONLY_OLD, Look.UNUSABLE, Look.NO_SAMPLES}) {
+            for (boolean available : new boolean[] {true, false}) {
+                heading = new GyroHeading();
+                loop(30.0, 0.0);
+                heading.startLoop(available && gap != Look.GONE, false);
+                if (gap != Look.NO_SAMPLES) {
+                    heading.sample(gap == Look.UNUSABLE ? new Rotation2d(Double.NaN) : null, 0.0);
+                }
+                heading.headingReset();
+                for (int i = 0; i < 40; i++) {
+                    loop(35.0, 0.0); // the wheels slipped
+                    assertHeading(30.0);
+                }
+            }
+        }
+    }
+
     @Test
     void aLateReportAfterAHeadingResetDoesNotMoveIt() {
         loop(90.0, 0.0);
@@ -557,7 +581,10 @@ class GyroHeadingTest {
         return true;
     }
 
-    /** The new zero is in, before the report or after it: later outages are nothing special. */
+    /**
+     * The new zero is in, with the report or after it: later outages are nothing special. One before the
+     * report could have been a hit, so another is waited for and the wheels count in later outages.
+     */
     @Test
     void onceTheNewZeroIsInItsOwnHeadingCountsAfterAnOutage() {
         for (int facing : new int[] {90, -90}) {
@@ -574,7 +601,7 @@ class GyroHeadingTest {
                     assertHeading(facing + 15.0);
                 }
                 loop(20.0, 0.0);
-                assertHeading(facing + 20.0);
+                assertHeading(facing + (reportLoop <= 30 ? 20.0 : 15.0));
             }
         }
     }
@@ -828,21 +855,70 @@ class GyroHeadingTest {
         }
     }
 
-    /** The new zero, a short outage, and then the report: nothing more is to come. */
+    /** A hit that ends near zero just before a report is not the new zero, which is still to come. */
     @Test
-    void aZeroBeforeASecondOutageIsStillTheOneReportedAfterIt() {
-        loop(90.0, 0.0);
-        loop(0.0, 0.0);
-        gone(0.0);
-        loop(0.0, 0.0);
-        for (int i = 0; i < 30; i++) {
-            loop(0.0, 0.0, i == 0);
+    void aHitNearZeroBeforeTheReportIsNotTheNewZero() {
+        for (int before = 1; before <= GyroHeading.LATE_REPORT_LOOPS; before++) {
+            heading = new GyroHeading();
+            loop(90.0, 0.0);
+            for (int i = 0; i < before; i++) {
+                loop(5.0, 0.0);
+            }
+            for (int i = 0; i < 45; i++) {
+                loop(5.0 + 2 * i, i == 0 ? 0.0 : 2.0, i == 0); // the old yaw, turning to 93
+            }
+            for (int i = 0; i < 60; i++) {
+                loop(0.0, 0.0);
+                assertHeading(178.0);
+            }
         }
-        gone(15.0);
-        for (int i = 0; i < 26; i++) {
-            loop(20.0, 0.0);
+    }
+
+    /**
+     * The new zero comes in a gap long after the report. Whatever the gap looked like, and however far
+     * it turns the yaw, the heading is exactly the robot's in every loop from the return on.
+     */
+    @Test
+    void theNewZeroInAGapNeverShowsHoweverSmallItsJump() {
+        for (Look gap : Look.values()) {
+            if (gap == Look.YAW) {
+                continue;
+            }
+            for (double facing : new double[] {1.0, 5.0, 9.0, 11.0, 90.0, -1.0, -5.0, -9.0, -11.0, -90.0}) {
+                for (int gapLoops : new int[] {1, 2, 40}) {
+                    for (double turn : new double[] {0.0, 0.1}) {
+                        zeroInAGap(gap, facing, gapLoops, turn);
+                    }
+                }
+            }
         }
-        assertHeading(110.0);
+    }
+
+    private static void zeroInAGap(Look gap, double facing, int gapLoops, double turn) {
+        GyroHeading gyro = new GyroHeading();
+        gyro.startLoop(true, false);
+        gyro.sample(Rotation2d.fromDegrees(facing), 0.0);
+        double truth = facing;
+        double wheels = 0.0;
+        for (int loop = 0; loop < 40 + gapLoops + 40; loop++) {
+            boolean inGap = loop >= 40 && loop < 40 + gapLoops;
+            truth += turn;
+            wheels += turn;
+            gyro.startLoop(!inGap || gap != Look.GONE, loop == 0);
+            if (inGap && gap == Look.NO_SAMPLES) {
+                continue;
+            }
+            Rotation2d yaw = Rotation2d.fromDegrees(loop < 40 ? truth : truth - facing - 40 * turn);
+            Rotation2d bad = gap == Look.UNUSABLE ? new Rotation2d(Double.NaN) : null;
+            gyro.sample(inGap ? bad : yaw, Math.toRadians(wheels));
+            gyro.sample(inGap && gap != Look.OLD_THEN_GOOD ? bad : yaw, 0.0);
+            wheels = 0.0;
+            assertEquals(
+                    truth,
+                    gyro.heading().getDegrees(),
+                    EPS,
+                    gap + ", facing " + facing + ", " + gapLoops + " loops, turn " + turn + ", loop " + loop);
+        }
     }
 
     /** Only a yaw near zero is the new zero that a report announced. */
@@ -919,6 +995,11 @@ class GyroHeadingTest {
             fresh.sample(null, Math.toRadians(-3.0));
             assertEquals(29.0, fresh.heading().getDegrees(), EPS);
             fresh.sample(Rotation2d.fromDegrees(31.0), 0.0);
+            assertEquals(29.0, fresh.heading().getDegrees(), EPS);
+            for (int i = 0; i < 25; i++) {
+                fresh.startLoop(true, false);
+                fresh.sample(Rotation2d.fromDegrees(31.0), 0.0);
+            }
             assertEquals(31.0, fresh.heading().getDegrees(), EPS);
         }
     }
