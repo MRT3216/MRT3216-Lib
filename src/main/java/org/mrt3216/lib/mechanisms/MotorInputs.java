@@ -76,6 +76,11 @@ public class MotorInputs {
      * says nothing about the motor.
      */
     public boolean positionTimed = false;
+    /**
+     * True when the motor controller is set up to use Phoenix Pro (FOC, a fused CANcoder) and says that
+     * it has no license. False when it has one, has not answered yet, or the IO cannot tell.
+     */
+    public boolean proLicenseMissing = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.
