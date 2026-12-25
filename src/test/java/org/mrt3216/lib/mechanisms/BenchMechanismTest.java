@@ -1257,7 +1257,7 @@ class BenchMechanismTest {
             goTo.initialize();
             goTo.execute();
             assertFalse(goTo.isFinished(), "in the loop of the goal");
-            boolean[] fresh = {false, false, true, false, false, true};
+            boolean[] fresh = {false, false, true, false, false, true}; // two in a row are not needed
             for (int i = 0; i < fresh.length; i++) {
                 io.fresh = fresh[i];
                 loop(mechanism, goTo);
@@ -1265,6 +1265,25 @@ class BenchMechanismTest {
                 assertEquals(i == 5, mechanism.atSetpoint(), "loop " + i);
             }
             goTo.end(false);
+        }
+    }
+
+    /** The motor goes quiet after it arrived, while it still counts as connected. */
+    @Test
+    void aReachedGoalStopsCountingAfterThreeLoopsWithoutANewPosition() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+        for (int time = 0; time < 2; time++) { // one that comes back counts again at once
+            mechanism.periodic();
+            assertTrue(mechanism.atSetpoint());
+            io.fresh = false;
+            for (int i = 1; i <= 10; i++) {
+                mechanism.periodic();
+                assertEquals(i < 3, mechanism.atSetpoint(), "loop " + i);
+                assertEquals(2.0, mechanism.getGoalRotations(), "still held");
+            }
+            io.fresh = true;
         }
     }
 

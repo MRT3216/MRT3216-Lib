@@ -40,6 +40,9 @@ public class MechanismIOYams implements MechanismIO {
     /** The time of the newest position so far; only a later one is new. Never goes back. */
     private double newestPositionTime = Double.NaN;
 
+    /** Whether the times can be known: for a TalonFX always, else from the first one on. */
+    private boolean positionTimed;
+
     /**
      * For a TalonFX, the motor's connection, reboots and position resets are read too. For any other
      * motor controller they are not known: it always counts as connected and never as rebooted, and
@@ -58,7 +61,8 @@ public class MechanismIOYams implements MechanismIO {
                 () -> talon.map(TalonFX::hasResetOccurred).orElse(false),
                 // YAMS makes the TalonFX count in mechanism rotations, so they need no conversion.
                 rotations -> talon.map(motor -> tookIt(motor.setPosition(rotations))).orElse(false),
-                talon.map(MechanismIOYams::positionTime).orElse(() -> Double.NaN));
+                talon.map(MechanismIOYams::positionTime).orElse(() -> Double.NaN),
+                talon.isPresent());
     }
 
     /**
@@ -79,12 +83,23 @@ public class MechanismIOYams implements MechanismIO {
             BooleanSupplier resetOccurred,
             DoublePredicate writePosition,
             DoubleSupplier positionTime) {
+        this(mechanism, connected, resetOccurred, writePosition, positionTime, false);
+    }
+
+    MechanismIOYams(
+            SmartMechanism mechanism,
+            BooleanSupplier connected,
+            BooleanSupplier resetOccurred,
+            DoublePredicate writePosition,
+            DoubleSupplier positionTime,
+            boolean positionTimed) {
         this.mechanism = mechanism;
         this.motor = mechanism.getMotorController();
         this.connected = connected;
         this.resetOccurred = resetOccurred;
         this.writePosition = writePosition;
         this.positionTime = positionTime;
+        this.positionTimed = positionTimed;
     }
 
     /** Phoenix waits for the motor's answer; no answer in time is an error too. */
@@ -131,7 +146,8 @@ public class MechanismIOYams implements MechanismIO {
         inputs.confirmedResetRotations = confirmedResetRotations;
         // Read before the position itself, which is then at least this new.
         inputs.positionFresh = sawNewPosition();
-        inputs.positionTimed = !Double.isNaN(newestPositionTime);
+        positionTimed |= !Double.isNaN(newestPositionTime);
+        inputs.positionTimed = positionTimed;
         MotorInputs.update(inputs, motor, reset);
         inputs.connected = connected.getAsBoolean();
     }
@@ -164,6 +180,11 @@ public class MechanismIOYams implements MechanismIO {
     @Override
     public void resetPosition(double rotations) {
         confirmedResetRotations = Double.NaN;
+        if (!resetBaselineTaken) {
+            // Homed before the first loop: a reboot from here on must not pass as the boot itself.
+            resetOccurred.getAsBoolean();
+            resetBaselineTaken = true;
+        }
         // YAMS also moves its simulation and a CANcoder, but does not say whether the motor took it.
         motor.setEncoderPosition(Rotations.of(rotations));
         if (writePosition.test(rotations)) {

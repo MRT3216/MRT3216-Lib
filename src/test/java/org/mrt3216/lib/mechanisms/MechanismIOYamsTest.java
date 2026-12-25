@@ -391,6 +391,44 @@ class MechanismIOYamsTest {
         }
     }
 
+    /** Homed before the first loop; the motor said yes, and then it reboots at zero. */
+    @Test
+    void aRebootBetweenAnEarlyHomingAndTheFirstLoopIsNoticed() {
+        for (boolean reboots : new boolean[] {true, false}) {
+            try (ScriptedTimes motor = new ScriptedTimes(reboots ? 41 : 42)) {
+                motor.time = 5.0;
+                motor.reset = true; // the boot itself, which means nothing
+                motor.mechanism.setHome(0.0);
+                motor.reset = reboots;
+                motor.see(5.01);
+                motor.reset = false;
+                assertEquals(!reboots, motor.homesOn(5.02, 5.03, 5.04, 5.05, 5.06, 5.07));
+            }
+        }
+    }
+
+    /** No time yet must not look like a motor whose times can't be known. */
+    @Test
+    void aMotorWithTimesIsKnownToHaveThemBeforeTheFirstOne() {
+        double[] time = {Double.NaN};
+        for (boolean known : new boolean[] {true, false}) {
+            time[0] = Double.NaN;
+            MechanismIOYams io =
+                    new MechanismIOYams(
+                            mechanism(known ? 39 : 40), () -> true, () -> false, r -> true, () -> time[0], known);
+            MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+            io.updateInputs(inputs);
+            assertEquals(known, inputs.positionTimed);
+            assertFalse(inputs.positionFresh);
+            time[0] = 5.0;
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionTimed);
+            time[0] = Double.NaN;
+            io.updateInputs(inputs);
+            assertTrue(inputs.positionTimed, "for good");
+        }
+    }
+
     /** A TalonFX that no longer sends its position: the last one is still there to read. */
     @Test
     void aTalonFXsPositionIsNewOnlyWhileItSendsIt() throws InterruptedException {

@@ -84,7 +84,14 @@ public class BenchMechanism extends SubsystemBase {
     /** Loops without an answer (0.5 s at 20 ms) before the alert: rides out a short CAN hiccup. */
     static final int DISCONNECTED_ALERT_LOOPS = 25;
 
+    /**
+     * Loops in a row without a new position after which a goal no longer counts as reached: a silent
+     * TalonFX still counts as connected for up to half a second.
+     */
+    static final int GOAL_STALE_LOOPS = 3;
+
     private int goalFreshReadings = 0;
+    private int stalePositionLoops = 0;
     private int silentLoops = 0;
 
     /** Where {@link #setHome} said the mechanism is, until that is confirmed; NaN when not homing. */
@@ -172,9 +179,14 @@ public class BenchMechanism extends SubsystemBase {
 
         if (inputs.positionFresh) {
             goalFreshReadings++;
+            stalePositionLoops = 0;
+        } else {
+            stalePositionLoops++;
         }
-        boolean heardSinceGoal = !inputs.positionTimed || goalFreshReadings >= GOAL_FRESH_READINGS;
-        atSetpoint = heardSinceGoal && isAtSetpoint(goalRotations, inputs, toleranceRotations);
+        boolean positionIsCurrent =
+                !inputs.positionTimed
+                        || (goalFreshReadings >= GOAL_FRESH_READINGS && stalePositionLoops < GOAL_STALE_LOOPS);
+        atSetpoint = positionIsCurrent && isAtSetpoint(goalRotations, inputs, toleranceRotations);
 
         Logger.recordOutput(logName + "/GoalRotations", goalRotations);
         Logger.recordOutput(logName + "/AtSetpoint", atSetpoint);
