@@ -108,6 +108,7 @@ class DeadSteeringTest {
         assertEquals(0.0, run().velocity);
         assertEquals("coast", io.drive);
         assertTrue(alertOn("cannot steer"));
+        io.drive = "";
         module.runCharacterization(6.0);
         assertEquals("coast", io.drive);
 

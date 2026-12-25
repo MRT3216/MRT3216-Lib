@@ -30,7 +30,6 @@ import com.ctre.phoenix6.signals.SensorDirectionValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 import org.mrt3216.lib.mechanisms.MotorResetMonitor;
 import org.mrt3216.lib.mechanisms.ProLicense;
 import org.wpilib.driverstation.RobotState;
@@ -122,12 +121,10 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** Angle last asked of the steer motor, rotations; NaN when it is not told an angle. */
     private double turnTarget = Double.NaN;
 
-    /** End of an encoder change, handed from its thread to the main loop. */
-    private record EncoderChange(boolean worked, double seedRotations) {}
+    /** Whether an encoder change that just ended worked, from its thread to the main loop. */
+    private final AtomicReference<Boolean> encoderChangeWorked = new AtomicReference<>();
 
-    private final AtomicReference<EncoderChange> encoderChange = new AtomicReference<>();
-
-    /** Each step of an encoder change waits this long for the motor's reply, and is tried 5 times. */
+    /** An encoder change waits this long for the motor's reply, and is tried 5 times. */
     private static final double CHANGE_TIMEOUT_SECS = 0.1;
 
     /** An older reading of the steer motor's own encoder is not compared with its angle. */
@@ -368,7 +365,7 @@ public class ModuleIOTalonFX implements ModuleIO {
                 turnEncoderStatus.isOK(),
                 inputs);
         // The motor reports angle 0 while it has no CANcoder: say where the wheel really points
-        double turnRotations = turnPosition.getValueAsDouble();
+        double turnRotations = turnPosition.getValueAsDouble() + steerFallback.motorShift();
         double turnRotationsFromRotor = steerFallback.angleFrom(inputs.turnRotorRotations);
         if (inputs.turnSteeringLost && !Double.isNaN(turnRotationsFromRotor)) {
             turnRotations = turnRotationsFromRotor;
@@ -414,7 +411,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         // drive and turn sample i were read together.
         inputs.odometryTimestamps =
                 timestampQueue.stream().mapToDouble((Double value) -> value).toArray();
-        double[] turnSamples = turnPositionQueue.stream().mapToDouble(Double::doubleValue).toArray();
+        double[] turnSamples = turnPositionQueue.stream()
+                        .mapToDouble(rotations -> rotations + steerFallback.motorShift())
+                        .toArray();
         double[] driveRotations =
                 drivePositionQueue.stream().mapToDouble(Double::doubleValue).toArray();
         int sampleCount = Math.min(turnSamples.length, driveRotations.length);
@@ -439,9 +438,9 @@ public class ModuleIOTalonFX implements ModuleIO {
     private void updateSteerFallback(
             boolean motorAnswering, boolean motorReset, boolean encoderAnswering, ModuleIOInputs inputs) {
         double now = Timer.getMonotonicTimestamp();
-        EncoderChange change = encoderChange.getAndSet(null);
-        if (change != null) {
-            steerFallback.finished(now, change.worked(), change.seedRotations());
+        Boolean changeWorked = encoderChangeWorked.getAndSet(null);
+        if (changeWorked != null) {
+            steerFallback.finished(now, changeWorked);
         }
         // Both angles moved on to the same moment: their messages are sent separately
         double position =
@@ -458,7 +457,6 @@ public class ModuleIOTalonFX implements ModuleIO {
                                 motorReset,
                                 turnSensorFault.getValue(),
                                 encoderAnswering,
-                                inputs.turnEncoderConnected,
                                 turnMagnetHealth.getStatus().isOK()
                                         && turnMagnetHealth.getValue() == MagnetHealthValue.Magnet_Red,
                                 position,
@@ -469,68 +467,38 @@ public class ModuleIOTalonFX implements ModuleIO {
                                 RobotState.isDisabled()));
         switch (action) {
             case NONE -> {}
-            case USE_MOTOR_ENCODER -> {
-                double offset = steerFallback.angleFrom(0.0);
-                startEncoderChange(() -> changeToMotorEncoder(offset));
-            }
-            case USE_CANCODER -> startEncoderChange(this::changeToCancoder);
+            case USE_MOTOR_ENCODER -> startEncoderChange(motorFeedback);
+            case USE_CANCODER -> startEncoderChange(cancoderFeedback);
         }
         inputs.turnRotorRotations = rotor;
         inputs.turnSteeringLost = steerFallback.isSteeringLost();
         inputs.turnOnMotorEncoder = steerFallback.isOnMotorEncoder();
     }
 
-    /** Runs an encoder change on its own thread: it waits for the motor's replies. */
-    private void startEncoderChange(Supplier<EncoderChange> change) {
-        // The angle jumps between the two steps, so the motor must not steer until both are done
+    /** Changes the steer motor's encoder on another thread: that waits for the motor's replies. */
+    private void startEncoderChange(FeedbackConfigs feedback) {
+        // Its angle jumps, so the motor must not steer until it reports the new one
         turnTalon.setControl(neutralRequest);
         Thread thread =
                 new Thread(
                         () -> {
-                            EncoderChange result = new EncoderChange(false, Double.NaN);
+                            boolean worked = false;
                             try {
-                                result = change.get();
+                                worked =
+                                        tryUntilOk(
+                                                        5,
+                                                        () ->
+                                                                turnTalon
+                                                                        .getConfigurator()
+                                                                        .apply(feedback, CHANGE_TIMEOUT_SECS))
+                                                .isOK();
                             } finally {
-                                encoderChange.set(result);
+                                encoderChangeWorked.set(worked);
                             }
                         },
                         "SteerEncoderChange" + constants.SteerMotorId);
         thread.setDaemon(true);
         thread.start();
-    }
-
-    private EncoderChange changeToMotorEncoder(double offset) {
-        boolean worked =
-                tryUntilOk(
-                                5,
-                                () ->
-                                        turnTalon
-                                                .getConfigurator()
-                                                .apply(motorFeedback, CHANGE_TIMEOUT_SECS))
-                        .isOK();
-        // Read before setPosition, which moves the motor's own encoder too. A copy: the main loop
-        // uses the original.
-        StatusSignal<Angle> rotor = turnRotorPosition.clone();
-        worked = worked && rotor.waitForUpdate(CHANGE_TIMEOUT_SECS).getStatus().isOK();
-        double seed = rotor.getValueAsDouble() / constants.SteerMotorGearRatio + offset;
-        // Repeating it is safe: every try sends the same angle, and the motor is not steering
-        worked =
-                worked
-                        && tryUntilOk(5, () -> turnTalon.setPosition(seed, CHANGE_TIMEOUT_SECS)).isOK();
-        return new EncoderChange(worked, seed);
-    }
-
-    private EncoderChange changeToCancoder() {
-        // In this mode the motor takes its angle from the CANcoder by itself
-        boolean worked =
-                tryUntilOk(
-                                5,
-                                () ->
-                                        turnTalon
-                                                .getConfigurator()
-                                                .apply(cancoderFeedback, CHANGE_TIMEOUT_SECS))
-                        .isOK();
-        return new EncoderChange(worked, Double.NaN);
     }
 
     /**
@@ -631,15 +599,15 @@ public class ModuleIOTalonFX implements ModuleIO {
     @Override
     public void setTurnPosition(Rotation2d rotation) {
         turnTarget = rotation.getRotations();
-        if (steerFallback.isChanging()) {
-            turnTalon.setControl(neutralRequest);
+        if (steerFallback.isSteeringLost()) {
+            turnTalon.setControl(neutralRequest); // its angle is wrong: it would turn anywhere
             return;
         }
+        double motorTarget = turnTarget - steerFallback.motorShift();
         turnTalon.setControl(
                 switch (constants.SteerMotorClosedLoopOutput) {
-                    case Voltage -> positionVoltageRequest.withPosition(rotation.getRotations());
-                    case TorqueCurrentFOC -> positionTorqueCurrentRequest.withPosition(
-                            rotation.getRotations());
+                    case Voltage -> positionVoltageRequest.withPosition(motorTarget);
+                    case TorqueCurrentFOC -> positionTorqueCurrentRequest.withPosition(motorTarget);
                 });
     }
 }

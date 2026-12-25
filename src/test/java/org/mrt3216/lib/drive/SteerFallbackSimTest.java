@@ -58,7 +58,9 @@ class SteerFallbackSimTest {
         double stepSeconds = System.nanoTime() / 1e9;
         int drivenWhileLost = 0;
         int steersNothing = 0;
+        int steeredWhileLost = 0;
         int badSamples = 0;
+        double lastSample = Double.NaN; // the newest angle for the odometry, rotations
         int goodSamplesWhileLost = 0;
 
         Rig(boolean inverted, double startAngle, SteerFeedbackType feedback) {
@@ -102,6 +104,9 @@ class SteerFallbackSimTest {
                             seen.turnSteeringLost = inputs.turnSteeringLost;
                             seen.turnOnMotorEncoder = inputs.turnOnMotorEncoder;
                             seen.turnPosition = inputs.turnPosition;
+                            for (Rotation2d sample : inputs.odometryTurnPositions) {
+                                lastSample = sample.getRotations();
+                            }
                             for (boolean valid : inputs.odometryValid) {
                                 badSamples += valid ? 0 : 1;
                                 goodSamplesWhileLost += valid && inputs.turnSteeringLost ? 1 : 0;
@@ -126,6 +131,8 @@ class SteerFallbackSimTest {
                             io.setTurnPosition(rotation);
                             if (io.turnTalon.getAppliedControl() instanceof NeutralOut) {
                                 steersNothing++;
+                            } else if (seen.turnSteeringLost) {
+                                steeredWhileLost++;
                             }
                         }
                     };
@@ -140,6 +147,12 @@ class SteerFallbackSimTest {
         /** How far the logged angle is from the real one, rotations. */
         double saidWrong() {
             double difference = seen.turnPosition.getRotations() - angle;
+            return difference - Math.rint(difference);
+        }
+
+        /** The same for the angle that the odometry gets. */
+        double sampleWrong() {
+            double difference = lastSample - angle;
             return difference - Math.rint(difference);
         }
 
@@ -229,13 +242,22 @@ class SteerFallbackSimTest {
                     run(
                             3.0,
                             () -> {
-                                boolean there = Math.abs(offTarget()) < CLOSE && Math.abs(saidWrong()) < CLOSE;
+                                boolean there =
+                                        Math.abs(offTarget()) < CLOSE
+                                                && Math.abs(saidWrong()) < CLOSE
+                                                && Math.abs(sampleWrong()) < CLOSE;
                                 settled[0] = there ? settled[0] + 1 : 0;
                                 return settled[0] >= 10;
                             });
             assertTrue(
                     stays,
-                    what + ": does not stay there. Off by " + offTarget() + ", reported wrong by " + saidWrong());
+                    what
+                            + ": does not stay there. Off by "
+                            + offTarget()
+                            + ", reported wrong by "
+                            + saidWrong()
+                            + ", to the odometry by "
+                            + sampleWrong());
         }
     }
 
@@ -282,6 +304,7 @@ class SteerFallbackSimTest {
         assertFalse(rig.seen.turnSteeringLost);
         assertEquals(FeedbackSensorSourceValue.RotorSensor, rig.feedbackSource());
         assertEquals(0, rig.drivenWhileLost, "never driven while it cannot steer");
+        assertEquals(0, rig.steeredWhileLost, "nor told an angle");
         assertTrue(rig.steersNothing > 0, "told nothing while its angle is about to jump");
         assertTrue(rig.badSamples > 0);
         assertEquals(0, rig.goodSamplesWhileLost, "made-up angles stay out of the odometry");
