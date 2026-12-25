@@ -10,6 +10,7 @@ import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.List;
@@ -105,7 +106,20 @@ class PhoenixOdometryThreadTest {
             sampleUntil(thread, bothGood, true, liveGood, timestamps);
 
             SimulatedMotors.setRate(faulty.getPosition(false), 0.0);
-            sampleUntil(thread, bothGood, false, liveGood, timestamps);
+            // Late while the other answers: bad at once, not only when it is too old.
+            long limit = System.nanoTime() + 5_000_000_000L;
+            boolean good = true;
+            while (good && System.nanoTime() < limit) {
+                thread.sampleOnce();
+                good = bothGood.remove();
+                boolean onlyOneLate =
+                        faultyPosition.getStatus() == StatusCode.CanMessageStale
+                                && livePosition.getStatus().isOK();
+                assertFalse(good && onlyOneLate, "one late motor counted");
+                liveGood.clear();
+                timestamps.clear();
+            }
+            assertFalse(good);
             // At least a second, and longer when a busy machine lets the live motor's frames come late.
             int liveSamples = 0;
             int answers = 0; // how often the motor itself was answering, read past the thread
@@ -140,6 +154,45 @@ class PhoenixOdometryThreadTest {
             SimulatedMotors.setRate(faulty.getPosition(false), RATE_HZ);
             assertFalse(bothGood.remove(), "the sample taken before the motor was back");
             sampleUntil(thread, bothGood, true, liveGood, timestamps);
+        }
+    }
+
+    /**
+     * The bus pauses: every device is late at once. Phoenix soon calls the readings stale, but they are
+     * the last true ones, so they count until they are too old. The distance would be lost otherwise.
+     */
+    @Test
+    void aPauseOfTheWholeBusCountsUntilTheReadingsAreTooOld() throws InterruptedException {
+        CANBus bus = new CANBus("");
+        try (TalonFX talon = new TalonFX(54, bus)) {
+            StatusSignal<Angle> position = SimulatedMotors.awaitAnswer(talon).getPosition();
+            SimulatedMotors.setRate(position, RATE_HZ);
+            assertTrue(BaseStatusSignal.waitForAll(CALL_TIMEOUT_SECS, position).isOK());
+            PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
+            thread.configure(RATE_HZ, true);
+            thread.registerSignal(position);
+            Queue<Boolean> good = thread.makeArrivingQueue(position);
+            int staleButGood = 0;
+            for (int round = 0; round < 10; round++) {
+                sampleUntil(thread, good, true);
+                SimulatedMotors.setRate(talon.getPosition(false), 0.0);
+                double age;
+                do {
+                    double ageBefore = position.getTimestamp().getLatency();
+                    thread.sampleOnce();
+                    boolean wasGood = good.remove();
+                    age = position.getTimestamp().getLatency(); // only grew since the sample
+                    if (age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                        assertTrue(wasGood, position.getStatus() + ", " + age + " s old");
+                        staleButGood += position.getStatus() == StatusCode.CanMessageStale ? 1 : 0;
+                    } else if (ageBefore > PhoenixOdometryThread.MAX_POSITION_AGE_SECS
+                            && age > ageBefore) {
+                        assertFalse(wasGood, age + " s old");
+                    }
+                } while (age < 0.15);
+                SimulatedMotors.setRate(talon.getPosition(false), RATE_HZ);
+            }
+            assertTrue(staleButGood > 0, "Phoenix never called a recent reading stale");
         }
     }
 

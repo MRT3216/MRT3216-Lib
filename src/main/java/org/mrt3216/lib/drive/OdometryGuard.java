@@ -17,8 +17,14 @@ import org.wpilib.math.kinematics.SwerveModulePosition;
  * <ul>
  *   <li>its motors were answering this sample and the one before it,
  *   <li>its position is a real number, and
- *   <li>its wheel moved no farther than it could have since the last sample.
+ *   <li>its wheel moved no farther than it could have since the last sample, or, when its reading had
+ *       stood still for a moment, no farther than that from where its speed would have taken it.
  * </ul>
+ *
+ * <p>The second half of the last rule is for a bus that pauses: every wheel looks stopped, and the
+ * first frame afterwards brings the distance of the whole pause in one step. The step is compared with
+ * the speed the wheel had just before, not with the most it could travel in that time. So a wheel at
+ * rest may still not jump any farther than in a normal sample, and one that moves only onward.
  *
  * <p>The baseline is always the newest reading, counted or not. A rejected jump is therefore dropped
  * once, and a module that comes back is used again from its second good sample.
@@ -56,11 +62,27 @@ final class OdometryGuard {
     /** Samples can be stamped closer together than they were taken: allow at least this long. */
     private static final double MIN_DT_SECS = 0.02;
 
+    /**
+     * A reading that stood still for longer than this belongs to a wheel that has stopped, not to a bus
+     * that paused. Above {@link PhoenixOdometryThread#MAX_POSITION_AGE_SECS}, with room for the time
+     * between two samples: a longer pause is marked as not answering anyway.
+     */
+    static final double MAX_PAUSE_SECS = 0.06;
+
+    /** A wheel's speed is measured over at least this long, so timestamp jitter does not matter. */
+    private static final double SPEED_WINDOW_SECS = 0.02;
+
     private final Translation2d[] modules;
     private final double maxSpeedMetersPerSec;
 
     private final SwerveModulePosition[] lastRaw;
     private final boolean[] hasBaseline;
+    /** When each module's distance last changed. */
+    private final double[] lastMoveTime;
+    /** Each wheel's speed before its last pause, and where the measurement now running began. */
+    private final double[] speed;
+    private final double[] speedStartTime;
+    private final double[] speedStartDistance;
     private final SwerveModulePosition[] fused;
     private final Reject[] rejects;
     private final long[] rejectCounts;
@@ -78,6 +100,10 @@ final class OdometryGuard {
         int n = modules.length;
         lastRaw = new SwerveModulePosition[n];
         hasBaseline = new boolean[n];
+        lastMoveTime = new double[n];
+        speed = new double[n];
+        speedStartTime = new double[n];
+        speedStartDistance = new double[n];
         fused = new SwerveModulePosition[n];
         rejects = new Reject[n];
         rejectCounts = new long[n];
@@ -116,7 +142,8 @@ final class OdometryGuard {
                 reject = Reject.NOT_FINITE;
             } else if (!hasBaseline[i]) {
                 reject = Reject.NEW_BASELINE;
-            } else if (Math.abs(travel) > maxTravel) {
+            } else if (Math.abs(travel) > maxTravel
+                    && !(Math.abs(travel - pausedTravel(i, timestamp, dt)) <= maxTravel)) {
                 reject = Reject.JUMP;
             } else {
                 reject = Reject.NONE;
@@ -130,6 +157,7 @@ final class OdometryGuard {
             hasBaseline[i] = reject != Reject.NOT_ANSWERING && reject != Reject.NOT_FINITE;
             if (hasBaseline[i]) {
                 lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
+                measureSpeed(i, timestamp, reject == Reject.NONE, travel != 0.0);
             }
         }
 
@@ -152,6 +180,35 @@ final class OdometryGuard {
                 fused[i] = new SwerveModulePosition(fused[i].distance + distance, angle);
             }
         }
+    }
+
+    /**
+     * How far a wheel would have come at its last speed since its reading stood still. Zero when it did
+     * not stand still for longer than one sample.
+     */
+    private double pausedTravel(int module, double timestamp, double dt) {
+        double pause = timestamp - lastMoveTime[module];
+        return pause > dt && pause <= MAX_PAUSE_SECS ? speed[module] * pause : 0.0;
+    }
+
+    /** Keeps a wheel's speed for {@link #pausedTravel}. A repeated reading leaves it alone. */
+    private void measureSpeed(int module, double timestamp, boolean counted, boolean changed) {
+        if (counted && !changed) {
+            return;
+        }
+        double sinceLastMove = timestamp - lastMoveTime[module];
+        double measured = timestamp - speedStartTime[module];
+        double distance = lastRaw[module].distance;
+        lastMoveTime[module] = timestamp;
+        if (!counted || !(sinceLastMove <= MAX_PAUSE_SECS)) {
+            speed[module] = 0.0; // a new count, or a wheel that was at rest: nothing to go on from
+        } else if (measured >= SPEED_WINDOW_SECS) {
+            speed[module] = (distance - speedStartDistance[module]) / measured;
+        } else {
+            return; // not measured long enough yet
+        }
+        speedStartTime[module] = timestamp;
+        speedStartDistance[module] = distance;
     }
 
     /** Signed wheel travel along the wheel's own direction. */

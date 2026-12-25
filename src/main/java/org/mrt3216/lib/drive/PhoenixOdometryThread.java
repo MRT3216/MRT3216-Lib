@@ -6,6 +6,7 @@
 package org.mrt3216.lib.drive;
 
 import com.ctre.phoenix6.BaseStatusSignal;
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,7 +41,8 @@ public final class PhoenixOdometryThread extends Thread {
 
     /**
      * A position older than this is too old for odometry. Looser than {@link #MAX_SIGNAL_AGE_SECS},
-     * so a short hiccup of the whole bus does not throw away the distance driven during it.
+     * so a short hiccup of the whole bus does not throw away the distance driven during it: see {@link
+     * #isWholeBusLate}.
      */
     static final double MAX_POSITION_AGE_SECS = 0.04;
 
@@ -207,9 +209,39 @@ public final class PhoenixOdometryThread extends Thread {
         return signal.getStatus().isOK() && signal.getTimestamp().getLatency() <= maxAgeSecs;
     }
 
-    private static boolean allArriving(BaseStatusSignal[] signals) {
+    /**
+     * Whether a read failed only because no frame came in time. The value is then the last one that
+     * did, not a wrong one.
+     */
+    private static boolean isLate(BaseStatusSignal signal) {
+        return signal.getStatus() == StatusCode.CanMessageStale;
+    }
+
+    /**
+     * Whether the read found nothing new from any device: the bus itself paused. Phoenix calls the
+     * signals stale within two sample periods. Their values may count until {@link
+     * #MAX_POSITION_AGE_SECS} even so: the robot looks stopped, and the first frame afterwards brings
+     * the whole distance. Marked bad, that distance would be lost for good.
+     *
+     * <p>One late device among others that answer is different, on purpose. It may be dead, and the
+     * others say how the robot moved, so its samples are bad at once.
+     */
+    private static boolean isWholeBusLate(BaseStatusSignal[] signals) {
         for (BaseStatusSignal signal : signals) {
-            if (!isArriving(signal)) {
+            if (!isLate(signal)) {
+                return false;
+            }
+        }
+        return signals.length > 0;
+    }
+
+    private static boolean allArriving(BaseStatusSignal[] signals, boolean wholeBusLate) {
+        for (BaseStatusSignal signal : signals) {
+            boolean justLate =
+                    wholeBusLate
+                            && isLate(signal)
+                            && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
+            if (!isArriving(signal) && !justLate) {
                 return false;
             }
         }
@@ -318,9 +350,10 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < genericValues.length; i++) {
                 genericValues[i] = genericSignals.get(i).getAsDouble();
             }
+            boolean wholeBusLate = isWholeBusLate(phoenixSignals);
             boolean[] arriving = new boolean[arrivingSignals.size()];
             for (int i = 0; i < arriving.length; i++) {
-                arriving[i] = allArriving(arrivingSignals.get(i));
+                arriving[i] = allArriving(arrivingSignals.get(i), wholeBusLate);
             }
             double[] frameTimes = new double[frameTimeSignals.size()];
             for (int i = 0; i < frameTimes.length; i++) {

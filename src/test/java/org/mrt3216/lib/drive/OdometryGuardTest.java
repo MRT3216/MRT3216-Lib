@@ -136,6 +136,161 @@ class OdometryGuardTest {
         }
     }
 
+    /**
+     * One wheel, seen by the guard alone. It counts when it was not called a jump; the other three
+     * do the same, so nothing stands in for it.
+     */
+    private static final class OneWheel {
+        final OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        double time = 0.0;
+        double meters = 0.0;
+
+        /** A sample {@code seconds} after the last one, with the wheel at {@code reading}. */
+        Reject read(double seconds, double reading) {
+            time += seconds;
+            SwerveModulePosition[] raw = new SwerveModulePosition[4];
+            Arrays.setAll(raw, i -> new SwerveModulePosition(reading, Rotation2d.ZERO));
+            guard.update(time, new boolean[] {true, true, true, true}, raw);
+            return guard.reject(0);
+        }
+
+        void roll(double metersPerSec, double seconds) {
+            for (int i = 0; i < Math.round(seconds / SAMPLE_SECS); i++) {
+                meters += metersPerSec * SAMPLE_SECS;
+                read(SAMPLE_SECS, meters);
+            }
+        }
+
+        /** The wheel rolls on, but every sample repeats the last reading. */
+        void pause(double metersPerSec, double seconds) {
+            for (int i = 0; i < Math.round(seconds / SAMPLE_SECS); i++) {
+                assertEquals(Reject.NONE, read(SAMPLE_SECS, meters));
+            }
+            meters += metersPerSec * seconds;
+        }
+
+        double counted() {
+            return guard.positions()[0].distance;
+        }
+    }
+
+    /** The bus pauses at speed; the first frame afterwards brings all of the distance. */
+    @Test
+    void aBusThatPausesLosesNoDistance() {
+        for (double speed : new double[] {MAX_SPEED, -MAX_SPEED, 2.0, 0.3}) {
+            for (int samples = 1; samples <= 10; samples++) { // up to the 40 ms a reading may be old
+                OneWheel wheel = new OneWheel();
+                wheel.read(0.0, 0.0);
+                wheel.roll(speed, 0.2);
+                for (int again = 0; again < 3; again++) {
+                    wheel.pause(speed, samples * SAMPLE_SECS);
+                    wheel.roll(speed, 0.1);
+                }
+                assertEquals(
+                        wheel.meters, wheel.counted(), 1e-9, samples + " samples at " + speed + " m/s");
+            }
+        }
+    }
+
+    /** It brakes or speeds up during the pause, as hard as good tires allow. */
+    @Test
+    void aWheelThatChangesSpeedDuringThePauseStillCounts() {
+        for (double acceleration : new double[] {-12.0, 12.0}) {
+            OneWheel wheel = new OneWheel();
+            wheel.read(0.0, 0.0);
+            wheel.roll(3.0, 0.2);
+            wheel.pause(3.0 + acceleration * 0.02, 0.04);
+            assertEquals(Reject.NONE, wheel.read(SAMPLE_SECS, wheel.meters));
+            assertEquals(wheel.meters, wheel.counted(), 1e-9);
+        }
+    }
+
+    /** What a wheel may jump in one step: 4 m/s with a quarter more for 20 ms, and 2 cm. */
+    private static final double NORMAL_LIMIT = 0.12;
+
+    /** A wheel at rest may not jump farther after a pause than at any other time. */
+    @Test
+    void aPauseGivesAWheelAtRestNoRoomToJump() {
+        for (double restSecs : new double[] {0.03, 0.04, 0.056, 0.1, 2.0}) {
+            for (double sign : new double[] {-1.0, 1.0}) {
+                for (boolean over : new boolean[] {false, true}) {
+                    OneWheel wheel = new OneWheel();
+                    wheel.read(0.0, 0.0);
+                    wheel.pause(0.0, restSecs);
+                    double jump = sign * (NORMAL_LIMIT + (over ? 0.001 : -0.001));
+                    assertEquals(
+                            over ? Reject.JUMP : Reject.NONE,
+                            wheel.read(SAMPLE_SECS, jump),
+                            jump + " m after " + restSecs + " s");
+                }
+            }
+        }
+    }
+
+    /** At speed the step must fit the speed: not back, not twice as far, not back to zero. */
+    @Test
+    void aJumpAfterAPauseAtSpeedIsStillAJump() {
+        double wentOn = 3.0 * 0.036; // nine samples of 4 ms
+        double[] steps = {-0.13, wentOn - 0.125, wentOn + 0.125, 0.3, -0.6};
+        for (double step : steps) {
+            OneWheel wheel = new OneWheel();
+            wheel.read(0.0, 0.0);
+            wheel.roll(3.0, 0.2);
+            wheel.pause(0.0, 0.032);
+            // Below the normal limit a step counts with or without a pause.
+            assertEquals(
+                    Math.abs(step) < NORMAL_LIMIT ? Reject.NONE : Reject.JUMP,
+                    wheel.read(SAMPLE_SECS, wheel.meters + step),
+                    step + " m");
+        }
+    }
+
+    /** It drove, then stood still: the speed from before must not make room for a jump now. */
+    @Test
+    void aSpeedFromBeforeAStopIsForgotten() {
+        OneWheel wheel = new OneWheel();
+        wheel.read(0.0, 0.0);
+        wheel.roll(4.0, 0.2);
+        wheel.pause(0.0, 0.5);
+        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.15));
+        // Nor after one small move at the end of the stop.
+        wheel = new OneWheel();
+        wheel.read(0.0, 0.0);
+        wheel.roll(4.0, 0.2);
+        wheel.pause(0.0, 0.5);
+        wheel.roll(0.05, SAMPLE_SECS);
+        wheel.pause(0.0, 0.032);
+        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.15));
+    }
+
+    /** A reboot starts another count; the speed is measured in that one, not across the jump. */
+    @Test
+    void aSpeedIsNotMeasuredAcrossARejectedJump() {
+        OneWheel wheel = new OneWheel();
+        wheel.read(0.0, 0.0);
+        wheel.roll(3.0, 0.4);
+        wheel.meters = 0.0;
+        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, 0.0));
+        double before = wheel.counted();
+        wheel.roll(3.0, 0.024);
+        wheel.pause(3.0, 0.036);
+        assertEquals(Reject.NONE, wheel.read(SAMPLE_SECS, wheel.meters));
+        assertEquals(before + 3.0 * 0.060, wheel.counted(), 1e-9);
+    }
+
+    /** Samples stamped almost at the same time must not look like a wheel at enormous speed. */
+    @Test
+    void timestampJitterDoesNotMakeRoomForAJump() {
+        OneWheel wheel = new OneWheel();
+        wheel.read(0.0, 0.0);
+        for (int i = 0; i < 50; i++) {
+            wheel.meters += 0.008;
+            wheel.read(i % 2 == 0 ? 1e-6 : 0.008 - 1e-6, wheel.meters);
+        }
+        wheel.pause(0.0, 0.032);
+        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.2 + 0.125));
+    }
+
     /** The first sample sets the starting positions; then the pose starts at the origin. */
     private void start() {
         roll(0.0, 0.02);
