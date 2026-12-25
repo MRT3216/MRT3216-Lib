@@ -7,6 +7,7 @@ package org.mrt3216.lib.drive;
 
 import static org.wpilib.units.Units.Volts;
 
+import java.util.Arrays;
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.CollisionDetector;
@@ -25,7 +26,6 @@ import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
-import org.wpilib.math.geometry.Twist2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
@@ -56,6 +56,30 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private final CollisionDetector collisionDetector = new CollisionDetector();
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
+    /** Clear floor a drive SysId test may use when the caller does not say, meters. */
+    public static final double SYSID_ROOM_METERS = 5.0;
+
+    /** A drive SysId test ends at this speed, m/s. */
+    public static final double SYSID_MAX_SPEED_MPS = 3.0;
+
+    /** How hard the robot is assumed to stop after a SysId test, m/s^2: well under the tires' grip. */
+    private static final double SYSID_STOPPING_MPS2 = 3.0;
+
+    /**
+     * How long the robot may go on driving after a SysId test last saw room to drive, seconds. Three
+     * loops: one until the next check, one for the age of the readings, one for the motors to react.
+     */
+    private static final double SYSID_REACTION_SECS = 0.06;
+
+    /** How much faster it may get meanwhile, m/s^2: about the most the tires can give. */
+    private static final double SYSID_MAX_ACCEL_MPS2 = 10.0;
+
+    /** Where each wheel was when the running SysId test began, meters. */
+    private final double[] sysIdStartMeters = new double[modules.length];
+
+    /** Clear floor for the running SysId test, meters. Zero lets nothing drive. */
+    private double sysIdRoomMeters = 0.0;
+
     /** Static so a test JVM can build more than one SwerveDrive (alert IDs are per JVM). */
     private static final Alert gyroDisconnectedAlert =
             new Alert(
@@ -74,6 +98,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                     "Drive/GyroMountSuspect",
                     "Gyro mount looks wrong (tilted, flipped or turned). Check Drive/ImuMount/.",
                     Alert.Level.MEDIUM);
+    private static final Alert odometryHeldAlert =
+            new Alert(
+                    "Drive/OdometryHeld",
+                    "Too few swerve modules are answering to track the robot's position."
+                            + " Only vision moves it now.",
+                    Alert.Level.HIGH);
     private final ImuMountCheck imuMountCheck = new ImuMountCheck();
     private double lastImuCheckTime = Double.NaN;
 
@@ -82,14 +112,11 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private Rotation2d rawGyroRotation = Rotation2d.ZERO;
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
     private boolean yawFromWheelsThisLoop = false;
-    private final SwerveModulePosition[] lastModulePositions =
-            new SwerveModulePosition[] {
-                new SwerveModulePosition(),
-                new SwerveModulePosition(),
-                new SwerveModulePosition(),
-                new SwerveModulePosition()
-            };
+    private final OdometryGuard odometryGuard;
+    // The first sample only sets the modules' starting positions, so it always holds.
+    private boolean odometryStarted = false;
     private final SwerveDrivePoseEstimator poseEstimator;
+    private final VisionCorrections visionCorrections;
     /**
      * Robot-relative velocity last sent to the modules (after wheel-speed limiting), or null when
      * the drive is not under velocity control (disabled, characterization).
@@ -131,12 +158,14 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
         moduleTranslations = config.moduleTranslations();
         kinematics = new SwerveDriveKinematics(moduleTranslations);
+        odometryGuard = new OdometryGuard(moduleTranslations, config.maxLinearSpeedMetersPerSec());
         poseEstimator =
                 new SwerveDrivePoseEstimator(
-                        kinematics, rawGyroRotation, lastModulePositions, Pose2d.ZERO);
+                        kinematics, rawGyroRotation, odometryGuard.positions(), Pose2d.ZERO);
+        visionCorrections = new VisionCorrections(poseEstimator::addVisionMeasurement);
         simTruePose =
                 RobotBase.isSimulation()
-                        ? new SimTruePose(kinematics, lastModulePositions, Pose2d.ZERO)
+                        ? new SimTruePose(kinematics, odometryGuard.positions(), Pose2d.ZERO)
                         : null;
 
         // Start odometry thread (does nothing if no real hardware registered)
@@ -150,7 +179,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
                                 null,
                                 (state) -> Logger.recordOutput("Drive/SysIdState", state.toString())),
                         new SysIdRoutine.Mechanism(
-                                (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
+                                // Checked before every voltage, the first one too: the command itself
+                                // is only asked whether it is done after it has driven.
+                                (voltage) ->
+                                        runCharacterization(sysIdLimitReached() ? 0.0 : voltage.in(Volts)),
+                                null,
+                                this));
     }
 
     /**
@@ -192,13 +226,21 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
     }
 
+    /** For tests. */
+    ImuMountCheck imuMountCheck() {
+        return imuMountCheck;
+    }
+
     /** Feeds the mount check from this loop's logged gyro inputs and the wheels' measured motion. */
     private void updateImuMountCheck() {
         double now = Timer.getTimestamp();
         double dt = now - lastImuCheckTime;
         lastImuCheckTime = now;
-        if (!gyroInputs.connected || !gyroInputs.diagnosticsConnected || Double.isNaN(dt)) {
-            // Old or default pitch, roll and acceleration must not count as evidence.
+        if (!gyroInputs.connected
+                || !gyroInputs.yawVelocityValid
+                || !gyroInputs.diagnosticsConnected
+                || Double.isNaN(dt)) {
+            // Old or default yaw rate, pitch, roll and acceleration must not count as evidence.
             imuMountCheck.skipLoop();
             return;
         }
@@ -257,36 +299,59 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         for (Module module : modules) {
             sampleCount = Math.min(sampleCount, module.getOdometryPositions().length);
         }
+        boolean[] modulesAnswering = new boolean[4];
+        String[] odometryRejects = new String[4];
+        long[] odometryRejectCounts = new long[4];
+        boolean odometryHeld = false;
+        for (int i = 0; i < 4; i++) {
+            odometryRejects[i] = "";
+        }
         for (int i = 0; i < sampleCount; i++) {
             SwerveModulePosition[] modulePositions = new SwerveModulePosition[4];
-            SwerveModulePosition[] moduleDeltas = new SwerveModulePosition[4];
             for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
                 modulePositions[moduleIndex] = modules[moduleIndex].getOdometryPositions()[i];
-                moduleDeltas[moduleIndex] =
-                        new SwerveModulePosition(
-                                modulePositions[moduleIndex].distance
-                                        - lastModulePositions[moduleIndex].distance,
-                                modulePositions[moduleIndex].angle);
-                lastModulePositions[moduleIndex] = modulePositions[moduleIndex];
+                modulesAnswering[moduleIndex] = modules[moduleIndex].isOdometryValid(i);
             }
+            // A module with bad readings must not move the pose: the others stand in for it.
+            odometryGuard.update(sampleTimestamps[i], modulesAnswering, modulePositions);
+            for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
+                if (odometryGuard.reject(moduleIndex) != OdometryGuard.Reject.NONE) {
+                    odometryRejects[moduleIndex] = odometryGuard.reject(moduleIndex).name();
+                }
+            }
+            odometryHeld |= odometryGuard.isHolding();
 
             if (gyroInputs.connected && i < gyroInputs.odometryYawPositions.length) {
                 rawGyroRotation = gyroInputs.odometryYawPositions[i];
             } else {
                 yawFromWheelsThisLoop = true;
-                // No gyro: integrate the rotation from the module deltas instead
-                Twist2d twist = kinematics.toTwist2d(moduleDeltas);
-                rawGyroRotation = rawGyroRotation.plus(new Rotation2d(twist.dtheta));
+                // No gyro: integrate the rotation from the modules instead
+                rawGyroRotation =
+                        rawGyroRotation.plus(new Rotation2d(odometryGuard.headingChangeRad()));
             }
 
-            poseEstimator.updateWithTime(sampleTimestamps[i], rawGyroRotation, modulePositions);
+            poseEstimator.updateWithTime(
+                    sampleTimestamps[i], rawGyroRotation, odometryGuard.positions());
             if (simTruePose != null) {
                 simTruePose.update(modulePositions);
             }
         }
+        // AdvantageKit logs this time once per loop, so a replay ignores the same camera frames.
+        visionCorrections.odometryUpdated(Timer.getTimestamp(), Arrays.copyOf(sampleTimestamps, sampleCount));
         if (simTruePose != null) {
             Logger.recordOutput("Drive/SimTruePose", simTruePose.getPose());
             Logger.recordOutput("Drive/SimSlipFraction", simTruePose.getSlipFraction());
+        }
+
+        for (int i = 0; i < 4; i++) {
+            odometryRejectCounts[i] = odometryGuard.rejectCount(i);
+        }
+        Logger.recordOutput("Drive/OdometryGuard/Rejects", odometryRejects);
+        Logger.recordOutput("Drive/OdometryGuard/RejectCounts", odometryRejectCounts);
+        Logger.recordOutput("Drive/OdometryGuard/Held", odometryHeld);
+        if (sampleCount > 0) {
+            odometryHeldAlert.set(odometryHeld && odometryStarted);
+            odometryStarted = true;
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
@@ -359,14 +424,75 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         stop();
     }
 
-    /** Quasistatic SysId test in the given direction. */
+    /** {@link #sysIdQuasistatic(SysIdRoutine.Direction, double)} with {@link #SYSID_ROOM_METERS}. */
     public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.quasistatic(direction));
+        return sysIdQuasistatic(direction, SYSID_ROOM_METERS);
     }
 
-    /** Dynamic SysId test in the given direction. */
+    /**
+     * Quasistatic SysId test in the given direction: a slow voltage ramp in a straight line. It ends
+     * by itself while the robot can still stop within {@code roomMeters} of where it started, or at
+     * {@link #SYSID_MAX_SPEED_MPS}, and never drives when a limit is already reached or a wheel's
+     * reading is not a real number. Still keep a hand on the disable key: the stopping distance is
+     * calculated, not measured on a robot, and a wheel that slips or stops reporting is not the
+     * robot's real distance.
+     *
+     * @param roomMeters clear floor in the direction of the test, meters
+     * @throws IllegalArgumentException if the room is not a real number above zero
+     */
+    public Command sysIdQuasistatic(SysIdRoutine.Direction direction, double roomMeters) {
+        return withinRoom(sysId.quasistatic(direction), roomMeters);
+    }
+
+    /** {@link #sysIdDynamic(SysIdRoutine.Direction, double)} with {@link #SYSID_ROOM_METERS}. */
     public Command sysIdDynamic(SysIdRoutine.Direction direction) {
-        return run(() -> runCharacterization(0.0)).withTimeout(1.0).andThen(sysId.dynamic(direction));
+        return sysIdDynamic(direction, SYSID_ROOM_METERS);
+    }
+
+    /**
+     * Dynamic SysId test in the given direction: a 7 V step in a straight line. It ends by itself
+     * the same way as {@link #sysIdQuasistatic(SysIdRoutine.Direction, double)}.
+     *
+     * @param roomMeters clear floor in the direction of the test, meters
+     * @throws IllegalArgumentException if the room is not a real number above zero
+     */
+    public Command sysIdDynamic(SysIdRoutine.Direction direction, double roomMeters) {
+        return withinRoom(sysId.dynamic(direction), roomMeters);
+    }
+
+    /** Points the wheels straight for a second, then runs the test until a limit is reached. */
+    private Command withinRoom(Command test, double roomMeters) {
+        if (!Double.isFinite(roomMeters) || roomMeters <= 0.0) {
+            throw new IllegalArgumentException(
+                    "A drive SysId test needs its clear floor in meters, above zero. Got " + roomMeters);
+        }
+        return run(() -> runCharacterization(0.0))
+                .withTimeout(1.0)
+                .andThen(
+                        runOnce(
+                                () -> {
+                                    for (int i = 0; i < modules.length; i++) {
+                                        sysIdStartMeters[i] = modules[i].getPositionMeters();
+                                    }
+                                    sysIdRoomMeters = roomMeters;
+                                }))
+                .andThen(test.until(this::sysIdLimitReached));
+    }
+
+    /** The wheel that went farthest or fastest decides, so one dead module cannot hide the motion. */
+    private boolean sysIdLimitReached() {
+        double traveled = 0.0;
+        double speed = 0.0;
+        for (int i = 0; i < modules.length; i++) {
+            traveled = Math.max(traveled, Math.abs(modules[i].getPositionMeters() - sysIdStartMeters[i]));
+            speed = Math.max(speed, Math.abs(modules[i].getVelocityMetersPerSec()));
+        }
+        double brakingFrom = speed + SYSID_MAX_ACCEL_MPS2 * SYSID_REACTION_SECS;
+        double stopping =
+                brakingFrom * SYSID_REACTION_SECS
+                        + brakingFrom * brakingFrom / (2.0 * SYSID_STOPPING_MPS2);
+        // Written so that a reading that is not a real number ends the test too.
+        return !(speed < SYSID_MAX_SPEED_MPS && traveled + stopping < sysIdRoomMeters);
     }
 
     /** Measured module velocities (angle and wheel speed). */
@@ -467,7 +593,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
     /** Resets the estimated pose. */
     public void setPose(Pose2d pose) {
-        poseEstimator.resetPosition(rawGyroRotation, getModulePositions(), pose);
+        poseEstimator.resetPosition(rawGyroRotation, odometryGuard.positions(), pose);
+        visionCorrections.reset(Timer.getTimestamp());
         if (simTruePose != null) {
             simTruePose.reset(getModulePositions(), pose);
         }
@@ -495,7 +622,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     @Override
     public void addVisionMeasurement(
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
-        poseEstimator.addVisionMeasurement(visionRobotPose, timestampSeconds, stdDevs);
+        visionCorrections.add(visionRobotPose, timestampSeconds, stdDevs);
     }
 
     /** Estimated heading at a past time, from the pose estimator's history (about 1.5 s). */
@@ -504,10 +631,12 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return poseEstimator.sampleAt(timestampSeconds).map(Pose2d::getRotation);
     }
 
-    /** Current yaw rate: the gyro's when connected, otherwise from the wheels. */
+    /** Current yaw rate: the gyro's when connected and fresh, otherwise from the wheels. */
     @Override
     public double yawRateRadPerSec() {
-        return gyroInputs.connected ? gyroInputs.yawVelocityRadPerSec : getChassisVelocities().omega;
+        return gyroInputs.connected && gyroInputs.yawVelocityValid
+                ? gyroInputs.yawVelocityRadPerSec
+                : getChassisVelocities().omega;
     }
 
     /** Largest |yaw rate| over a past span, from one sample per loop over the last second. */

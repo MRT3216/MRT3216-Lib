@@ -218,6 +218,15 @@ class VisionProcessorTest {
         assertRejected(result, RejectReason.HEADING_MISMATCH);
     }
 
+    /** Unless told otherwise, the robot's heading is trusted over a multi-tag solve. */
+    @Test
+    void multiTagFacingTheWrongWayIsRejectedByDefault() {
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(40.0)));
+        assertRejected(
+                process(multiTagFrame(turned, NOW - 0.05), STILL_FACING_TAG),
+                RejectReason.HEADING_MISMATCH);
+    }
+
     @Test
     void singleTagWithoutHeadingHistoryNeedsLowAmbiguity() {
         RobotHistory noHistory = history(null, 0.0);
@@ -487,6 +496,81 @@ class VisionProcessorTest {
             VisionIOInputs multi = multiTagFrame(ROBOT, NOW - 0.05);
             multi.tags = new TagObservation[] {new TagObservation(0, 1, badTag, badTag, 0.1, true)};
             assertRejected(process(multi, STILL_FACING_TAG), RejectReason.NOT_FINITE);
+        }
+    }
+
+    @Test
+    void anAlternateSolveThatIsNotARealNumberIsRejected() {
+        // The best solve is good but faces the wrong way, so the gyro picks the alternate.
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Transform3d good = cameraToTag(ROBOT);
+        assertEquals(
+                1,
+                process(singleTagFrame(cameraToTag(turned), good, 0.4), STILL_FACING_TAG).accepted().size(),
+                "with real numbers the alternate is used");
+        for (double bad : NOT_FINITE) {
+            for (Translation3d translation :
+                    List.of(
+                            new Translation3d(bad, good.getY(), good.getZ()),
+                            new Translation3d(good.getX(), bad, good.getZ()),
+                            new Translation3d(good.getX(), good.getY(), bad))) {
+                Transform3d alternate = new Transform3d(translation, good.getRotation());
+                assertRejected(
+                        process(singleTagFrame(cameraToTag(turned), alternate, 0.4), STILL_FACING_TAG),
+                        RejectReason.NOT_FINITE);
+            }
+        }
+    }
+
+    /** Every number is real, but the distance squared is beyond the largest one a double can hold. */
+    @Test
+    void anAlternateSolveWhoseDistanceOverflowsIsRejected() {
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Transform3d alternate =
+                new Transform3d(new Translation3d(1e200, 0.0, 0.0), cameraToTag(ROBOT).getRotation());
+        assertTrue(Double.isInfinite(alternate.getTranslation().getNorm()));
+
+        Result result =
+                process(singleTagFrame(cameraToTag(turned), alternate, 0.4), STILL_FACING_TAG);
+
+        assertRejected(result, RejectReason.NOT_FINITE);
+        Pose3d chosen = result.rejected().get(0).pose();
+        assertTrue(
+                Double.isFinite(chosen.getX())
+                        && Double.isFinite(chosen.getY())
+                        && Double.isFinite(chosen.getZ()),
+                "only the distance is bad, not the position");
+    }
+
+    @Test
+    void aSingleTagRotationThatIsNotARealNumberIsRejected() {
+        Transform3d good = cameraToTag(ROBOT);
+        for (double bad : NOT_FINITE) {
+            for (Rotation3d rotation :
+                    List.of(
+                            new Rotation3d(bad, 0.0, 0.0),
+                            new Rotation3d(0.0, bad, 0.0),
+                            new Rotation3d(0.0, 0.0, bad))) {
+                Transform3d turned = new Transform3d(good.getTranslation(), rotation);
+                assertTrue(turned.getTranslation().getNorm() < CAMERA.maxSingleTagDistanceMeters());
+                assertRejected(
+                        process(singleTagFrame(turned, turned, 0.1), STILL_FACING_TAG),
+                        RejectReason.NOT_FINITE);
+            }
+        }
+    }
+
+    /** The other solve may look fine, but a camera that sends half a reading is not believed. */
+    @Test
+    void aBestSolveThatIsNotARealNumberIsRejectedEvenWithAGoodAlternate() {
+        Transform3d good = cameraToTag(ROBOT);
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        for (double bad : NOT_FINITE) {
+            Transform3d best =
+                    new Transform3d(
+                            new Translation3d(bad, 0.0, 0.0), cameraToTag(turned).getRotation());
+            assertRejected(
+                    process(singleTagFrame(best, good, 0.1), STILL_FACING_TAG), RejectReason.NOT_FINITE);
         }
     }
 

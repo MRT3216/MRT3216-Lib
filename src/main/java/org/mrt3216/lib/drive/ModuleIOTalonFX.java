@@ -11,6 +11,7 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.CoastOut;
 import com.ctre.phoenix6.controls.PositionTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.TorqueCurrentFOC;
@@ -61,6 +62,8 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final TalonFX turnTalon;
     private final CANcoder cancoder;
 
+    private final CoastOut coastRequest = new CoastOut();
+
     // Voltage control requests
     private final VoltageOut voltageRequest = new VoltageOut(0);
     private final PositionVoltage positionVoltageRequest = new PositionVoltage(0.0);
@@ -75,6 +78,7 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     // Timestamp inputs from the odometry thread
     private final Queue<Double> timestampQueue;
+    private final Queue<Boolean> odometryValidQueue;
 
     // Inputs from drive motor
     private final StatusSignal<Angle> drivePosition;
@@ -205,7 +209,8 @@ public class ModuleIOTalonFX implements ModuleIO {
 
         // Drive status signals
         drivePosition = driveTalon.getPosition();
-        drivePositionQueue = odometryThread.registerSignal(drivePosition.clone());
+        StatusSignal<Angle> odometryDrivePosition = drivePosition.clone();
+        drivePositionQueue = odometryThread.registerSignal(odometryDrivePosition);
         driveVelocity = driveTalon.getVelocity();
         driveAppliedVolts = driveTalon.getMotorVoltage();
         driveCurrent = driveTalon.getStatorCurrent();
@@ -216,7 +221,10 @@ public class ModuleIOTalonFX implements ModuleIO {
         // Turn status signals
         turnAbsolutePosition = cancoder.getAbsolutePosition();
         turnPosition = turnTalon.getPosition();
-        turnPositionQueue = odometryThread.registerSignal(turnPosition.clone());
+        StatusSignal<Angle> odometryTurnPosition = turnPosition.clone();
+        turnPositionQueue = odometryThread.registerSignal(odometryTurnPosition);
+        odometryValidQueue =
+                odometryThread.makeArrivingQueue(odometryDrivePosition, odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
@@ -341,6 +349,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                     Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
         }
+        inputs.odometryValid = new boolean[odometryValidQueue.size()];
+        for (int i = 0; i < inputs.odometryValid.length; i++) {
+            inputs.odometryValid[i] = odometryValidQueue.remove();
+        }
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();
@@ -405,6 +417,11 @@ public class ModuleIOTalonFX implements ModuleIO {
                     case Voltage -> voltageRequest.withOutput(output);
                     case TorqueCurrentFOC -> torqueCurrentRequest.withOutput(output);
                 });
+    }
+
+    @Override
+    public void coastDrive() {
+        driveTalon.setControl(coastRequest);
     }
 
     @Override

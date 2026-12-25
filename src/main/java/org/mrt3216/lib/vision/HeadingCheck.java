@@ -77,6 +77,21 @@ public final class HeadingCheck {
         return errors.length % 2 == 1 ? errors[middle] : (errors[middle - 1] + errors[middle]) / 2.0;
     }
 
+    /**
+     * Capture time of the newest solve within the limit, while the median is too; negative infinity
+     * when there are too few samples or their median is beyond it.
+     */
+    double newestAgreementSecs(double limitRad) {
+        if (!(Math.abs(medianErrorRad()) <= limitRad)) {
+            return Double.NEGATIVE_INFINITY;
+        }
+        return samples.stream()
+                .filter(sample -> Math.abs(sample.errorRad()) <= limitRad)
+                .mapToDouble(Sample::timestamp)
+                .max()
+                .orElse(Double.NEGATIVE_INFINITY);
+    }
+
     /** True when there are enough samples and their median error is beyond the limit. */
     public boolean isMismatched(double limitRad) {
         double median = medianErrorRad();

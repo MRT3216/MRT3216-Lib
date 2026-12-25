@@ -52,15 +52,29 @@ import org.wpilib.util.Alert;
  * by more than {@link #HEADING_MISMATCH_LIMIT_DEG}: vision never corrects heading, so a robot that
  * booted facing the wrong way is otherwise only noticed when field-relative driving goes wrong.
  *
+ * <p>It compares each PhotonVision camera's own tag map with the robot's as far as multi-tag frames
+ * show it ({@link TagMapCheck}, logged under {@code Vision/Camera<i>/TagMapCheck}) and raises an
+ * alert when they differ. The alert changes nothing about fusion.
+ *
  * <p>A PhotonVision camera that still reports connected but has sent no frame for {@link
  * #FRAME_TIMEOUT_SECS} raises a "stalled" alert (a frozen pipeline or a USB camera that dropped
  * off the coprocessor looks connected to the robot). PhotonVision sends a frame every capture,
  * tags or not, so silence means a problem. The alert starts after the camera's first frame, and
  * Limelight IO (which sends no frames) never raises it.
+ *
+ * <p>A camera that cannot be read at all (usually a different PhotonVision version on the
+ * coprocessor) raises an "off" alert with the reason. Only that camera is lost.
  */
 public class Vision extends SubsystemBase {
     /** Heading disagreement with multi-tag vision that raises the alert, degrees. */
     public static final double HEADING_MISMATCH_LIMIT_DEG = 5.0;
+
+    /**
+     * After multi-tag solves agreed with the robot's heading, how long a solve that contradicts it is
+     * refused, seconds. If they contradict it for longer, the heading is as likely to be the wrong
+     * one, so their positions count again (with the heading alert on).
+     */
+    static final double HEADING_TRUST_SECS = 10.0;
 
     /** A connected camera with no new frame for this long raises the stalled alert, seconds. */
     public static final double FRAME_TIMEOUT_SECS = 1.5;
@@ -75,11 +89,15 @@ public class Vision extends SubsystemBase {
     private final VisionIOInputsAutoLogged[] inputs;
     private final Alert[] disconnectedAlerts;
     private final Alert[] stalledAlerts;
+    private final Alert[] errorAlerts;
+    private final Alert[] tagMapAlerts;
+    private final TagMapCheck[] tagMapChecks;
     /** Capture time of each camera's newest frame so far, NaN before the first. */
     private final double[] lastFrameTimestamps;
     private final VisionProcessor processor;
     private final HeadingCheck headingCheck = HeadingCheck.defaults();
-    private final Alert headingMismatchAlert =
+    /** Static because an alert name can be used once per program, and tests build several of these. */
+    private static final Alert HEADING_MISMATCH_ALERT =
             new Alert("Vision/HeadingMismatch", "", Alert.Level.HIGH);
 
     private final LoggedTunableNumber kMultiTag;
@@ -98,6 +116,8 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
+    /** Capture time of the newest multi-tag solve that agreed with the robot's heading, seconds. */
+    private double lastHeadingAgreement = Double.NEGATIVE_INFINITY;
 
     /**
      * @param consumer where accepted poses go, and where heading comes from: usually the drive
@@ -151,10 +171,16 @@ public class Vision extends SubsystemBase {
         inputs = new VisionIOInputsAutoLogged[io.length];
         disconnectedAlerts = new Alert[io.length];
         stalledAlerts = new Alert[io.length];
+        errorAlerts = new Alert[io.length];
+        tagMapAlerts = new Alert[io.length];
+        tagMapChecks = new TagMapCheck[io.length];
         lastFrameTimestamps = new double[io.length];
         Arrays.fill(lastFrameTimestamps, Double.NaN);
         for (int i = 0; i < io.length; i++) {
             inputs[i] = new VisionIOInputsAutoLogged();
+            tagMapChecks[i] = new TagMapCheck(field);
+            tagMapAlerts[i] =
+                    new Alert("Vision/" + cameras.get(i).name() + "/TagMap", "", Alert.Level.HIGH);
             disconnectedAlerts[i] =
                     new Alert(
                             "Vision/" + cameras.get(i).name() + "/Disconnected",
@@ -169,6 +195,8 @@ public class Vision extends SubsystemBase {
                                     + FRAME_TIMEOUT_SECS
                                     + " s.",
                             Alert.Level.MEDIUM);
+            errorAlerts[i] =
+                    new Alert("Vision/" + cameras.get(i).name() + "/Error", "", Alert.Level.HIGH);
         }
     }
 
@@ -191,9 +219,50 @@ public class Vision extends SubsystemBase {
                 maxMultiTagReprojectionError.get());
     }
 
-    /** Horizontal angle to the best target seen by a camera, for simple aiming. */
+    /**
+     * Whether a camera sees a target right now. False when it is unplugged, stalled or off because
+     * of an error. An aiming command should check this first and stop turning when it is false.
+     */
+    public boolean hasTarget(int cameraIndex) {
+        return inputs[cameraIndex].hasTarget;
+    }
+
+    /**
+     * Horizontal angle to the best target seen by a camera, for simple aiming. Zero when there is no
+     * target, so check {@link #hasTarget} first.
+     */
     public Rotation2d getTargetX(int cameraIndex) {
         return inputs[cameraIndex].latestTargetObservation.tx();
+    }
+
+    /** The dashboard text for a camera that cannot be read, or empty when it can. */
+    String cameraErrorText(int cameraIndex) {
+        String error = inputs[cameraIndex].error;
+        return error == null || error.isEmpty()
+                ? ""
+                : "Vision camera " + cameras.get(cameraIndex).name() + " is off: " + error;
+    }
+
+    /** The dashboard text for a camera whose tag map differs from the robot's, or empty. */
+    String tagMapText(int cameraIndex) {
+        TagMapCheck check = tagMapChecks[cameraIndex];
+        return check.isMismatched()
+                ? "Vision camera "
+                        + cameras.get(cameraIndex).name()
+                        + " has a different tag map than the robot code (tags "
+                        + check.wrongTags()
+                        + "). Upload the right field layout in PhotonVision's settings."
+                : "";
+    }
+
+    /** For tests. */
+    Alert errorAlert(int cameraIndex) {
+        return errorAlerts[cameraIndex];
+    }
+
+    /** For tests. */
+    Alert disconnectedAlert(int cameraIndex) {
+        return disconnectedAlerts[cameraIndex];
     }
 
     /** Whether a camera saw a tag in the latest loop. */
@@ -237,6 +306,7 @@ public class Vision extends SubsystemBase {
 
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
+        boolean headingTrusted = now - lastHeadingAgreement <= HEADING_TRUST_SECS;
         List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
         List<Pose3d> allAccepted = new ArrayList<>();
@@ -249,8 +319,17 @@ public class Vision extends SubsystemBase {
         for (int i = 0; i < io.length; i++) {
             CameraConfig camera = cameras.get(i);
             VisionIOInputsAutoLogged cameraInputs = inputs[i];
-            disconnectedAlerts[i].set(!cameraInputs.connected);
-            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Disconnected", !cameraInputs.connected);
+            String errorText = cameraErrorText(i);
+            boolean hasError = !errorText.isEmpty();
+            // One fault, one alert: a camera that is off because of an error is not unplugged.
+            boolean disconnected = !cameraInputs.connected && !hasError;
+            disconnectedAlerts[i].set(disconnected);
+            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Disconnected", disconnected);
+            if (hasError) {
+                errorAlerts[i].setText(errorText);
+            }
+            errorAlerts[i].set(hasError);
+            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Error", hasError);
             // Forget the last frame while disconnected, so a reconnect doesn't read as a stall.
             lastFrameTimestamps[i] =
                     cameraInputs.connected
@@ -261,10 +340,14 @@ public class Vision extends SubsystemBase {
             stalledAlerts[i].set(stalled);
             MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Stalled", stalled);
 
-            var result = processor.process(i, camera, cameraInputs, consumer, now, params, precisionMode);
+            updateTagMapCheck(i);
+
+            var result =
+                    processor.process(
+                            i, camera, cameraInputs, consumer, now, params, precisionMode, headingTrusted);
             if (!camera.logOnly()) {
                 toFuse.addAll(result.accepted());
-                addHeadingSamples(result.accepted());
+                addHeadingSamples(result);
             }
 
             List<Pose3d> tagPoses = tagPoses(cameraInputs);
@@ -333,37 +416,72 @@ public class Vision extends SubsystemBase {
         LoggedTracer.record("Vision");
     }
 
-    /** Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check. */
-    private void addHeadingSamples(List<Measurement> accepted) {
-        for (Measurement measurement : accepted) {
-            if (measurement.type() != VisionProcessor.SourceType.MULTI_TAG) {
-                continue;
-            }
-            consumer.headingAt(measurement.timestamp())
-                    .ifPresent(
-                            heading ->
-                                    headingCheck.addSample(
-                                            measurement.timestamp(),
-                                            measurement.pose().getRotation().getZ(),
-                                            heading.getRadians()));
+    private void updateTagMapCheck(int i) {
+        TagMapCheck check = tagMapChecks[i];
+        check.update(inputs[i]);
+        String text = tagMapText(i);
+        boolean mismatched = !text.isEmpty();
+        if (mismatched) {
+            tagMapAlerts[i].setText(text);
         }
+        tagMapAlerts[i].set(mismatched);
+        MatchSummary.shared().recordAlert("Vision/Camera" + i + "/TagMap", mismatched);
+        String prefix = "Vision/Camera" + i + "/TagMapCheck/";
+        Logger.recordOutput(prefix + "Mismatched", mismatched);
+        Logger.recordOutput(prefix + "MedianErrorMeters", check.medianErrorMeters());
+        Logger.recordOutput(prefix + "Samples", check.sampleCount());
+    }
+
+    /**
+     * Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check, with those
+     * refused only for their heading: when the robot's heading is wrong, those are the evidence.
+     */
+    private void addHeadingSamples(VisionProcessor.Result result) {
+        for (Measurement measurement : result.accepted()) {
+            if (measurement.type() == VisionProcessor.SourceType.MULTI_TAG) {
+                addHeadingSample(measurement.timestamp(), measurement.pose());
+            }
+        }
+        for (Rejection rejection : result.rejected()) {
+            if (rejection.multiTag() && rejection.reason() == RejectReason.HEADING_MISMATCH) {
+                addHeadingSample(rejection.timestamp(), rejection.pose());
+            }
+        }
+    }
+
+    private void addHeadingSample(double timestamp, Pose3d pose) {
+        consumer.headingAt(timestamp)
+                .ifPresent(
+                        heading ->
+                                headingCheck.addSample(
+                                        timestamp, pose.getRotation().getZ(), heading.getRadians()));
+    }
+
+    /** True while recent multi-tag solves agree that the robot's heading is wrong. */
+    boolean isHeadingMismatched() {
+        return headingCheck.isMismatched(Math.toRadians(HEADING_MISMATCH_LIMIT_DEG));
     }
 
     private void updateHeadingCheck(double now) {
         headingCheck.update(now);
         double medianDeg = Math.toDegrees(headingCheck.medianErrorRad());
-        boolean mismatched = headingCheck.isMismatched(Math.toRadians(HEADING_MISMATCH_LIMIT_DEG));
+        boolean mismatched = isHeadingMismatched();
+        // The time of the frame, not of this loop: without new frames the trust must not go on.
+        lastHeadingAgreement =
+                Math.max(
+                        lastHeadingAgreement,
+                        headingCheck.newestAgreementSecs(Math.toRadians(HEADING_MISMATCH_LIMIT_DEG)));
         Logger.recordOutput("Vision/HeadingCheck/MedianErrorDeg", medianDeg);
         Logger.recordOutput("Vision/HeadingCheck/Samples", headingCheck.sampleCount());
         Logger.recordOutput("Vision/HeadingCheck/Mismatched", mismatched);
         if (mismatched) {
-            headingMismatchAlert.setText(
+            HEADING_MISMATCH_ALERT.setText(
                     String.format(
                             "Robot heading is %.0f deg off from multi-tag vision. Reset the heading or"
                                     + " check the gyro.",
                             medianDeg));
         }
-        headingMismatchAlert.set(mismatched);
+        HEADING_MISMATCH_ALERT.set(mismatched);
     }
 
     private List<Pose3d> tagPoses(VisionIOInputsAutoLogged cameraInputs) {

@@ -44,7 +44,9 @@ public class Module {
             a[i][1] =
                     new Alert(
                             "Drive/Module" + i + "/TurnDisconnected",
-                            "Disconnected turn motor on module " + i + ".",
+                            "Disconnected turn motor on module "
+                                    + i
+                                    + ". Its wheel rolls freely until the motor answers.",
                             Alert.Level.HIGH);
             a[i][2] =
                     new Alert(
@@ -129,22 +131,32 @@ public class Module {
     }
 
     /**
-     * Runs the module at the given setpoint.
+     * Runs the module at the given setpoint. A module whose turn motor does not answer points
+     * wherever it was left, so driving its wheel would push the robot the wrong way: the wheel rolls
+     * freely instead, until the motor answers again.
      *
      * @return the optimized, cosine-scaled setpoint actually sent to the motors
      */
     public SwerveModuleVelocity runSetpoint(SwerveModuleVelocity setpoint) {
         SwerveModuleVelocity optimized =
                 setpoint.optimize(getAngle()).cosineScale(inputs.turnPosition);
-        io.setDriveVelocity(optimized.velocity / wheelRadiusMeters);
         io.setTurnPosition(optimized.angle);
+        if (!inputs.turnConnected) {
+            io.coastDrive();
+            return new SwerveModuleVelocity(0.0, optimized.angle);
+        }
+        io.setDriveVelocity(optimized.velocity / wheelRadiusMeters);
         return optimized;
     }
 
     /** Runs the drive motor open loop while holding the module at zero degrees. */
     public void runCharacterization(double output) {
-        io.setDriveOpenLoop(output);
         io.setTurnPosition(Rotation2d.ZERO);
+        if (!inputs.turnConnected) {
+            io.coastDrive();
+            return;
+        }
+        io.setDriveOpenLoop(output);
     }
 
     /** Disables all outputs to motors. */
@@ -181,6 +193,14 @@ public class Module {
     /** Module positions received this cycle, one per odometry sample. */
     public SwerveModulePosition[] getOdometryPositions() {
         return odometryPositions;
+    }
+
+    /**
+     * Whether both motors' positions were arriving when an odometry sample of this cycle was taken
+     * (see {@link OdometryGuard}).
+     */
+    public boolean isOdometryValid(int sample) {
+        return sample >= inputs.odometryValid.length || inputs.odometryValid[sample];
     }
 
     /** Timestamps of the odometry samples received this cycle. */

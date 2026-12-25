@@ -23,7 +23,16 @@ public interface VisionIO {
     class VisionIOInputs {
         public boolean connected = false;
 
-        /** Angle to the best target in the newest frame, for simple aiming. */
+        /** Why the camera cannot be read (its frames are ignored meanwhile); empty when it can. */
+        public String error = "";
+
+        /**
+         * Whether the camera sees a target now. False with no target, no camera or no recent frame,
+         * so "no target" and "dead ahead" can be told apart.
+         */
+        public boolean hasTarget = false;
+
+        /** Angle to the best target in the newest frame, for simple aiming; zero with no target. */
         public TargetObservation latestTargetObservation =
                 new TargetObservation(Rotation2d.ZERO, Rotation2d.ZERO);
 
