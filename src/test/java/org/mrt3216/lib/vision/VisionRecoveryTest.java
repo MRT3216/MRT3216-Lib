@@ -474,12 +474,18 @@ class VisionRecoveryTest {
             int headingsSet = drive.headingSetCount();
             ticks(20, 0.0);
             assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9, "not after 0.4 s");
+            Pose2d place = drive.getPose();
             ticks(15, 0.0);
             assertEquals(1, headingTurns);
             assertEquals(headingsSet, drive.headingSetCount(), "the driver did not set it");
             assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
             assertFalse(vision.isHeadingMismatched());
             assertEquals(truth, drive.getSimTruePose(), "the simulated robot itself does not turn");
+            assertEquals(
+                    0.0,
+                    drive.getPose().getTranslation().getDistance(place.getTranslation()),
+                    0.01,
+                    "and it keeps its place");
             ticks(10, 0.0);
             assertFalse(vision.isHeadingMismatched());
 
