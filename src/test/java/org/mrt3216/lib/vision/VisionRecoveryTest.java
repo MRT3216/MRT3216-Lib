@@ -174,7 +174,7 @@ class VisionRecoveryTest {
 
         @Override
         public boolean mayTurnHeading() {
-            return drive.mayTurnHeading();
+            return mayTurn && drive.mayTurnHeading();
         }
 
         @Override
@@ -213,6 +213,7 @@ class VisionRecoveryTest {
     private Vision vision;
     private int headingTurns = 0;
     private boolean gateBlocked = false;
+    private boolean mayTurn = true;
     private VisionConsumer consumer = new Watcher();
 
     @BeforeEach
@@ -532,8 +533,9 @@ class VisionRecoveryTest {
 
     @Test
     void theHeadingIsLeftAloneUnlessTheRobotAsksForIt() {
-        driverStation(true, true, false);
+        noStation();
         restarted("restart-off", 90.0);
+        driverStation(true, true, false);
         ticks(100, 0.0);
         assertEquals(0, headingTurns);
         assertTrue(vision.isHeadingMismatched());
@@ -599,7 +601,13 @@ class VisionRecoveryTest {
         ticks(60, 0.0);
         assertEquals(0, headingTurns);
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
+        VisionConsumer.HeadingControl control = consumer.headingControl().orElseThrow();
+        assertFalse(control.turnHeading(Rotation2d.fromDegrees(10.0)), "nor when it is just asked");
+        assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         gateBlocked = false;
+        mayTurn = false;
+        assertFalse(control.mayTurnHeading(), "what the drive says counts too");
+        mayTurn = true;
         ticks(20, 0.0);
         assertEquals(0, headingTurns, "what was seen with the wrong map does not count");
         ticks(15, 0.0);

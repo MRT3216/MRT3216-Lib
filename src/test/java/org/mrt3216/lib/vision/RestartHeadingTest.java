@@ -248,12 +248,13 @@ class RestartHeadingTest {
         solves(5, 30.0);
         restart.startOver();
         double fresh = now;
-        solves(9, 30.0); // over 0.4 s
+        loop();
+        loop();
+        solves(9, 30.0); // with one from the start over 0.55 s
         restart.addSample(fresh - 0.1, Math.toRadians(30.0), 0.0);
         restart.addSample(fresh, Math.toRadians(30.0), 0.0);
         assertNone("taken before");
         restart.addSample(fresh + 0.001, Math.toRadians(30.0), 0.0);
-        solves(2, 30.0);
         assertTurns(30.0);
     }
 
