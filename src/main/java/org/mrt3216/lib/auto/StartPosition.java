@@ -25,8 +25,12 @@ import org.wpilib.util.Alert;
  *
  * <p>The assumption is the start of the chosen auto, or without one that the robot faces away from our
  * drivers. It is made again when another auto is chosen or the alliance changes. It never replaces a heading
- * from the cameras or the driver, and is never made once the robot has been enabled. The driver's button
- * sets a heading for the alliance of that moment, so if that turns out to be another one, it no longer counts.
+ * from the cameras or the driver, and is not made again once the robot has been enabled.
+ *
+ * <p>A heading that anyone but the cameras set is meant for the alliance of that moment, so if that turns
+ * out to be another one, it no longer counts. Once the robot has been enabled, only the field's word replaces
+ * it, while disabled: a Driver Station that restarts in a match can say another alliance until the field is
+ * back. Without the field the heading then stays, and the light is red.
  *
  * <p>Call {@link #periodic} every loop, from the robot's own {@code periodic()}. It reads only what is
  * logged, so a replay does the same. Logged and shown on the dashboard: {@code Dashboard/Start/Color}, {@code
@@ -50,7 +54,7 @@ public final class StartPosition {
     private Optional<Basis> guessedFrom = Optional.empty();
     /** How often the heading had been set when last looked at, and for which alliance. */
     private int headingSetCount;
-    private Alliance setFor = Alliance.BLUE;
+    private Alliance setFor = Alliance.BLUE; // zero degrees is away from the blue drivers
 
     /**
      * @param drive the drive, with {@link Vision#correctHeadingWhileDisabled} called on the vision
@@ -78,7 +82,9 @@ public final class StartPosition {
             setFor = alliance.orElse(Alliance.BLUE); // as AllianceFlipUtil takes a missing one
         }
         wasEnabled |= RobotState.isEnabled();
-        if (!wasEnabled && alliance.isPresent()) {
+        boolean newMatch =
+                RobotState.isDisabled() && RobotState.isFMSAttached() && isForAnother(alliance);
+        if (alliance.isPresent() && (!wasEnabled || newMatch)) {
             guess(new Basis(alliance.get(), start));
         }
         Logger.recordOutput("Dashboard/Heading/Source", drive.headingSource());
@@ -91,9 +97,10 @@ public final class StartPosition {
                                     AutoSetup.isAuto(auto),
                                     start,
                                     drive.headingSource(),
+                                    drive.getPose(),
                                     vision.recentPose(SEEN_SECS),
                                     vision.camerasDisagree(),
-                                    vision.camerasContradictHeading()));
+                                    vision.camerasContradictHeading() || isForAnother(alliance)));
             Logger.recordOutput("Dashboard/Start/Color", light.color());
             Logger.recordOutput("Dashboard/Start/Message", light.message());
         }
@@ -116,8 +123,15 @@ public final class StartPosition {
         return light;
     }
 
+    /** Whether our heading was set for the other alliance. The cameras' own is the same for both. */
+    private boolean isForAnother(Optional<Alliance> alliance) {
+        return alliance.isPresent()
+                && alliance.get() != setFor
+                && drive.headingSource() != HeadingSource.CAMERAS;
+    }
+
     private void guess(Basis basis) {
-        if (drive.headingSource() == HeadingSource.DRIVER && setFor != basis.alliance()) {
+        if (isForAnother(Optional.of(basis.alliance()))) {
             drive.doubtHeading();
             guessedFrom = Optional.empty();
         }
@@ -133,6 +147,8 @@ public final class StartPosition {
                                                 FieldFrame.CURRENT.awayFromDrivers(basis.alliance())));
         if (drive.guessPose(assumed)) {
             guessedFrom = Optional.of(basis);
+            headingSetCount = drive.headingSetCount();
+            setFor = basis.alliance();
         }
     }
 }

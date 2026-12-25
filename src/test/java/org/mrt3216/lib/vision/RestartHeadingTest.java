@@ -49,7 +49,7 @@ class RestartHeadingTest {
         assertTrue(correction.isPresent());
         assertEquals(degrees, Math.toDegrees(correction.getAsDouble()), 1e-6);
         assertEquals(State.WATCHING, restart.state(), "until it was really done");
-        restart.corrected();
+        restart.camerasSetHeading();
     }
 
     @Test
@@ -123,6 +123,37 @@ class RestartHeadingTest {
         assertEquals(State.WATCHING, restart.state());
         solves(15, 40.0);
         assertTurns(40.0);
+    }
+
+    @Test
+    void whatIsSeenWhileDisabledDoesNotCount() {
+        loop();
+        for (int i = 0; i < 15; i++) {
+            now += TICK;
+            restart.update(now, true, true, false);
+            restart.addSample(now, 1.0, 0.0);
+            assertNone("disabled");
+        }
+        double disabled = now;
+        loop();
+        restart.addSample(disabled, Math.toRadians(40.0), 0.0); // arrives late
+        solves(9, 40.0);
+        assertNone("nine since");
+        solves(3, 40.0);
+        assertTurns(40.0);
+    }
+
+    /** Before the first contact it does not count: an auto that starts over then sets a wrong one again. */
+    @Test
+    void aHeadingThatTheCamerasSetEndsIt() {
+        restart.camerasSetHeading();
+        assertEquals(State.BOOTING, restart.state());
+        loop();
+        assertEquals(State.WATCHING, restart.state());
+        restart.camerasSetHeading();
+        assertEquals(State.DONE, restart.state());
+        solves(30, 90.0);
+        assertNone("the cameras set it");
     }
 
     @Test

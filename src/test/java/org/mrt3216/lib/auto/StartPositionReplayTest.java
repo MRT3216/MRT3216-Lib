@@ -137,6 +137,7 @@ class StartPositionReplayTest {
                             List.of(new CameraConfig("replayed", MOUNT)),
                             camera);
             vision.correctHeadingWhileDisabled();
+            vision.correctHeadingAfterRestart();
             start = new StartPosition(drive, vision, () -> auto);
             // As LoggedRobot does: the first table of a log is that of the constructor.
             Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
@@ -266,6 +267,9 @@ class StartPositionReplayTest {
                     if (random.nextInt(80) == 0) {
                         DriverStationSim.setAllianceStationId(stations[random.nextInt(3)]);
                     }
+                    if (random.nextInt(300) == 0) {
+                        DriverStationSim.setFmsAttached(random.nextBoolean());
+                    }
                     if (i > LOOPS / 2 && random.nextInt(200) == 0) {
                         DriverStationSim.setEnabled(random.nextBoolean());
                     }
@@ -319,7 +323,9 @@ class StartPositionReplayTest {
             loops++;
             for (String key : COMPARED) {
                 String logged = table.get("RealOutputs/" + key, "not there");
-                if (!logged.equals(table.get("ReplayOutputs/" + key, "not there"))) {
+                boolean missing = loops > 1 && logged.equals("not there"); // the first is the constructor's
+                if (missing
+                        || !logged.equals(table.get("ReplayOutputs/" + key, "not there"))) {
                     if (different++ < 5) {
                         System.out.println(
                                 "loop " + loops + ", " + key + ": " + logged + " / "

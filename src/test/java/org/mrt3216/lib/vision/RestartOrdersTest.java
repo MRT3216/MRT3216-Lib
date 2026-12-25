@@ -66,7 +66,7 @@ class RestartOrdersTest {
             }
             double fresh = first.now();
             for (Loop loop : loops) {
-                if (loop.setBy() != SetBy.NOBODY || loop.blocked()) {
+                if (loop.setBy() != SetBy.NOBODY || loop.blocked() || !loop.enabled()) {
                     fresh = Math.max(fresh, loop.now());
                 }
             }
@@ -149,9 +149,10 @@ class RestartOrdersTest {
                 }
             }
         }
-        // Views alone, or views that go on in these phases, are enough; without views it never is.
+        // Views alone, or views that go on in these phases, are enough; without views, or disabled, never.
         assertTrue(correctedIn.get(Phase.VIEWS) > 1000, correctedIn.toString());
-        assertTrue(correctedIn.get(Phase.DISABLED) > 1000, correctedIn.toString());
+        assertTrue(correctedIn.get(Phase.CLOCK_AHEAD) > 1000, correctedIn.toString());
+        assertEquals(null, correctedIn.get(Phase.DISABLED), correctedIn.toString());
         assertEquals(null, correctedIn.get(Phase.BLOCKED), correctedIn.toString());
     }
 
@@ -238,7 +239,7 @@ class RestartOrdersTest {
             }
             OptionalDouble correction = restart.correction();
             if (correction.isPresent()) {
-                restart.corrected();
+                restart.camerasSetHeading();
             }
             if (rule.next(loop) != correction.isPresent()) {
                 throw new AssertionError(
