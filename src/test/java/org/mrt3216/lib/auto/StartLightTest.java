@@ -26,6 +26,7 @@ class StartLightTest {
     private boolean onField = true;
     private boolean autoChosen = true;
     private boolean disagree = false;
+    private boolean buttonOff = false;
 
     private static Pose2d at(double x, double y) {
         return new Pose2d(x, y, Rotation2d.fromDegrees(20.0));
@@ -41,7 +42,7 @@ class StartLightTest {
                 new StartLight(color, message),
                 StartLight.of(
                         new StartLight.Known(
-                                alliance, onField, autoChosen, start, source, seen, disagree)));
+                                alliance, onField, autoChosen, start, source, seen, disagree, buttonOff)));
     }
 
     @Test
@@ -77,6 +78,20 @@ class StartLightTest {
         assertLight(Color.YELLOW, "NO TAG SEEN");
         disagree = true;
         assertLight(Color.YELLOW, "CAMERAS DISAGREE");
+    }
+
+    /** Teleop drives by that heading too, so it does not wait for an auto. */
+    @Test
+    void aButtonThatTheCamerasContradictIsRed() {
+        source = HeadingSource.DRIVER;
+        buttonOff = true;
+        assertLight(Color.RED, "HEADING BUTTON OFF");
+        autoChosen = false;
+        onField = false;
+        seen = Optional.empty();
+        assertLight(Color.RED, "HEADING BUTTON OFF");
+        alliance = Optional.empty();
+        assertLight(Color.RED, "NO ALLIANCE");
     }
 
     @Test

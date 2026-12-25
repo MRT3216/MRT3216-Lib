@@ -92,7 +92,8 @@ public final class StartPosition {
                                     start,
                                     drive.headingSource(),
                                     vision.recentPose(SEEN_SECS),
-                                    vision.camerasDisagree()));
+                                    vision.camerasDisagree(),
+                                    vision.driverHeadingLooksWrong()));
             Logger.recordOutput("Dashboard/Start/Color", light.color());
             Logger.recordOutput("Dashboard/Start/Message", light.message());
         }

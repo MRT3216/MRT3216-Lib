@@ -37,6 +37,7 @@ record StartLight(Color color, String message) {
      * @param source where the heading comes from
      * @param seen where the cameras see the robot now, if they do
      * @param camerasDisagree whether two cameras say different headings
+     * @param driverHeadingLooksWrong whether the cameras say another heading than the driver's button set
      */
     record Known(
             Optional<Alliance> alliance,
@@ -45,7 +46,8 @@ record StartLight(Color color, String message) {
             Optional<Pose2d> start,
             HeadingSource source,
             Optional<Pose2d> seen,
-            boolean camerasDisagree) {}
+            boolean camerasDisagree,
+            boolean driverHeadingLooksWrong) {}
 
     static StartLight of(Known known) {
         if (known.alliance().isEmpty()) {
@@ -54,6 +56,10 @@ record StartLight(Color color, String message) {
         boolean checked = known.source() == HeadingSource.CAMERAS && known.seen().isPresent();
         if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
+        }
+        if (known.driverHeadingLooksWrong()) {
+            // The driver's heading stays, and teleop would drive by it too.
+            return new StartLight(Color.RED, "HEADING BUTTON OFF");
         }
         if (!known.autoChosen()) {
             // In practice that is often on purpose.

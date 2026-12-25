@@ -306,7 +306,8 @@ class StartPositionTest {
         loops(150);
         assertEquals(HeadingSource.DRIVER, drive.headingSource());
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-6);
-        assertEquals("NO TAG SEEN", startPosition.light().message());
+        assertEquals(new StartLight(StartLight.Color.RED, "HEADING BUTTON OFF"), startPosition.light());
+        assertTrue(startPosition.alerts());
         chosen = new PathPlannerAuto(Commands.idle(), new Pose2d(3.0, 3.0, Rotation2d.fromDegrees(-90.0)));
         loops(5);
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-6, "no guess in its place");

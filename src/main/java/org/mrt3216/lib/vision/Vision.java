@@ -266,6 +266,11 @@ public class Vision extends SubsystemBase {
         return disabledHeading.state() == DisabledHeading.State.CAMERAS_DISAGREE;
     }
 
+    /** Whether steady views say another heading than the one the driver set, while the robot is disabled. */
+    public boolean driverHeadingLooksWrong() {
+        return disabledHeading.state() == DisabledHeading.State.DRIVER;
+    }
+
     /** The dashboard text for a camera that cannot be read, or empty when it can. */
     String cameraErrorText(int cameraIndex) {
         String error = inputs[cameraIndex].error;

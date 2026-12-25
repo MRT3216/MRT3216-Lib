@@ -49,7 +49,8 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
 
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there. Green: the cameras see
 the robot within 1 m of its start. Yellow: nobody has checked (`NO TAG SEEN`). Red: no alliance, no auto chosen on a
-field, too far from the start, or at the other end of the field. Nothing of this changes what an auto does.
+field, too far from the start, at the other end of the field, or `HEADING BUTTON OFF`: the cameras see another heading
+than the button set. Place the robot facing away from our drivers and press it again. Nothing of this changes what an auto does.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.
