@@ -323,6 +323,10 @@ class OdometryGuardTest {
 
             drive.setPose(Pose2d.ZERO);
             double resetTime = clock;
+            for (FakeModuleIO module : io) {
+                module.timestamps = new double[0];
+            }
+            drive.periodic(); // the rest of that loop, had the reset come before the drive's part
             roll(0.0, 0.1);
             // Taken before the reset, and only here now.
             drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), resetTime - 0.05, trusted);

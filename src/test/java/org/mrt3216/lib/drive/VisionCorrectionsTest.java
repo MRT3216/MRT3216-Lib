@@ -122,7 +122,7 @@ class VisionCorrectionsTest {
         assertEquals(1, kept.keptCount());
         kept.odometryUpdated(10.0, new double[] {10.0});
         assertEquals(1, kept.keptCount());
-        kept.odometryUpdated(10.2, new double[] {10.2});
+        kept.odometryUpdated(10.2, new double[] {10.0, 10.2});
         assertEquals(0, kept.keptCount(), "forgotten, or a whole match of them would pile up");
     }
 
