@@ -42,6 +42,7 @@ import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
@@ -293,6 +294,7 @@ class AutoFromHereTest {
     private void assertStoodStill(Pose2d there, String why) {
         assertNear(there, truth(), 1e-6, "it did not move");
         assertTrue(startPosition.alerts());
+        assertEquals("Auto stands still: " + why, startPosition.alertText());
         assertEquals(why, startPosition.light().message());
         assertEquals(StartLight.Color.RED, startPosition.light().color());
     }
@@ -610,8 +612,65 @@ class AutoFromHereTest {
         for (int i = 0; i < 160; i++) {
             place(offStart(0.0, 0.8, 0.0));
             loops(1);
-            assertEquals(i < 149 ? 0 : pathsBegun, pathsBegun, "loop " + i);
+            if (i < 149) {
+                assertEquals(0, pathsBegun, "loop " + i);
+            } else if (i > 152) {
+                assertEquals(1, pathsBegun, "loop " + i);
+            }
         }
-        assertEquals(1, pathsBegun);
+        double meters = truth().getTranslation().getDistance(drive.getPose().getTranslation());
+        assertTrue(meters < 0.4, "the path does not put the pose at its start: " + meters);
+    }
+
+    /** An auto that stood still did not run, so it says nothing about where the robot is now. */
+    @Test
+    void afterStandingStillAnOldPoseFromFarAwayDoesNotCountEither() {
+        place(offStart(0.0, 1.5, 0.0));
+        uncover(true);
+        loops(150);
+        enableAuto();
+        loops(10);
+        disable();
+        uncover(false);
+        place(START);
+        loops(150);
+        assertEquals("NO TAG SEEN", startPosition.light().message());
+        enableAuto();
+        loops(300);
+        assertNear(END, truth(), 0.06, "placed at its start");
+    }
+
+    @Test
+    void aRobotThatStillMovesIsStopped() {
+        place(offStart(0.0, 1.5, 0.0));
+        uncover(true);
+        loops(150);
+        drive.runVelocity(new ChassisVelocities(1.0, 0.0, 0.0));
+        loops(1);
+        enableAuto();
+        loops(3);
+        Pose2d there = truth();
+        loops(50);
+        assertStoodStill(there, "1.5 M FROM START");
+    }
+
+    /** What it assumed is still a guess, so tags that it sees after the auto may turn it. */
+    @Test
+    void placedCrookedWithoutTagsTheCamerasFindItAfterTheAuto() {
+        place(offStart(0.0, 0.0, 45.0));
+        loops(150);
+        enableAuto();
+        loops(90);
+        disable();
+        uncover(true);
+        loops(200);
+        assertEquals(HeadingSource.CAMERAS, drive.headingSource());
+        assertNear(truth(), drive.getPose(), 0.15, "right before teleop");
+    }
+
+    @Test
+    void theChoosersNoneIsNoAuto() {
+        Command none = AutoSetup.buildAutoChooser("Test/None").get();
+        assertSame(none, startPosition.autoFrom(none, DriveToPose.Config.defaults()));
     }
 }

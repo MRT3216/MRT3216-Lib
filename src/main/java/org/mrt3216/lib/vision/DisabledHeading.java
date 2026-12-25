@@ -11,7 +11,9 @@ import java.util.OptionalDouble;
  *
  * <p>One camera has to see enough steady views by itself ({@link AgreedHeading}), and not one view of any
  * other camera may be far from it. If cameras disagree, nobody can tell which is right, so nothing happens.
- * A heading that the driver set stays, whatever the cameras see; they can only confirm it.
+ * A heading that the driver set stays, whatever the cameras see; they can only confirm it. The same goes for
+ * every heading but a guess once the robot was enabled: a camera can be knocked in a match, and then agrees
+ * with itself, while the gyro has kept a heading that was right.
  *
  * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -26,8 +28,8 @@ final class DisabledHeading {
     enum State {
         /** Enabled, turning, or the heading may not come from the cameras now. */
         OFF,
-        /** The driver set another heading. */
-        DRIVER,
+        /** The cameras say another heading, but may not change the one we have. */
+        CONTRADICTED,
         /** Too few views, or a camera disagrees with itself. */
         WAITING,
         /** Two cameras disagree with each other. */
@@ -75,13 +77,20 @@ final class DisabledHeading {
         cameras[camera].addSample(timestamp, visionYawRad, robotYawRad);
     }
 
-    /** Decides, after this loop's samples. */
-    State decide(HeadingSource source) {
-        state = look(source);
+    /**
+     * Decides, after this loop's samples.
+     *
+     * @param source where the robot's heading comes from
+     * @param wasEnabled whether the robot was ever enabled since it booted
+     */
+    State decide(HeadingSource source, boolean wasEnabled) {
+        boolean stays =
+                source == HeadingSource.DRIVER || (wasEnabled && source != HeadingSource.GUESS);
+        state = look(stays);
         return state;
     }
 
-    private State look(HeadingSource source) {
+    private State look(boolean stays) {
         correctionRad = Double.NaN;
         if (!allowed) {
             return State.OFF;
@@ -96,8 +105,8 @@ final class DisabledHeading {
                     return State.CAMERAS_DISAGREE;
                 }
             }
-            if (source == HeadingSource.DRIVER && Math.abs(agreed.getAsDouble()) > RIGHT_WITHIN_RAD) {
-                return State.DRIVER;
+            if (stays && Math.abs(agreed.getAsDouble()) > RIGHT_WITHIN_RAD) {
+                return State.CONTRADICTED;
             }
             correctionRad = agreed.getAsDouble();
             return State.AGREED;

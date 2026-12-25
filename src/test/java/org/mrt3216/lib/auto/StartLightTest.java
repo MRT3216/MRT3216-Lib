@@ -27,7 +27,7 @@ class StartLightTest {
     private boolean autoChosen = true;
     private boolean disagree = false;
     private boolean autoRan = false;
-    private boolean buttonOff = false;
+    private boolean contradicted = false;
 
     private static Pose2d at(double x, double y) {
         return new Pose2d(x, y, Rotation2d.fromDegrees(20.0));
@@ -43,15 +43,23 @@ class StartLightTest {
                 new StartLight(color, message),
                 StartLight.of(
                         new StartLight.Known(
-                                alliance, onField, autoChosen, start, source, seen, disagree, autoRan, buttonOff)));
+                                alliance, onField, autoChosen, start, source, seen, disagree, autoRan, contradicted)));
     }
 
     @Test
     void seenAtItsStartItIsReady() {
         assertLight(Color.GREEN, "READY");
-        start = Optional.empty(); // an auto that starts anywhere
-        seen = Optional.of(at(7.0, 7.0));
-        assertLight(Color.GREEN, "READY");
+    }
+
+    /** Any command that is no PathPlanner auto, or one without a starting pose. */
+    @Test
+    void anAutoWithoutAKnownStartIsNotGreen() {
+        start = Optional.empty();
+        assertLight(Color.YELLOW, "START NOT KNOWN");
+        seen = Optional.of(at(14.0, 7.0));
+        assertLight(Color.RED, "NOT AT THE BLUE END");
+        seen = Optional.empty();
+        assertLight(Color.YELLOW, "NO TAG SEEN");
     }
 
     @Test
@@ -95,14 +103,14 @@ class StartLightTest {
 
     /** Teleop drives by that heading too, so it does not wait for an auto. */
     @Test
-    void aButtonThatTheCamerasContradictIsRed() {
+    void aHeadingThatTheCamerasContradictIsRed() {
         source = HeadingSource.DRIVER;
-        buttonOff = true;
-        assertLight(Color.RED, "HEADING BUTTON OFF");
+        contradicted = true;
+        assertLight(Color.RED, "CHECK HEADING");
         autoChosen = false;
         onField = false;
         seen = Optional.empty();
-        assertLight(Color.RED, "HEADING BUTTON OFF");
+        assertLight(Color.RED, "CHECK HEADING");
         alliance = Optional.empty();
         assertLight(Color.RED, "NO ALLIANCE");
     }

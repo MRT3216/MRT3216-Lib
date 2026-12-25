@@ -126,7 +126,11 @@ public final class StartPosition {
         } else if (start.isPresent()) {
             autoStart = start.get();
             if (!knowsWhereItIs(autoStart)) {
+                boolean guessed = drive.headingSource() == HeadingSource.GUESS;
                 drive.setPose(autoStart);
+                if (guessed) {
+                    drive.doubtHeading(); // it still is a guess: cameras that see tags later may correct it
+                }
             } else if (StartLight.isTooFar(drive.getPose(), autoStart)) {
                 standsStill = Optional.of(StartLight.tooFar(drive.getPose(), autoStart));
             }
@@ -185,7 +189,7 @@ public final class StartPosition {
                                             : vision.recentPose(SEEN_SECS),
                                     vision.camerasDisagree(),
                                     autoRan,
-                                    vision.driverHeadingLooksWrong()));
+                                    vision.camerasContradictHeading()));
             Logger.recordOutput("Dashboard/Start/Color", light.color());
             Logger.recordOutput("Dashboard/Start/Message", light.message());
         }
@@ -206,6 +210,11 @@ public final class StartPosition {
     /** Whether the alert is on, for tests. */
     boolean alerts() {
         return NOT_READY_ALERT.get();
+    }
+
+    /** What the alert says, for tests. */
+    String alertText() {
+        return NOT_READY_ALERT.getText();
     }
 
     /** What the drive team was last told, for tests. */

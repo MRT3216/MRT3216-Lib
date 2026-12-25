@@ -103,6 +103,7 @@ public class Vision extends SubsystemBase {
     private final DisabledHeading disabledHeading;
     private boolean correctsAfterRestart = false;
     private boolean correctsWhileDisabled = false;
+    private boolean wasEnabled = false;
     /** Set only when the robot asked for the correction. */
     private Optional<VisionConsumer.HeadingControl> headingControl = Optional.empty();
     private int headingSetCount = 0;
@@ -266,9 +267,12 @@ public class Vision extends SubsystemBase {
         return disabledHeading.state() == DisabledHeading.State.CAMERAS_DISAGREE;
     }
 
-    /** Whether steady views say another heading than the one the driver set, while the robot is disabled. */
-    public boolean driverHeadingLooksWrong() {
-        return disabledHeading.state() == DisabledHeading.State.DRIVER;
+    /**
+     * Whether steady views say another heading than ours, while the robot is disabled, and may not change it:
+     * the driver set it, or the robot was enabled since.
+     */
+    public boolean camerasContradictHeading() {
+        return disabledHeading.state() == DisabledHeading.State.CONTRADICTED;
     }
 
     /** The dashboard text for a camera that cannot be read, or empty when it can. */
@@ -340,7 +344,7 @@ public class Vision extends SubsystemBase {
      * Lets vision set the robot's heading while the robot is disabled and stands still, so that it may be
      * placed at any angle. Off unless this is called, at boot. It needs about a second of steady views of two
      * or more tags, and repeats when the robot was turned by hand and the gyro missed it. It never overrules
-     * a heading that the driver set. Logged under {@code Vision/DisabledHeading}, and as {@code
+     * a heading that the driver set and, once the robot was enabled, only a guess. Logged under {@code Vision/DisabledHeading}, and as {@code
      * Drive/HeadingSource}.
      *
      * @throws IllegalStateException as {@link #correctHeadingAfterRestart}
@@ -549,6 +553,7 @@ public class Vision extends SubsystemBase {
         restartInputs.fmsAttached = RobotState.isFMSAttached();
         restartInputs.enabled = RobotState.isEnabled();
         Logger.processInputs("Vision/RestartHeading/Inputs", restartInputs);
+        wasEnabled |= restartInputs.enabled;
         restartHeading.update(
                 now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled);
         disabledHeading.update(
@@ -586,7 +591,7 @@ public class Vision extends SubsystemBase {
             return;
         }
         VisionConsumer.HeadingControl control = headingControl.get();
-        if (disabledHeading.decide(control.headingSource()) == DisabledHeading.State.AGREED) {
+        if (disabledHeading.decide(control.headingSource(), wasEnabled) == DisabledHeading.State.AGREED) {
             OptionalDouble correction = disabledHeading.correction();
             if (correction.isEmpty()) {
                 control.confirmHeading();
