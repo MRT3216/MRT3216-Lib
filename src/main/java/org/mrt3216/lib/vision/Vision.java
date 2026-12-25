@@ -116,7 +116,7 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
-    /** When multi-tag solves last agreed with the robot's heading, seconds. */
+    /** Capture time of the newest multi-tag solve that agreed with the robot's heading, seconds. */
     private double lastHeadingAgreement = Double.NEGATIVE_INFINITY;
 
     /**
@@ -466,9 +466,11 @@ public class Vision extends SubsystemBase {
         headingCheck.update(now);
         double medianDeg = Math.toDegrees(headingCheck.medianErrorRad());
         boolean mismatched = isHeadingMismatched();
-        if (!mismatched && !Double.isNaN(medianDeg)) {
-            lastHeadingAgreement = now;
-        }
+        // The time of the frame, not of this loop: without new frames the trust must not go on.
+        lastHeadingAgreement =
+                Math.max(
+                        lastHeadingAgreement,
+                        headingCheck.newestAgreementSecs(Math.toRadians(HEADING_MISMATCH_LIMIT_DEG)));
         Logger.recordOutput("Vision/HeadingCheck/MedianErrorDeg", medianDeg);
         Logger.recordOutput("Vision/HeadingCheck/Samples", headingCheck.sampleCount());
         Logger.recordOutput("Vision/HeadingCheck/Mismatched", mismatched);
