@@ -65,9 +65,8 @@ public final class SimTruePose {
     }
 
     /**
-     * Teleports the true pose (e.g. when the robot pose is reset at the start of an auto). This
-     * also throws away the drift so far, so a robot that re-seeds its pose mid-match in sim hides
-     * the drift this class exists to show.
+     * Picks the robot up and puts it here. Only for placing the simulated robot: when the code resets
+     * its own pose the real robot does not move, so neither does this one.
      */
     public void reset(SwerveModulePosition[] positions, Pose2d newPose) {
         lastPositions = copy(positions);
