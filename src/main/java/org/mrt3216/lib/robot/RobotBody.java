@@ -16,6 +16,9 @@ public interface RobotBody {
      * <p>It is cancelled as soon as auto is no longer enabled, also when it may run while disabled, and when
      * the alliance changes. That stops only this command: one that it schedules by itself goes on.
      *
+     * <p>Asked for at every start of auto, also when auto then stands still: something else may have
+     * scheduled the command already. Give the same object each time for that to be noticed.
+     *
      * @return the auto command, or null for none
      */
     Command getAutonomousCommand();

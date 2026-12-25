@@ -26,7 +26,7 @@ import org.wpilib.driverstation.Alliance;
  *
  * <p>A new match is another match number, or any auto after teleop, as some fields send no number. The
  * numbers seen while the auto's command ran are its match; if there were none, the first one after it is. A
- * number that is missing says nothing. After a restart of the robot code nothing is known of an earlier auto.
+ * number that is missing, or that comes without the field, says nothing. After a restart of the robot code nothing is known of an earlier auto.
  *
  * <p>Pure: fed values, no Driver Station, so it is unit tested.
  */
@@ -78,11 +78,13 @@ final class AutoGuard {
     Optional<String> enabled(Loop loop, boolean mayRepeat) {
         sameEnable = false;
         noteField(loop, false); // the field can come in this very loop
+        // Without the field the number can be an old one, so it says nothing.
+        String matchKey = loop.onField() ? loop.matchKey() : "";
         boolean sameMatch =
                 ranOnField
                         && (ranIn.isEmpty()
-                                || loop.matchKey().isEmpty()
-                                || ranIn.contains(loop.matchKey()));
+                                || matchKey.isEmpty()
+                                || ranIn.contains(matchKey));
         if (sameMatch && (loop.onField() || justRan(loop)) && !mayRepeat) {
             return Optional.of(ALREADY_RAN);
         }

@@ -55,6 +55,8 @@ public abstract class MrtRobot extends LoggedRobot {
     private final MatchSummary summary = MatchSummary.shared();
     private double lastLoopSecs = Double.NaN;
     private Command autonomousCommand;
+    /** What the robot wants to run in this auto, also while auto stands still. */
+    private Command chosenAuto;
     /** Auto was just enabled, and its command is still to be started. */
     private boolean autoWanted = false;
     /** Whether the auto's command got to its start. */
@@ -302,7 +304,11 @@ public abstract class MrtRobot extends LoggedRobot {
         }
         if (autoWanted) {
             autoWanted = false;
+            chosenAuto = body.getAutonomousCommand();
             autoHeld = startAuto(loop);
+        }
+        if (loop.autoEnabled() && autoHeld.isPresent() && chosenAuto != null) {
+            chosenAuto.cancel(); // something else may have scheduled it
         }
         boolean running = autonomousCommand != null && autonomousCommand.isScheduled();
         Optional<String> stop = autoGuard.check(loop, running);
@@ -329,7 +335,7 @@ public abstract class MrtRobot extends LoggedRobot {
         if (held.isPresent()) {
             return held;
         }
-        autonomousCommand = body.getAutonomousCommand();
+        autonomousCommand = chosenAuto;
         if (autonomousCommand == null) {
             return Optional.empty();
         }

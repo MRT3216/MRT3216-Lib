@@ -182,6 +182,57 @@ class AutoRunsOnceTest {
                 }
             }
         },
+        AN_OLD_NUMBER_WHILE_THE_FIELD_IS_AWAY {
+            @Override
+            void play(Field field) {
+                field.auto(5);
+                DriverStationSim.setFmsAttached(false);
+                DriverStationSim.setMatchNumber(field.match - 1);
+                field.disabled(2);
+                int steps = field.robot.steps;
+                field.auto(2);
+                field.expect(1, false, AutoGuard.ALREADY_RAN);
+                DriverStationSim.setFmsAttached(true);
+                DriverStationSim.setMatchNumber(field.match);
+                field.auto(5);
+                field.expect(1, false, AutoGuard.ALREADY_RAN);
+                assertEquals(steps, field.robot.steps, "not one more step");
+            }
+        },
+        SCHEDULED_BY_SOMEONE_ELSE_WHILE_AUTO_STANDS_STILL {
+            @Override
+            void play(Field field) {
+                field.robot.reuses = true;
+                field.robot.runsDisabled = true;
+                field.robot.kept = null;
+                Command auto = field.robot.body().getAutonomousCommand();
+                for (String held : new String[] {AutoGuard.NO_ALLIANCE, AutoGuard.ALREADY_RAN}) {
+                    boolean alreadyRan = held.equals(AutoGuard.ALREADY_RAN);
+                    if (alreadyRan) {
+                        DriverStationSim.setAllianceStationId(field.station);
+                        field.disabled(1);
+                        field.auto(2);
+                        field.expect(field.robot.starts, true, "");
+                    } else {
+                        DriverStationSim.setAllianceStationId(AllianceStationID.UNKNOWN);
+                    }
+                    field.disabled(2);
+                    CommandScheduler.getInstance().schedule(auto);
+                    field.disabled(2);
+                    int starts = field.robot.starts;
+                    int steps = field.robot.steps;
+                    field.auto(5);
+                    field.expect(starts, false, held);
+                    assertEquals(steps, field.robot.steps, "not one step, " + held);
+
+                    // Nor later in the same auto. Its start can't be undone, but it takes no step.
+                    CommandScheduler.getInstance().schedule(auto);
+                    field.auto(5);
+                    field.expect(starts + 1, false, held);
+                    assertEquals(steps, field.robot.steps, "not one step, " + held);
+                }
+            }
+        },
         ALREADY_SCHEDULED_BY_SOMEONE_ELSE {
             @Override
             void play(Field field) {

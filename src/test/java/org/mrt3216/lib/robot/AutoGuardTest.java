@@ -129,7 +129,11 @@ class AutoGuardTest {
         guard.teleopStarted();
         assertEquals(MAY_RUN, enable(true, "Q12", RED, false));
         now += 1.0;
-        assertEquals(MAY_RUN, enable(false, "Q13", RED, false), "another match");
+        assertEquals(
+                Optional.of(AutoGuard.ALREADY_RAN),
+                enable(false, "Q13", RED, false),
+                "without the field the number may be an old one");
+        assertEquals(MAY_RUN, enable(true, "Q13", RED, false), "another match");
         guard.teleopStarted();
         assertEquals(MAY_RUN, enable(true, "Q12", RED, false));
         now += 1.0;

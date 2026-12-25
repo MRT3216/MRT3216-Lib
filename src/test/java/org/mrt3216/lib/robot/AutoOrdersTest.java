@@ -174,7 +174,10 @@ class AutoOrdersTest {
             whileItRan.remove("");
             Set<String> numbers = whileItRan.isEmpty() ? Set.of(firstAfter) : whileItRan;
             boolean sameNumber =
-                    step.number().isEmpty() || numbers.contains("") || numbers.contains(step.number());
+                    step.number().isEmpty()
+                            || !step.onField() // an old number, perhaps
+                            || numbers.contains("")
+                            || numbers.contains(step.number());
             return wasOnField && sameNumber && (step.onField() || step.now() - over <= 30.0);
         }
     }
