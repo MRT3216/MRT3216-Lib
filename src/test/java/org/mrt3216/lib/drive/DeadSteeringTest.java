@@ -28,12 +28,14 @@ class DeadSteeringTest {
         String drive = "";
         double driveOutput = Double.NaN;
         double turnRotations = Double.NaN;
+        Rotation2d turnPosition = Rotation2d.ZERO;
 
         @Override
         public void updateInputs(ModuleIOInputs inputs) {
             inputs.driveConnected = true;
             inputs.turnConnected = turnConnected;
             inputs.turnEncoderConnected = true;
+            inputs.turnPosition = turnPosition;
         }
 
         @Override
@@ -85,12 +87,41 @@ class DeadSteeringTest {
         assertEquals("velocity", io.drive);
     }
 
+    /**
+     * The angle still says where the wheel should point, for the log and for the motor. The wheel
+     * stands at 10 degrees; a target more than 90 degrees away is reached backwards.
+     */
+    @Test
+    void aWheelThatLostItsSteeringIsStillToldItsAngle() {
+        double[] target = {30.0, -50.0, 170.0, -130.0};
+        double[] shortestWay = {30.0, -50.0, -10.0, 50.0};
+        double[] direction = {1.0, 1.0, -1.0, -1.0};
+        io.turnPosition = Rotation2d.fromDegrees(10.0);
+        for (boolean connected : new boolean[] {false, true}) {
+            io.turnConnected = connected;
+            for (int i = 0; i < target.length; i++) {
+                String what = target[i] + " degrees, connected " + connected;
+                io.turnRotations = Double.NaN;
+                module.periodic();
+                SwerveModuleVelocity sent =
+                        module.runSetpoint(
+                                new SwerveModuleVelocity(2.0, Rotation2d.fromDegrees(target[i])));
+                assertEquals(shortestWay[i], sent.angle.getDegrees(), 1e-9, what);
+                assertEquals(shortestWay[i] / 360.0, io.turnRotations, 1e-9, what);
+                double offBy = Math.toRadians(shortestWay[i] - 10.0);
+                double wanted = connected ? 2.0 * direction[i] * Math.cos(offBy) : 0.0;
+                assertEquals(wanted, sent.velocity, 1e-9, what);
+            }
+        }
+    }
+
     @Test
     void characterizationDoesNotDriveItEither() {
         io.turnConnected = false;
         module.periodic();
         module.runCharacterization(6.0);
         assertEquals("coast", io.drive);
+        assertEquals(0.0, io.turnRotations, 1e-9, "still told to point straight");
     }
 
     @Test
