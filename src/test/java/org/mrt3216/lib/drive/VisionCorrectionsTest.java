@@ -152,4 +152,47 @@ class VisionCorrectionsTest {
         corrections.add(Pose2d.ZERO, 2.1, seen(0, 0, 0, 0.02).stdDevs());
         assertSame(Pose2d.ZERO, estimator.getEstimatedPosition());
     }
+
+    /** On WPILib's estimator, which gives such a frame to its first sample after the reset. */
+    @Test
+    void aFrameFromBeforeAResetThatArrivesLateChangesNothing() {
+        apply(List.of());
+        estimator.resetPosition(Rotation2d.ZERO, wheels(2.0), Pose2d.ZERO);
+        corrections.reset();
+        estimator.updateWithTime(2.02, Rotation2d.ZERO, wheels(2.0));
+        corrections.odometryUpdated(2.02);
+        Seen late = seen(1.99, 5.0, 3.0, 0.02);
+        corrections.add(late.pose(), late.timestamp(), late.stdDevs());
+        assertSame(Pose2d.ZERO, estimator.getEstimatedPosition());
+
+        // Nor when a later frame makes the kept ones be given again.
+        estimator.updateWithTime(2.04, Rotation2d.ZERO, wheels(2.0));
+        corrections.odometryUpdated(2.04);
+        corrections.add(Pose2d.ZERO, 2.03, late.stdDevs());
+        assertSame(Pose2d.ZERO, estimator.getEstimatedPosition());
+        assertEquals(1, corrections.keptCount());
+    }
+
+    /** One loop brings several samples; those before 5.02 may have been taken before the reset. */
+    @Test
+    void framesCountFromTheEndOfTheFirstLoopAfterAReset() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        Matrix<N3, N1> stdDevs = seen(0, 0, 0, 0.05).stdDevs();
+        kept.odometryUpdated(4.98, 5.0);
+        kept.add(Pose2d.ZERO, 4.9, stdDevs);
+        assertEquals(List.of(4.9), given, "no reset yet");
+
+        kept.reset();
+        kept.odometryUpdated(); // a loop without samples
+        kept.add(Pose2d.ZERO, 5.03, stdDevs);
+        kept.odometryUpdated(5.005, 5.01, 5.02);
+        kept.add(Pose2d.ZERO, 5.0, stdDevs);
+        kept.add(Pose2d.ZERO, 5.015, stdDevs);
+        assertEquals(List.of(4.9), given);
+        kept.add(Pose2d.ZERO, 5.02, stdDevs);
+        kept.odometryUpdated(5.03, 5.04, 5.05); // later loops move nothing
+        kept.add(Pose2d.ZERO, 5.03, stdDevs);
+        assertEquals(List.of(4.9, 5.02, 5.03), given);
+    }
 }

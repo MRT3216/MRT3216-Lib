@@ -7,6 +7,7 @@ package org.mrt3216.lib.drive;
 
 import static org.wpilib.units.Units.Volts;
 
+import java.util.Arrays;
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.CollisionDetector;
@@ -308,11 +309,11 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
 
             poseEstimator.updateWithTime(
                     sampleTimestamps[i], heading, odometryGuard.positions());
-            visionCorrections.odometryUpdated(sampleTimestamps[i]);
             if (simTruePose != null) {
                 simTruePose.update(modulePositions);
             }
         }
+        visionCorrections.odometryUpdated(Arrays.copyOf(sampleTimestamps, sampleCount));
         if (simTruePose != null) {
             Logger.recordOutput("Drive/SimTruePose", simTruePose.getPose());
             Logger.recordOutput("Drive/SimSlipFraction", simTruePose.getSlipFraction());
