@@ -43,7 +43,7 @@ class SteerFallbackSimTest {
     private static final double STEER_RATIO = 12.8;
     private static final double CLOSE = 0.02; // rotations, 7 degrees
 
-    private static int nextId = 19; // no other test uses 19 to 24
+    private static int nextId = 1; // no other test uses 1 to 8
 
     /** The module, and a steering that turns as its motor says. */
     private static final class Rig {
@@ -303,6 +303,25 @@ class SteerFallbackSimTest {
         for (double target : new double[] {-0.1, 0.2}) {
             rig.steersTo(target, "bad magnet, to " + target);
         }
+    }
+
+    /**
+     * Without its CANcoder the motor says 0, and here that is also where the wheel points: nothing
+     * looks wrong but that it does not follow its target.
+     */
+    @Test
+    void aWheelThatPointsAtZeroWhenItsCancoderDiesIsSeenByWhatItDoesNotDo() {
+        enable(true);
+        Rig rig = new Rig(false, 0.1, SteerFeedbackType.FusedCANcoder);
+        rig.run(1.0);
+        rig.steersTo(0.0, "healthy");
+        rig.silenceCancoder(true);
+        rig.run(0.4);
+        assertFalse(rig.seen.turnSteeringLost, "its angle is still right");
+        rig.target = 0.2;
+        assertTrue(rig.run(1.0, () -> rig.seen.turnSteeringLost), "it does not steer");
+        assertTrue(rig.run(3.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
+        rig.steersTo(0.2, "dead CANcoder");
     }
 
     @Test
