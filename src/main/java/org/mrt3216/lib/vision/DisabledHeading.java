@@ -69,12 +69,15 @@ final class DisabledHeading {
         for (AgreedHeading camera : cameras) {
             camera.update(now);
         }
+        if (!allowed) {
+            rightSecs = Double.NaN; // the light before a match needs a check from after the last enable
+        }
         if (!this.allowed) {
             startOver();
         }
     }
 
-    /** The robot's heading was set, by whatever but the cameras. Call after {@link #update}. */
+    /** The robot's heading was set or turned. Call after {@link #update}. */
     void headingSet() {
         startOver();
         changedSecs = now;
@@ -82,13 +85,7 @@ final class DisabledHeading {
         doubtedSecs = Double.NaN;
     }
 
-    /** The cameras turned the heading. */
-    void headingTurned() {
-        headingSet();
-        rightSecs = now;
-    }
-
-    /** The cameras confirmed the heading as it is. */
+    /** The heading is right now: it was confirmed or, after {@link #headingSet}, turned by what we said. */
     void headingConfirmed() {
         rightSecs = now;
         doubtedSecs = Double.NaN;

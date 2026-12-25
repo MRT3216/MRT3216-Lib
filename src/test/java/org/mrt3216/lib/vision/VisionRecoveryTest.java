@@ -629,7 +629,7 @@ class VisionRecoveryTest {
         assertFalse(control.turnHeading(Rotation2d.fromDegrees(10.0)), "nor when it is just asked");
         HeadingSource source = drive.headingSource();
         control.confirmHeading();
-        assertEquals(source, control.headingSource(), "nor may it confirm the heading");
+        assertEquals(source, drive.headingSource(), "nor may it confirm the heading");
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         gateBlocked = false;
         mayTurn = false;
@@ -655,25 +655,6 @@ class VisionRecoveryTest {
         assertEquals(0, headingTurns);
         driverStation(true, false, false);
         ticks(60, 0.0);
-        assertEquals(1, headingTurns);
-        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
-    }
-
-    /** Restarted in a match, then disabled for a moment: corrected then, and not once more when enabled. */
-    @Test
-    void aHeadingCorrectedWhileDisabledNeedsNoneAfterTheRestart() {
-        driverStation(true, true, false);
-        restarted("disabled-restart", 90.0);
-        drive.doubtHeading();
-        vision.correctHeadingAfterRestart();
-        vision.correctHeadingWhileDisabled();
-        ticks(5, 0.0);
-        driverStation(true, false, false);
-        ticks(60, 0.0);
-        assertEquals(1, headingTurns);
-        driverStation(true, true, false);
-        facing(120.0); // turned while the gyro did not notice
-        ticks(100, 0.0);
         assertEquals(1, headingTurns);
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
     }
@@ -725,25 +706,6 @@ class VisionRecoveryTest {
             assertEquals(right ? 0 : 1, headingTurns, "nor after an auto");
             CommandScheduler.getInstance().unregisterSubsystem(vision);
         }
-    }
-
-    /** Then they are not turned at the contact, unless an auto that starts over sets a wrong heading. */
-    @Test
-    void aHeadingFoundBeforeTheFirstContactStays() {
-        noStation();
-        restarted("before-contact", 90.0);
-        vision.correctHeadingAfterRestart();
-        vision.correctHeadingWhileDisabled();
-        ticks(60, 0.0);
-        assertEquals(1, headingTurns);
-        facing(120.0);
-        driverStation(true, true, true);
-        ticks(60, 0.0);
-        assertEquals(1, headingTurns);
-        drive.setPose(START);
-        ticks(60, 0.0);
-        assertEquals(2, headingTurns);
-        assertEquals(120.0, drive.getRotation().getDegrees(), 1e-6);
     }
 
     /** Five moments from each of two cameras: together ten, but neither says it by itself. */

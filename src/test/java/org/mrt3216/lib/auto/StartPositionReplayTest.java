@@ -37,11 +37,7 @@ import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
-import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.geometry.Rotation3d;
-import org.wpilib.math.geometry.Transform3d;
-import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
@@ -76,44 +72,6 @@ class StartPositionReplayTest {
         }
     }
 
-    /** Sees both tags from where the robot is, unless it is covered. */
-    private static final class Camera implements VisionIO {
-        boolean covered = false;
-        double facingDeg = 0.0;
-
-        @Override
-        public void updateInputs(VisionIOInputs inputs) {
-            inputs.connected = true;
-            inputs.frames = new FrameObservation[0];
-            inputs.tags = new TagObservation[0];
-            if (covered) {
-                return;
-            }
-            Pose3d camera =
-                    new Pose3d(new Pose2d(3.0, 4.0, Rotation2d.fromDegrees(facingDeg)))
-                            .transformBy(MOUNT);
-            inputs.frames =
-                    new FrameObservation[] {
-                        new FrameObservation(
-                                Timer.getTimestamp() - 0.001,
-                                true,
-                                new Transform3d(camera.getTranslation(), camera.getRotation()),
-                                0.3)
-                    };
-            inputs.tags =
-                    StartPositionTest.FIELD.getTags().stream()
-                            .map(
-                                    tag -> {
-                                        var to = new Transform3d(camera, tag.getPose());
-                                        return new TagObservation(0, tag.getID(), to, to, 0.1, true);
-                                    })
-                            .toArray(TagObservation[]::new);
-        }
-    }
-
-    private static final Transform3d MOUNT =
-            new Transform3d(new Translation3d(0.3, 0.1, 0.4), Rotation3d.ZERO);
-
     private static final class Robot extends LoggedRobot {
         final Hands hands = new Hands();
         final SwerveDrive drive;
@@ -134,7 +92,7 @@ class StartPositionReplayTest {
                             StartPositionTest.FIELD,
                             Set.of(),
                             VisionParams.defaults(),
-                            List.of(new CameraConfig("replayed", MOUNT)),
+                            List.of(new CameraConfig("replayed", StartPositionTest.ROBOT_TO_CAMERA)),
                             camera);
             vision.correctHeadingWhileDisabled();
             vision.correctHeadingAfterRestart();
@@ -228,7 +186,10 @@ class StartPositionReplayTest {
             try {
                 prepare();
                 Logger.addDataReceiver(new WPILOGWriter(args[0]));
-                Camera camera = new Camera();
+                double[] facingDeg = {0.0};
+                var camera =
+                        new StartPositionTest.Camera(
+                                () -> new Pose2d(3.0, 4.0, Rotation2d.fromDegrees(facingDeg[0])));
                 double[] yawDeg = {0.0};
                 GyroIO gyro =
                         new GyroIO() {
@@ -261,7 +222,7 @@ class StartPositionReplayTest {
                     }
                     if (random.nextInt(150) == 0) {
                         double turned = random.nextInt(360);
-                        camera.facingDeg += turned;
+                        facingDeg[0] += turned;
                         yawDeg[0] += random.nextBoolean() ? turned : 0.0;
                     }
                     if (random.nextInt(80) == 0) {
