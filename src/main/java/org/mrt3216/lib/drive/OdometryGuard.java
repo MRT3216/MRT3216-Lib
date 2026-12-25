@@ -191,17 +191,19 @@ final class OdometryGuard {
         return pause > dt && pause <= MAX_PAUSE_SECS ? speed[module] * pause : 0.0;
     }
 
-    /** Keeps a wheel's speed for {@link #pausedTravel}. A repeated reading leaves it alone. */
+    /**
+     * Keeps a wheel's speed for {@link #pausedTravel}. A repeated reading leaves it alone. The first move
+     * after a rest gives a speed near zero, since the rest is part of the time it is measured over.
+     */
     private void measureSpeed(int module, double timestamp, boolean counted, boolean changed) {
         if (counted && !changed) {
             return;
         }
-        double sinceLastMove = timestamp - lastMoveTime[module];
         double measured = timestamp - speedStartTime[module];
         double distance = lastRaw[module].distance;
         lastMoveTime[module] = timestamp;
-        if (!counted || !(sinceLastMove <= MAX_PAUSE_SECS)) {
-            speed[module] = 0.0; // a new count, or a wheel that was at rest: nothing to go on from
+        if (!counted) {
+            speed[module] = 0.0; // a new count: the step to it is not a speed
         } else if (measured >= SPEED_WINDOW_SECS) {
             speed[module] = (distance - speedStartDistance[module]) / measured;
         } else {

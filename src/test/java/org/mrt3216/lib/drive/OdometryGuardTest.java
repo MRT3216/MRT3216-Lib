@@ -253,6 +253,12 @@ class OdometryGuardTest {
         wheel.roll(4.0, 0.2);
         wheel.pause(0.0, 0.5);
         assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.15));
+        // A slow one: over the whole rest it would have made room for just this jump.
+        wheel = new OneWheel();
+        wheel.read(0.0, 0.0);
+        wheel.roll(0.3, 0.2);
+        wheel.pause(0.0, 0.5);
+        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.15));
         // Nor after one small move at the end of the stop.
         wheel = new OneWheel();
         wheel.read(0.0, 0.0);
@@ -278,17 +284,47 @@ class OdometryGuardTest {
         assertEquals(before + 3.0 * 0.060, wheel.counted(), 1e-9);
     }
 
-    /** Samples stamped almost at the same time must not look like a wheel at enormous speed. */
+    /** The jump itself, right before a pause, is not a speed that makes room for another one. */
     @Test
-    void timestampJitterDoesNotMakeRoomForAJump() {
+    void aJumpBeforeAPauseIsNoSpeed() {
         OneWheel wheel = new OneWheel();
         wheel.read(0.0, 0.0);
-        for (int i = 0; i < 50; i++) {
-            wheel.meters += 0.008;
-            wheel.read(i % 2 == 0 ? 1e-6 : 0.008 - 1e-6, wheel.meters);
-        }
+        wheel.roll(3.0, 0.2);
+        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters - 0.2));
+        wheel.meters -= 0.2;
         wheel.pause(0.0, 0.032);
-        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + 0.2 + 0.125));
+        assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters - 0.25));
+    }
+
+    /** With no pause, or one lost frame, the limit is what it always was, however fast the wheel is. */
+    @Test
+    void withoutAPauseSpeedMakesNoRoom() {
+        for (double pauseSecs : new double[] {0.0, SAMPLE_SECS}) {
+            OneWheel wheel = new OneWheel();
+            wheel.read(0.0, 0.0);
+            wheel.roll(4.0, 0.2);
+            wheel.pause(0.0, pauseSecs);
+            assertEquals(Reject.JUMP, wheel.read(SAMPLE_SECS, wheel.meters + NORMAL_LIMIT + 0.001));
+        }
+    }
+
+    /** Samples stamped almost at the same time must not look like a wheel at enormous speed. */
+    @Test
+    void timestampJitterDoesNotSpoilTheSpeed() {
+        for (int samples : new int[] {50, 51}) { // the last one late, or right behind the one before
+            for (boolean jump : new boolean[] {false, true}) {
+                OneWheel wheel = new OneWheel();
+                wheel.read(0.0, 0.0);
+                for (int i = 0; i < samples; i++) {
+                    wheel.meters += 0.016;
+                    wheel.read(i % 2 == 0 ? 1e-6 : 0.008 - 1e-6, wheel.meters);
+                }
+                wheel.pause(4.0, 0.036);
+                assertEquals(
+                        jump ? Reject.JUMP : Reject.NONE,
+                        wheel.read(SAMPLE_SECS, wheel.meters + (jump ? 0.2 : 0.0)));
+            }
+        }
     }
 
     /** The first sample sets the starting positions; then the pose starts at the origin. */
