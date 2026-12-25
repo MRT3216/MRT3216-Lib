@@ -32,7 +32,7 @@ class DisabledHeadingTest {
                 }
             }
         }
-        return heading.decide(HeadingSource.GUESS);
+        return heading.decide(HeadingSource.GUESS, true);
     }
 
     private void assertTurns(double degrees) {
@@ -86,12 +86,12 @@ class DisabledHeadingTest {
             sees(15, 90.0, 90.0);
             loop(rate);
             boolean still = Math.abs(rate) < 0.05;
-            assertEquals(still ? State.AGREED : State.OFF, heading.decide(HeadingSource.GUESS), "" + rate);
+            assertEquals(still ? State.AGREED : State.OFF, heading.decide(HeadingSource.GUESS, true), "" + rate);
             assertEquals(still, heading.correction().isPresent());
             loop(0.0);
             assertEquals(
                     still ? State.AGREED : State.WAITING,
-                    heading.decide(HeadingSource.GUESS),
+                    heading.decide(HeadingSource.GUESS, true),
                     "what was seen before it turned does not count");
         }
     }
@@ -99,15 +99,17 @@ class DisabledHeadingTest {
     @Test
     void theDriversHeadingIsOnlyEverConfirmed() {
         sees(15, 90.0, Double.NaN);
-        assertEquals(State.DRIVER, heading.decide(HeadingSource.DRIVER));
+        assertEquals(State.CONTRADICTED, heading.decide(HeadingSource.DRIVER, false));
         assertTrue(heading.correction().isEmpty());
         heading = new DisabledHeading(2);
         sees(15, 1.0, Double.NaN);
-        assertEquals(State.AGREED, heading.decide(HeadingSource.DRIVER));
+        assertEquals(State.AGREED, heading.decide(HeadingSource.DRIVER, false));
         for (HeadingSource other : new HeadingSource[] {HeadingSource.AUTO, HeadingSource.CAMERAS}) {
             heading = new DisabledHeading(2);
             sees(15, 90.0, Double.NaN);
-            assertEquals(State.AGREED, heading.decide(other), other.name());
+            assertEquals(State.AGREED, heading.decide(other, false), other.name());
+            assertEquals(State.CONTRADICTED, heading.decide(other, true), other.name() + ", once enabled");
+            assertTrue(heading.correction().isEmpty());
         }
     }
 }

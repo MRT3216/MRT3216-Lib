@@ -44,13 +44,18 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
 - `GUESS`: the start of the chosen auto or, without one, facing away from our drivers. Made again when the auto or
   the alliance changes, until the robot is first enabled.
 - `CAMERAS`: about a second of steady views of two or more tags, from one camera and with no other camera against it.
-- `DRIVER`: the heading button. It stays, whatever the cameras see, unless the alliance turns out to be another one.
+  Once the robot was enabled they replace only a guess, as a camera can be knocked in a match.
+- `DRIVER`: the heading button. The cameras can't turn it, unless they agreed with it before: then it counts as
+  `CAMERAS`, and until the robot is enabled they may turn it later. It no longer counts if the alliance turns out to
+  be another one.
 - `AUTO`: an auto set the pose to its start.
 
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there. Green: the cameras see
-the robot within 1 m of its start. Yellow: nobody has checked (`NO TAG SEEN`). Red: no alliance, no auto chosen on a
-field, too far from the start, at the other end of the field, or `HEADING BUTTON OFF`: the cameras see another heading
-than the button set. Place the robot facing away from our drivers and press it again. Nothing of this changes what an auto does.
+the robot within 1 m of its start. Yellow: nobody has checked (`NO TAG SEEN`), or it is no PathPlanner auto
+(`START NOT KNOWN`). Red: no alliance, no auto chosen on a
+field, too far from the start, at the other end of the field, or `CHECK HEADING`: the cameras see another heading
+than ours and may not change it. Place the robot facing away from our drivers and press the heading button. If that
+does not help, a camera's mount is off. One camera that is steadily wrong is believed, and the light is green. Nothing of this changes what an auto does.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

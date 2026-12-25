@@ -37,7 +37,7 @@ record StartLight(Color color, String message) {
      * @param source where the heading comes from
      * @param seen where the cameras see the robot now, if they do
      * @param camerasDisagree whether two cameras say different headings
-     * @param driverHeadingLooksWrong whether the cameras say another heading than the driver's button set
+     * @param camerasContradictHeading whether the cameras say another heading and may not change ours
      */
     record Known(
             Optional<Alliance> alliance,
@@ -47,7 +47,7 @@ record StartLight(Color color, String message) {
             HeadingSource source,
             Optional<Pose2d> seen,
             boolean camerasDisagree,
-            boolean driverHeadingLooksWrong) {}
+            boolean camerasContradictHeading) {}
 
     static StartLight of(Known known) {
         if (known.alliance().isEmpty()) {
@@ -57,9 +57,9 @@ record StartLight(Color color, String message) {
         if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
         }
-        if (known.driverHeadingLooksWrong()) {
-            // The driver's heading stays, and teleop would drive by it too.
-            return new StartLight(Color.RED, "HEADING BUTTON OFF");
+        if (known.camerasContradictHeading()) {
+            // Ours stays, and teleop would drive by it too.
+            return new StartLight(Color.RED, "CHECK HEADING");
         }
         if (!known.autoChosen()) {
             // In practice that is often on purpose.
@@ -70,6 +70,9 @@ record StartLight(Color color, String message) {
         }
         if (!checked) {
             return new StartLight(Color.YELLOW, "NO TAG SEEN");
+        }
+        if (known.start().isEmpty()) {
+            return new StartLight(Color.YELLOW, "START NOT KNOWN");
         }
         if (known.start().isPresent()) {
             double meters =

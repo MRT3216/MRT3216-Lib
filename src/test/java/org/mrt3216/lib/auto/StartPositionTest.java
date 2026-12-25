@@ -306,7 +306,7 @@ class StartPositionTest {
         loops(150);
         assertEquals(HeadingSource.DRIVER, drive.headingSource());
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-6);
-        assertEquals(new StartLight(StartLight.Color.RED, "HEADING BUTTON OFF"), startPosition.light());
+        assertEquals(new StartLight(StartLight.Color.RED, "CHECK HEADING"), startPosition.light());
         assertTrue(startPosition.alerts());
         chosen = new PathPlannerAuto(Commands.idle(), new Pose2d(3.0, 3.0, Rotation2d.fromDegrees(-90.0)));
         loops(5);
@@ -411,6 +411,45 @@ class StartPositionTest {
         cameras.get(0).covered = false;
         loops(150);
         assertEquals(90.0, drive.getRotation().getDegrees(), 0.2, "but the cameras still count");
+    }
+
+    /** A camera that was knocked in auto agrees with itself, but the gyro has kept the right heading. */
+    @Test
+    void aCameraKnockedInAutoDoesNotTurnTheRobotBeforeTeleop() {
+        for (boolean confirmed : new boolean[] {true, false}) {
+            boot(1);
+            truth = BLUE_START;
+            cameras.get(0).covered = !confirmed;
+            station(AllianceStationID.BLUE_1);
+            loops(150);
+            DriverStationSim.setRobotMode(RobotMode.AUTONOMOUS);
+            DriverStationSim.setEnabled(true);
+            DriverStationSim.notifyNewData();
+            if (!confirmed) {
+                drive.setPose(BLUE_START); // as an auto does
+            }
+            loops(20);
+            HeadingSource before = confirmed ? HeadingSource.CAMERAS : HeadingSource.AUTO;
+            assertEquals(before, drive.headingSource());
+            cameras.get(0).covered = false;
+            cameras.get(0).wrongDeg = 10.0;
+            teleop(false);
+            loops(150);
+            assertEquals(30.0, drive.getRotation().getDegrees(), 0.2, "the gyro's heading stays");
+            assertEquals(before, drive.headingSource());
+            assertEquals(new StartLight(StartLight.Color.RED, "CHECK HEADING"), startPosition.light());
+        }
+    }
+
+    /** The robot code restarts between auto and teleop: a guess is no heading worth keeping. */
+    @Test
+    void afterARestartBetweenAutoAndTeleopTheCamerasFindTheHeading() {
+        truth = new Pose2d(5.0, 3.0, Rotation2d.fromDegrees(100.0));
+        station(AllianceStationID.BLUE_1);
+        teleop(false);
+        loops(150);
+        assertEquals(100.0, drive.getRotation().getDegrees(), 0.2);
+        assertEquals(HeadingSource.CAMERAS, drive.headingSource());
     }
 
     @Test
@@ -524,7 +563,7 @@ class StartPositionTest {
             }
             if (!enabled && !covered && !disagree) {
                 boolean right = Math.abs(Math.IEEEremainder(truthDeg - headingDeg, 360.0)) <= 2.0;
-                if (!right && source != HeadingSource.DRIVER) {
+                if (!right && (source == HeadingSource.GUESS || (source == HeadingSource.CAMERAS && !wasEnabled))) {
                     headingDeg = truthDeg;
                     right = true;
                 }
