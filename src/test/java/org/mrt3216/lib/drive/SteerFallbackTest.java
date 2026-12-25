@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.SteerFallback.Action;
 
@@ -540,5 +541,141 @@ class SteerFallbackTest {
         quiet(1.0);
         answering = true;
         assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021, "counted anew");
+    }
+
+    private enum Event {
+        GOOD,
+        CANCODER_SILENT,
+        MAGNET_RED,
+        /** Too short for a change of encoder. */
+        SHORT_DROPOUT,
+        MOTOR_SILENT,
+        MOTOR_REBOOTS,
+        DISABLED,
+        DISABLED_WITH_SILENT_CANCODER,
+        /** The next change of encoder fails. */
+        CHANGE_FAILS
+    }
+
+    /** The motor and its wheel, as Phoenix simulates them. */
+    private static final class SimpleMotor {
+        double truth = 0.4;
+        double rotorZero = 0.3; // truth minus this is what its own encoder says
+        boolean onOwnEncoder = false;
+    }
+
+    /**
+     * Every order of four things that can happen. Whatever came before: a wheel is only driven while
+     * its motor knows where it points, and once all is well again it drives, on the CANcoder.
+     */
+    @Test
+    void inEveryOrderOfFailuresAWheelIsDrivenOnlyWhenItsAngleIsReal() {
+        Event[] kinds = Event.values();
+        int length = 4;
+        for (int order = 0; order < Math.pow(kinds.length, length); order++) {
+            Event[] events = new Event[length + 3];
+            events[0] = Event.GOOD;
+            for (int i = 0, rest = order; i < length; i++, rest /= kinds.length) {
+                events[i + 1] = kinds[rest % kinds.length];
+            }
+            events[length + 1] = Event.DISABLED;
+            events[length + 2] = Event.GOOD;
+            play(events);
+        }
+    }
+
+    private static void play(Event[] events) {
+        SteerFallback fallback = new SteerFallback();
+        SimpleMotor motor = new SimpleMotor();
+        double now = 100.0;
+        double silentSince = Double.NaN;
+        Action busy = Action.NONE;
+        int busyLoops = 0;
+        boolean nextFails = false;
+        int wrongLoops = 0;
+        for (int e = 0; e < events.length; e++) {
+            Event event = events[e];
+            String what = Arrays.toString(events) + " at " + e;
+            nextFails |= event == Event.CHANGE_FAILS;
+            boolean disabled =
+                    event == Event.DISABLED || event == Event.DISABLED_WITH_SILENT_CANCODER;
+            boolean silent =
+                    event == Event.CANCODER_SILENT
+                            || event == Event.SHORT_DROPOUT
+                            || event == Event.DISABLED_WITH_SILENT_CANCODER;
+            boolean red = event == Event.MAGNET_RED;
+            int loops = event == Event.SHORT_DROPOUT ? 15 : 60;
+            // The last wait at the pit must be long enough even if a change just failed
+            loops = e == events.length - 2 ? 200 : loops;
+            for (int i = 0; i < loops; i++) {
+                now += LOOP;
+                silentSince = !silent ? Double.NaN : Double.isNaN(silentSince) ? now : silentSince;
+                if (busy != Action.NONE && ++busyLoops == 3) {
+                    if (busy == Action.USE_MOTOR_ENCODER && !nextFails) {
+                        // It is told the angle that the class worked out, right or wrong
+                        double seed = fallback.angleFrom(motor.truth - motor.rotorZero);
+                        motor.onOwnEncoder = true;
+                        motor.rotorZero = motor.truth - seed;
+                        fallback.finished(now, true, seed);
+                    } else if (busy == Action.USE_CANCODER && !nextFails) {
+                        motor.onOwnEncoder = false;
+                        fallback.finished(now, true, Double.NaN);
+                    } else {
+                        fallback.finished(now, false, Double.NaN);
+                    }
+                    nextFails = false;
+                    busy = Action.NONE;
+                }
+                boolean reboots = event == Event.MOTOR_REBOOTS && i == 0;
+                if (reboots) {
+                    motor.rotorZero = motor.truth; // its own encoder starts from zero
+                }
+                boolean blind = (silent || red) && !motor.onOwnEncoder;
+                double said =
+                        motor.onOwnEncoder ? motor.truth - motor.rotorZero : blind ? 0.0 : motor.truth;
+                double target = 0.2 + 0.15 * (e % 3);
+                boolean answers = event != Event.MOTOR_SILENT;
+                boolean steers = answers && !blind && !disabled && busy == Action.NONE;
+                double error = target - said;
+                error -= Math.rint(error);
+                double step = steers ? Math.max(-0.03, Math.min(0.03, error)) : 0.0;
+                Action action =
+                        fallback.update(
+                                now,
+                                new SteerFallback.Reading(
+                                        answers,
+                                        reboots,
+                                        blind,
+                                        !silent,
+                                        !(now - silentSince >= 0.5),
+                                        red,
+                                        said,
+                                        motor.truth - motor.rotorZero,
+                                        step / LOOP,
+                                        steers ? 40.0 * error : 0.0,
+                                        target,
+                                        disabled));
+                motor.truth += step;
+                if (action != Action.NONE) {
+                    assertEquals(Action.NONE, busy, "one change at a time: " + what);
+                    assertTrue(action != Action.USE_CANCODER || disabled, what);
+                    busy = action;
+                    busyLoops = 0;
+                }
+
+                double off = said - (motor.truth - step);
+                boolean wrong = Math.abs(off - Math.rint(off)) > SteerFallback.TOLERANCE;
+                boolean driven = answers && !disabled && !fallback.isSteeringLost();
+                wrongLoops = driven && wrong ? wrongLoops + 1 : 0;
+                assertEquals(0, wrongLoops, "driven with a made-up angle: " + what + ", loop " + i);
+                assertFalse(wrong && answers && fallback.isOdometryTrusted(), "odometry: " + what);
+            }
+        }
+        String what = Arrays.toString(events);
+        assertFalse(fallback.isSteeringLost(), "all is well, but it does not drive: " + what);
+        assertFalse(fallback.isOnMotorEncoder(), "still on its own encoder: " + what);
+        assertTrue(fallback.isOdometryTrusted(), what);
+        double off = fallback.angleFrom(motor.truth - motor.rotorZero) - motor.truth;
+        assertEquals(0.0, off - Math.rint(off), 0.01, "and it knows the angle again: " + what);
     }
 }

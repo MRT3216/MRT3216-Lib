@@ -43,7 +43,7 @@ class SteerFallbackSimTest {
     private static final double STEER_RATIO = 12.8;
     private static final double CLOSE = 0.02; // rotations, 7 degrees
 
-    private static int nextId = 20; // no other test uses 20 to 25
+    private static int nextId = 19; // no other test uses 19 to 24
 
     /** The module, and a steering that turns as its motor says. */
     private static final class Rig {
