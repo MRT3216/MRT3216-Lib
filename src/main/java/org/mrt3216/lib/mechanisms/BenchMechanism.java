@@ -200,13 +200,28 @@ public class BenchMechanism extends SubsystemBase {
     }
 
     /**
-     * True when a goal is set, the motor answers and the logged position is within the tolerance of it. Static on the
-     * logged values, so it is unit-testable and replays exactly.
+     * True when a goal is set, the motor answers and the logged position is within the tolerance of it. A
+     * mechanism that wraps goes the shortest way round, so a whole number of rotations away is there
+     * too: from 0.4 to a goal of -0.4 it turns on to 0.6. Static on the logged values, so it is
+     * unit-testable and replays exactly.
      */
     static boolean isAtSetpoint(double goalRotations, MotorInputs inputs, double toleranceRotations) {
-        return inputs.connected
-                && !Double.isNaN(goalRotations)
-                && Math.abs(inputs.positionRotations - goalRotations) <= toleranceRotations;
+        double error = inputs.positionRotations - goalRotations;
+        if (inputs.continuousWrap) {
+            error -= Math.rint(error);
+        }
+        return isWithinTolerance(error, inputs, toleranceRotations);
+    }
+
+    /** For the home position: the motor counts from there, so a whole rotation away is not it. */
+    private boolean isAtHome(double homeRotations) {
+        return isWithinTolerance(inputs.positionRotations - homeRotations, inputs, toleranceRotations);
+    }
+
+    /** False too when the error is NaN: no goal, or no position. */
+    private static boolean isWithinTolerance(
+            double errorRotations, MotorInputs inputs, double toleranceRotations) {
+        return inputs.connected && Math.abs(errorRotations) <= toleranceRotations;
     }
 
     /** The goal in rotations, NaN when none (open loop or stopped). */
@@ -271,7 +286,7 @@ public class BenchMechanism extends SubsystemBase {
             return;
         }
         if (inputs.confirmedResetRotations != pendingHomeRotations
-                || !isAtSetpoint(pendingHomeRotations, inputs, toleranceRotations)) {
+                || !isAtHome(pendingHomeRotations)) {
             homeFreshReadings = 0;
         } else if (inputs.positionFresh) {
             homeFreshReadings++;

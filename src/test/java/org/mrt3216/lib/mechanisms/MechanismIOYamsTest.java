@@ -6,6 +6,7 @@ package org.mrt3216.lib.mechanisms;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.wpilib.units.Units.Rotations;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
@@ -69,6 +70,33 @@ class MechanismIOYamsTest {
                         return vendorMotor != null ? vendorMotor : super.getMotorController();
                     }
                 });
+    }
+
+    private static TalonFXWrapper wrappingMotor(int canId, boolean continuous) {
+        assertTrue(HAL.initialize());
+        var config =
+                new SmartMotorControllerConfig(new SubsystemBase() {})
+                        .withGearing(10.0)
+                        .withClosedLoopController(20.0, 0.0, 0.0);
+        if (continuous) {
+            config.withContinuousWrapping(Rotations.of(-0.5), Rotations.of(0.5));
+        } else {
+            config.withWrapping(Rotations.of(-0.5), Rotations.of(0.5));
+        }
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
+        return new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config);
+    }
+
+    @Test
+    void aMechanismThatWrapsSaysSo() {
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        new MechanismIOYams(new BareMechanism(wrappingMotor(37, true))).updateInputs(inputs);
+        assertTrue(inputs.continuousWrap);
+        new MechanismIOYams(new BareMechanism(wrappingMotor(38, false))).updateInputs(inputs);
+        assertFalse(inputs.continuousWrap, "a range alone does not make it go the short way");
+        inputs.continuousWrap = true;
+        new MechanismIOYams(mechanism(36)).updateInputs(inputs);
+        assertFalse(inputs.continuousWrap);
     }
 
     @Test

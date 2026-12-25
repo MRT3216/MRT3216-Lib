@@ -76,6 +76,12 @@ public class MotorInputs {
      * says nothing about the motor.
      */
     public boolean positionTimed = false;
+    /**
+     * Whether the motor takes the shortest way round to a goal (YAMS continuous wrapping), so that it
+     * can stop a whole number of rotations away from it: the same angle. {@link #positionRotations} is
+     * not wrapped.
+     */
+    public boolean continuousWrap = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.

@@ -104,6 +104,8 @@ class BenchMechanismTest {
         boolean fresh = true;
         /** Whether the IO can tell. */
         boolean timed = true;
+        /** Whether the motor takes the shortest way round. */
+        boolean wraps = false;
         double confirmedReset = Double.NaN;
         /** What the motor says its position is; NaN for where the sim is. */
         double reads = Double.NaN;
@@ -124,6 +126,7 @@ class BenchMechanismTest {
             inputs.confirmedResetRotations = confirmedReset;
             inputs.positionFresh = fresh;
             inputs.positionTimed = timed;
+            inputs.continuousWrap = wraps;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
         }
@@ -221,6 +224,66 @@ class BenchMechanismTest {
         // A normal finish keeps the goal (issue #124).
         command.end(false);
         assertEquals(2.0, mechanism.getGoalRotations());
+    }
+
+    /**
+     * With continuous wrapping the motor turns from 0.4 on to 0.6 for a goal of -0.4: the same angle, a
+     * whole rotation away.
+     */
+    @Test
+    void aGoalAcrossTheWrapPointIsReached() {
+        double[][] goalAndStop = {{-0.4, 0.6}, {0.4, -0.6}, {0.0, 1.0}, {0.0, -3.0}, {-0.4, -0.4}};
+        for (double[] c : goalAndStop) {
+            for (double off : new double[] {0.0, 0.9 * TOLERANCE, -0.9 * TOLERANCE}) {
+                SpyIO io = new SpyIO();
+                io.wraps = true;
+                io.reads = c[1] + off;
+                BenchMechanism mechanism = simMechanism(io);
+                Command command = mechanism.goToCommand(c[0]);
+                command.initialize();
+                for (int i = 0; i < 5; i++) {
+                    loop(mechanism, command);
+                }
+                String what = "goal " + c[0] + ", at " + io.reads;
+                assertTrue(command.isFinished(), what);
+                assertEquals(io.reads, mechanism.getPositionRotations(), 0.0, "logged as it is");
+                CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+            }
+        }
+    }
+
+    @Test
+    void onlyTheSameAngleCountsAndOnlyWhenItWraps() {
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        double[] notThere = {0.1, 0.5, 0.6 + 1.5 * TOLERANCE, 0.6 - 1.5 * TOLERANCE, 0.4, Double.NaN};
+        inputs.continuousWrap = true;
+        for (double position : notThere) {
+            inputs.positionRotations = position;
+            assertFalse(BenchMechanism.isAtSetpoint(-0.4, inputs, TOLERANCE), "at " + position);
+        }
+        inputs.positionRotations = 0.6;
+        assertFalse(BenchMechanism.isAtSetpoint(Double.NaN, inputs, TOLERANCE), "no goal");
+        assertTrue(BenchMechanism.isAtSetpoint(-0.4, inputs, TOLERANCE));
+        inputs.connected = false;
+        assertFalse(BenchMechanism.isAtSetpoint(-0.4, inputs, TOLERANCE), "a silent motor");
+        inputs.connected = true;
+        // An arm or an elevator that is a rotation off is somewhere else.
+        inputs.continuousWrap = false;
+        assertFalse(BenchMechanism.isAtSetpoint(-0.4, inputs, TOLERANCE));
+    }
+
+    /** The motor was told to count from 0, so 1 is not the answer, whether it wraps or not. */
+    @Test
+    void aHomePositionAWholeRotationOffIsNotConfirmed() {
+        SpyIO io = new SpyIO();
+        io.wraps = true;
+        io.reads = 1.0;
+        BenchMechanism mechanism = simMechanism(io);
+        mechanism.setHome(0.0);
+        for (int i = 0; i < BenchMechanism.HOME_CONFIRM_LOOPS; i++) {
+            mechanism.periodic();
+        }
+        assertTrue(mechanism.positionLost());
     }
 
     @Test

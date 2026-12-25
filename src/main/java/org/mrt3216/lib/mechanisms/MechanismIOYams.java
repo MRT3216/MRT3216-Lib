@@ -33,6 +33,7 @@ public class MechanismIOYams implements MechanismIO {
     private final BooleanSupplier resetOccurred;
     private final DoublePredicate writePosition;
     private final DoubleSupplier positionTime;
+    private final boolean continuousWrap;
 
     private boolean resetBaselineTaken = false;
     private double confirmedResetRotations = Double.NaN;
@@ -100,6 +101,7 @@ public class MechanismIOYams implements MechanismIO {
         this.writePosition = writePosition;
         this.positionTime = positionTime;
         this.positionTimed = positionTimed;
+        this.continuousWrap = motor.getConfig().isWrappingContinuous();
     }
 
     /** Phoenix waits for the motor's answer; no answer in time is an error too. */
@@ -150,6 +152,7 @@ public class MechanismIOYams implements MechanismIO {
         inputs.positionTimed = positionTimed;
         MotorInputs.update(inputs, motor, reset);
         inputs.connected = connected.getAsBoolean();
+        inputs.continuousWrap = continuousWrap;
     }
 
     @Override
