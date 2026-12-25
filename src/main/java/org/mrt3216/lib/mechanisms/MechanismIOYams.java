@@ -64,6 +64,7 @@ public class MechanismIOYams implements MechanismIO {
     private final BooleanSupplier resetOccurred;
     private final DoublePredicate writePosition;
     private final DoubleSupplier positionTime;
+    private final boolean continuousWrap;
 
     /** Where a TalonFX says the mechanism is; empty for any other motor, or if its time is supplied. */
     private final Optional<TalonPosition> talonPosition;
@@ -163,6 +164,7 @@ public class MechanismIOYams implements MechanismIO {
         this.writePosition = writePosition;
         this.positionTime = positionTime;
         this.positionTimed = positionTimed;
+        this.continuousWrap = motor.getConfig().isWrappingContinuous();
         this.talonPosition = talonPosition;
     }
 
@@ -300,6 +302,7 @@ public class MechanismIOYams implements MechanismIO {
         inputs.confirmedResetRotations = confirmedResetRotations;
         readPosition(inputs, reset);
         inputs.connected = connected.getAsBoolean();
+        inputs.continuousWrap = continuousWrap;
         inputs.externalEncoder = usesExternalEncoder(motor);
         if (inputs.externalEncoder) {
             // Nobody knows how old it is, and that must stop a mechanism that waits for a new one.
