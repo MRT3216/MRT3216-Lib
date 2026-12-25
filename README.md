@@ -71,19 +71,24 @@ Nothing of this changes what an auto does, unless the robot takes its autos from
 - It drives straight to the start of its path, for 3 seconds at most and around nothing, and then follows the path.
   It does not set the pose, also when the auto says "reset odometry".
 - More than 1 m from its start, or without an alliance, it stands still. If the alliance changes while it runs, it
-  stops for good. `Dashboard/Start/StandsStill` and the alert
-  say why.
+  stops for good. `Dashboard/Start/StandsStill` and the alert say why.
 - Without a heading from the cameras it takes the robot to stand at its start, as an auto does without this. A robot
   that was placed wrong then drives wrong; the light was yellow.
 - After an auto that was cut off, the robot goes by where that left it, whatever the field or the cameras say: over
   1 m from its start it stands still. Nobody has moved it in a match. In practice without tags in view, put it back
   and enable teleop once, or restart the code while disabled; else it stands still.
 - When the code restarts while the robot is enabled, an auto stands still (`POSITION NOT KNOWN`), unless the cameras
-  gave it a heading. Teleop, once enabled, allows the next auto. A restart while disabled can't be told from a
-  normal start.
+  gave it a heading. Teleop, once enabled, allows the next auto.
 - An auto that was cut off within 1 m of its start runs again, from where it really is. So does one that ended there.
-- An auto without a starting pose has no such check: it runs at every enable.
 - Don't schedule the chooser's command itself any more: the scheduler throws.
+
+What this does not cover:
+
+- An auto without a starting pose has no distance check: it runs at every enable, also after it was cut off.
+- A robot that does not use `autosFromHere`: its auto starts over at every enable, also with an unknown alliance, goes
+  on when the alliance changes, and is not stopped at a disable if its command may run while disabled.
+- The code restarts in the disabled moment after an auto was cut off. That looks like a normal start, so without
+  tags in view the next auto takes the robot to stand at its start.
 
 The sticks of the drive commands in `DriveCommands` do nothing during auto. `joystickDriveAtAngle` and
 `joystickDriveFacingPoint` still turn the robot to their heading then, so don't make one the default command of the

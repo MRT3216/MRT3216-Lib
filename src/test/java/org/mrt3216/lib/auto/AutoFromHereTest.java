@@ -466,6 +466,22 @@ class AutoFromHereTest extends PlacedRobot {
         }
     }
 
+    /** Also an auto that may itself run while disabled. */
+    @Test
+    void anyAutoStopsWhenTheRobotIsDisabled() {
+        int[] steps = {0};
+        chosen = Commands.run(() -> steps[0]++, drive).ignoringDisable(true);
+        assertTrue(chosen.runsWhenDisabled(), "by itself it goes on");
+        Command auto = enableAuto();
+        loops(20);
+        assertTrue(steps[0] > 0);
+        disable();
+        int before = steps[0];
+        loops(20);
+        assertFalse(auto.isScheduled());
+        assertEquals(before, steps[0], "not one more step");
+    }
+
     /** Another station of the same alliance is no change. */
     @Test
     void anotherStationOfTheSameAllianceIsNoChange() {
