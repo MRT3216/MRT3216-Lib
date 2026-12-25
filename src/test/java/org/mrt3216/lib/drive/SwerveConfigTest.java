@@ -69,4 +69,13 @@ class SwerveConfigTest {
             }
         }
     }
+
+    @Test
+    void aConfigWithoutModulesIsAllowed() {
+        SwerveConfig gyroOnly =
+                new SwerveConfig(
+                        null, 7, null, null, null, null, null, 4.5, 250.0, true, 50.0, 5.0, 1.5, null, null,
+                        null);
+        assertEquals(7, gyroOnly.pigeonId());
+    }
 }
