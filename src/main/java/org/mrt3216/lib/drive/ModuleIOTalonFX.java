@@ -27,6 +27,7 @@ import com.ctre.phoenix6.signals.SensorDirectionValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Queue;
 import org.mrt3216.lib.mechanisms.MotorResetMonitor;
+import org.mrt3216.lib.mechanisms.ProLicense;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
@@ -101,7 +102,12 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final StatusSignal<Temperature> turnTemperature;
     private final StatusSignal<Integer> turnFaultField;
 
-    /** Update rate of the supply current, temperature and fault signals. */
+    // Every request above asks for FOC (Phoenix 6 turns it on unless told not to), so both motors
+    // always use Phoenix Pro.
+    private final ProLicense driveLicense;
+    private final ProLicense turnLicense;
+
+    /** Update rate of the supply current, temperature, fault and license signals. */
     private static final double HEALTH_SIGNAL_HZ = 10.0;
 
     // Connection debouncers
@@ -217,6 +223,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         driveSupplyCurrent = driveTalon.getSupplyCurrent();
         driveTemperature = driveTalon.getDeviceTemp();
         driveFaultField = driveTalon.getFaultField();
+        driveLicense = new ProLicense(driveTalon);
 
         // Turn status signals
         turnAbsolutePosition = cancoder.getAbsolutePosition();
@@ -231,6 +238,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnSupplyCurrent = turnTalon.getSupplyCurrent();
         turnTemperature = turnTalon.getDeviceTemp();
         turnFaultField = turnTalon.getFaultField();
+        turnLicense = new ProLicense(turnTalon);
 
         applyStatusRates();
     }
@@ -252,9 +260,11 @@ public class ModuleIOTalonFX implements ModuleIO {
                 turnVelocity,
                 turnAppliedVolts,
                 turnCurrent);
-        // Health signals (supply current, temperature, faults) change slowly: 10 Hz is plenty
+        // Health signals (supply current, temperature, faults, license) change slowly: 10 Hz is plenty
         BaseStatusSignal.setUpdateFrequencyForAll(
                 HEALTH_SIGNAL_HZ,
+                driveLicense.signal(),
+                turnLicense.signal(),
                 driveSupplyCurrent,
                 driveTemperature,
                 driveFaultField,
@@ -321,6 +331,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.driveSupplyCurrentAmps = driveSupplyCurrent.getValueAsDouble();
         inputs.driveTemperatureCelsius = driveTemperature.getValueAsDouble();
         inputs.driveFaultField = driveFaultField.getValue();
+        inputs.driveProLicenseMissing = driveLicense.isMissing();
 
         // Turn inputs
         inputs.turnConnected = turnConnectedDebounce.calculate(turnStatus.isOK());
@@ -333,6 +344,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnSupplyCurrentAmps = turnSupplyCurrent.getValueAsDouble();
         inputs.turnTemperatureCelsius = turnTemperature.getValueAsDouble();
         inputs.turnFaultField = turnFaultField.getValue();
+        inputs.turnProLicenseMissing = turnLicense.isMissing();
 
         // Odometry samples since last cycle. The thread fills all queues in one locked step, so
         // drive and turn sample i were read together.

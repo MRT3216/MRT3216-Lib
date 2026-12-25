@@ -29,12 +29,13 @@ public class Module {
 
     /**
      * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
-     * can build more than one drive. [drive, turn, encoder, drive reset, turn reset][module index]
+     * can build more than one drive. [module index][drive, turn, encoder, drive reset,
+     * turn reset, drive license, turn license]
      */
     private static final Alert[][] alerts = makeAlerts();
 
     private static Alert[][] makeAlerts() {
-        Alert[][] a = new Alert[4][5];
+        Alert[][] a = new Alert[4][7];
         for (int i = 0; i < 4; i++) {
             a[i][0] =
                     new Alert(
@@ -63,6 +64,22 @@ public class Module {
                             "Drive/Module" + i + "/TurnReset",
                             "Turn motor on module " + i + " rebooted.",
                             Alert.Level.HIGH);
+            a[i][5] =
+                    new Alert(
+                            "Drive/Module" + i + "/DriveProLicenseMissing",
+                            "Drive motor on module "
+                                    + i
+                                    + " has no Phoenix Pro license. Without it there is no FOC: the motor is"
+                                    + " weaker, or does not run in torque-current control.",
+                            Alert.Level.MEDIUM);
+            a[i][6] =
+                    new Alert(
+                            "Drive/Module" + i + "/TurnProLicenseMissing",
+                            "Turn motor on module "
+                                    + i
+                                    + " has no Phoenix Pro license. It steers without FOC and without a fused"
+                                    + " CANcoder, or not at all in torque-current control.",
+                            Alert.Level.MEDIUM);
         }
         return a;
     }
@@ -118,6 +135,8 @@ public class Module {
         turnReset.update(inputs.turnResetOccurred);
         alerts[index][3].set(driveReset.positionLost());
         alerts[index][4].set(turnReset.positionLost());
+        alerts[index][5].set(inputs.driveProLicenseMissing);
+        alerts[index][6].set(inputs.turnProLicenseMissing);
     }
 
     /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */
