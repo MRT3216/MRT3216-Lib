@@ -24,13 +24,22 @@ import org.wpilib.math.geometry.Rotation2d;
  * reboot can come before its report. A healthy gyro whose robot is hit that hard loses nothing by it, as
  * its own heading is used again after the half second.
  *
+ * <p>A reported reboot is certain, but its new zero can come later than the report, and nothing says how
+ * much later. So no countdown ends the wait for it: after a report every jump stays lined up, and so
+ * does every return until a jump was seen. The price is small. After a reboot, a turn of more than {@link
+ * #JUMP_DEGREES} between two samples is measured by the wheels, and if the new zero was too close to the
+ * old yaw to show as a jump, so is the turn during later outages.
+ *
  * <p>Not covered, and the heading is then wrong until it is reset. Issue #173 measures on a robot
  * whether a Pigeon ever does either:
  *
  * <ul>
- *   <li>A reboot with no missed loop, in which the yaw jumps by {@link #JUMP_DEGREES} or less in a loop
- *       before the report, even if that report comes in time. The heading is off by the jump.
- *   <li>A report later than half a second after the return or the jump, or none.
+ *   <li>A reboot with no missed loop, in which the yaw jumps by {@link #JUMP_DEGREES} or less in another
+ *       loop than the first one with a yaw after the report. The heading is off by the jump.
+ *   <li>A report later than half a second after the return or the jump, or none. The same goes for a
+ *       reported reboot if all of this happens: gyro and wheels disagree by more than {@link
+ *       #JUMP_DEGREES} for another reason around the report, the old yaw goes on for over half a second
+ *       after it, and the new zero then comes in another outage without a second report.
  * </ul>
  *
  * <p>Refusing a gyro that disagrees with the wheels after the half second would cover the second, but
@@ -69,6 +78,11 @@ final class GyroHeading {
      */
     private boolean keepHeading = false;
 
+    /** Whether a reboot was ever reported. Unlike {@link #rebooted}, a reset does not end it. */
+    private boolean everReported = false;
+    /** From the report of a reboot until the yaw jumped: until then it may still be the old one. */
+    private boolean newZeroDue = false;
+
     private boolean rebooted = false;
 
     /**
@@ -81,6 +95,9 @@ final class GyroHeading {
         if (resetOccurred) {
             rebooted = true;
             keepHeading = true;
+            everReported = true;
+            // Lined up over more than a jump: the new zero came before its report.
+            newZeroDue = Math.abs(linedUp.getDegrees()) <= JUMP_DEGREES;
         }
         outage |= resetOccurred || !available;
         useGyro = available;
@@ -114,10 +131,12 @@ final class GyroHeading {
         Rotation2d disagreement = fromWheels.minus(yaw.plus(offset).plus(linedUp));
         boolean jumped = everRead && Math.abs(disagreement.getDegrees()) > JUMP_DEGREES;
         if (outage || jumped) {
+            boolean mayBeNewZero = outage ? newZeroDue : everReported;
             outage = false;
+            newZeroDue &= !jumped;
             linedUp = fromWheels.minus(yaw.plus(offset));
             linedUpLoopsLeft = LATE_REPORT_LOOPS;
-            if (keepHeading || !everRead) {
+            if (keepHeading || !everRead || mayBeNewZero) {
                 stayLinedUp();
             }
         }

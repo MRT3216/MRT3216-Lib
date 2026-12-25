@@ -59,7 +59,8 @@ final class GyroStatusFilter {
         // The thread can read a yaw and queue it only after this loop, or several times before the next
         // frame. So whether a sample is from before is told by its frame, not by the loop it comes in.
         if (!yawOk || inputs.resetOccurred) {
-            oldUntilFrameSecs = newestFrameTime;
+            // Never back: a read that fails must not make old samples new.
+            oldUntilFrameSecs = Math.max(oldUntilFrameSecs, newestFrameTime);
         }
         inputs.odometryYawTimestamps =
                 timestamps.stream().mapToDouble((Double value) -> value).toArray();

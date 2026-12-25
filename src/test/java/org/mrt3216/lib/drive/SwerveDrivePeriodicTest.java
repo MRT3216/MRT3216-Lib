@@ -356,7 +356,9 @@ class SwerveDrivePeriodicTest {
         for (double facing : new double[] {90.0, -120.0}) {
             flush();
             int before = rebootsInSummary();
-            gyroLoops(facing, 30); // a jump, so believed after half a second
+            for (int step = 1; step <= 20; step++) {
+                gyroLoops(facing * step / 20.0, 1); // a jump would be taken for a reboot
+            }
             assertEquals(facing, drive.getRotation().getDegrees(), EPS);
             assertFalse(isRebootAlertOn());
 
