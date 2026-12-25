@@ -25,6 +25,11 @@ public interface ModuleIO {
         public int driveFaultField = 0;
         /** True for the loop in which the drive motor reported a reboot. */
         public boolean driveResetOccurred = false;
+        /**
+         * True when the drive motor uses Phoenix Pro (FOC) and says that it has no license. False when it
+         * has one, has not answered yet, or the IO cannot tell.
+         */
+        public boolean driveProLicenseMissing = false;
 
         public boolean turnConnected = false;
         public boolean turnEncoderConnected = false;
@@ -41,6 +46,8 @@ public interface ModuleIO {
         public int turnFaultField = 0;
         /** True for the loop in which the turn motor reported a reboot. */
         public boolean turnResetOccurred = false;
+        /** The same as {@link #driveProLicenseMissing}, for the turn motor (FOC and fused CANcoder). */
+        public boolean turnProLicenseMissing = false;
 
         /**
          * For each odometry sample, whether both motors' positions were arriving when it was taken,

@@ -111,10 +111,18 @@ public final class TagMapCheck {
         boolean wrong =
                 exact
                         ? error > EXACT_LIMIT_METERS
-                                || new Transform3d(ours.get(), theirs).getRotation().getAngle()
-                                        > EXACT_LIMIT_RAD
+                                || rotationError(ours.get(), theirs) > EXACT_LIMIT_RAD
                         : error > BASE_LIMIT_METERS + LIMIT_PER_METER * distance;
         return Optional.of(new Sample(tag.id(), error, wrong));
+    }
+
+    /**
+     * How far apart two tags are turned, radians, 0 to pi. Not {@code getAngle}, which runs to 2 pi:
+     * PhotonVision's own steps write the rotation of a tag it placed as the other, equal quaternion, so
+     * two identical maps would read 360 degrees apart. The rotation vector takes the short way round.
+     */
+    private static double rotationError(Pose3d ours, Pose3d theirs) {
+        return new Transform3d(ours, theirs).getRotation().toVector().norm();
     }
 
     /** Sightings the verdict is based on. */
