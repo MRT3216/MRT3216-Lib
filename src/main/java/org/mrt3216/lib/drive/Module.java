@@ -29,12 +29,13 @@ public class Module {
 
     /**
      * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
-     * can build more than one drive. [drive, turn, encoder, drive reset, turn reset][module index]
+     * can build more than one drive. [drive, turn, encoder, drive reset, turn reset,
+     * steering lost, on motor encoder][module index]
      */
     private static final Alert[][] alerts = makeAlerts();
 
     private static Alert[][] makeAlerts() {
-        Alert[][] a = new Alert[4][5];
+        Alert[][] a = new Alert[4][7];
         for (int i = 0; i < 4; i++) {
             a[i][0] =
                     new Alert(
@@ -62,6 +63,21 @@ public class Module {
                     new Alert(
                             "Drive/Module" + i + "/TurnReset",
                             "Turn motor on module " + i + " rebooted.",
+                            Alert.Level.HIGH);
+            a[i][5] =
+                    new Alert(
+                            "Drive/Module" + i + "/SteeringLost",
+                            "Module "
+                                    + i
+                                    + " cannot steer: no angle from its turn encoder. Its wheel rolls freely.",
+                            Alert.Level.HIGH);
+            a[i][6] =
+                    new Alert(
+                            "Drive/Module" + i + "/OnMotorEncoder",
+                            "Module "
+                                    + i
+                                    + " lost its turn encoder and steers by the motor's own. Fix the encoder"
+                                    + " before the next match.",
                             Alert.Level.HIGH);
         }
         return a;
@@ -118,6 +134,8 @@ public class Module {
         turnReset.update(inputs.turnResetOccurred);
         alerts[index][3].set(driveReset.positionLost());
         alerts[index][4].set(turnReset.positionLost());
+        alerts[index][5].set(inputs.turnSteeringLost);
+        alerts[index][6].set(inputs.turnOnMotorEncoder);
     }
 
     /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */
@@ -131,9 +149,9 @@ public class Module {
     }
 
     /**
-     * Runs the module at the given setpoint. A module whose turn motor does not answer points
-     * wherever it was left, so driving its wheel would push the robot the wrong way: the wheel rolls
-     * freely instead, until the motor answers again.
+     * Runs the module at the given setpoint. A module whose turn motor does not answer, or lost the
+     * angle it steers by, points wherever it was left, so driving its wheel would push the robot the
+     * wrong way: the wheel rolls freely instead, until it can steer again.
      *
      * @return the optimized, cosine-scaled setpoint actually sent to the motors
      */
@@ -141,7 +159,7 @@ public class Module {
         SwerveModuleVelocity optimized =
                 setpoint.optimize(getAngle()).cosineScale(inputs.turnPosition);
         io.setTurnPosition(optimized.angle);
-        if (!inputs.turnConnected) {
+        if (!canSteer()) {
             io.coastDrive();
             return new SwerveModuleVelocity(0.0, optimized.angle);
         }
@@ -149,10 +167,14 @@ public class Module {
         return optimized;
     }
 
+    private boolean canSteer() {
+        return inputs.turnConnected && !inputs.turnSteeringLost;
+    }
+
     /** Runs the drive motor open loop while holding the module at zero degrees. */
     public void runCharacterization(double output) {
         io.setTurnPosition(Rotation2d.ZERO);
-        if (!inputs.turnConnected) {
+        if (!canSteer()) {
             io.coastDrive();
             return;
         }

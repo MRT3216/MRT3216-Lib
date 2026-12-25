@@ -4,6 +4,7 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.CANBus;
@@ -13,11 +14,13 @@ import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.ControlModeValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.ctre.phoenix6.unmanaged.Unmanaged;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.simulation.AlertSim;
 
 /** A module whose turn motor stops answering must not drive its wheel; it rolls freely. */
 class DeadSteeringTest {
@@ -25,6 +28,8 @@ class DeadSteeringTest {
 
     private static final class FakeModuleIO implements ModuleIO {
         boolean turnConnected = true;
+        boolean steeringLost = false;
+        boolean onMotorEncoder = false;
         String drive = "";
         double driveOutput = Double.NaN;
         double turnRotations = Double.NaN;
@@ -34,6 +39,8 @@ class DeadSteeringTest {
         public void updateInputs(ModuleIOInputs inputs) {
             inputs.driveConnected = true;
             inputs.turnConnected = turnConnected;
+            inputs.turnSteeringLost = steeringLost;
+            inputs.turnOnMotorEncoder = onMotorEncoder;
             inputs.turnEncoderConnected = true;
             inputs.turnPosition = turnPosition;
         }
@@ -65,6 +72,11 @@ class DeadSteeringTest {
     private final FakeModuleIO io = new FakeModuleIO();
     private final Module module = new Module(io, 0, constants());
 
+    private static boolean alertOn(String words) {
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(a -> a.text.startsWith("Module 0") && a.text.contains(words));
+    }
+
     private SwerveModuleVelocity run() {
         module.periodic();
         return module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.ZERO));
@@ -85,6 +97,29 @@ class DeadSteeringTest {
         io.turnConnected = true;
         run();
         assertEquals("velocity", io.drive);
+    }
+
+    /** The motor answers, but its CANcoder is dead (see SteerFallback). */
+    @Test
+    void aWheelWithoutItsSteeringAngleCoastsUntilItHasOneAgain() {
+        run();
+        assertEquals("velocity", io.drive);
+        io.steeringLost = true;
+        assertEquals(0.0, run().velocity);
+        assertEquals("coast", io.drive);
+        assertTrue(alertOn("cannot steer"));
+        module.runCharacterization(6.0);
+        assertEquals("coast", io.drive);
+
+        io.steeringLost = false;
+        io.onMotorEncoder = true;
+        assertEquals(2.0, run().velocity, 1e-9);
+        assertEquals("velocity", io.drive, "steering by the motor's own encoder is good enough");
+        assertFalse(alertOn("cannot steer"));
+        assertTrue(alertOn("steers by the motor's own"));
+        io.onMotorEncoder = false;
+        run();
+        assertFalse(alertOn("steers by the motor's own"));
     }
 
     /**

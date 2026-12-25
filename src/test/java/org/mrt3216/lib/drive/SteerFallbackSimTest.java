@@ -1,0 +1,282 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.drive;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.ctre.phoenix6.BaseStatusSignal;
+import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.Slot0Configs;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.hardware.CANcoder;
+import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.signals.ControlModeValue;
+import com.ctre.phoenix6.signals.MagnetHealthValue;
+import com.ctre.phoenix6.sim.ChassisReference;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants.SteerFeedbackType;
+import com.ctre.phoenix6.unmanaged.Unmanaged;
+import java.util.function.BooleanSupplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.SimulatedMotors;
+import org.wpilib.driverstation.internal.DriverStationBackend;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.hardware.hal.RobotMode;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.simulation.DriverStationSim;
+
+/**
+ * A steer CANcoder dies on a real {@link ModuleIOTalonFX}, on the motors Phoenix simulates. This is
+ * how the simulated motor behaves; a real one on FusedCANcoder may steer on instead.
+ */
+class SteerFallbackSimTest {
+    private static final double STEER_RATIO = 12.8;
+    private static final double CLOSE = 0.02; // rotations, 7 degrees
+
+    private static int nextId = 43;
+
+    /** The module, and a steering that turns as its motor says. */
+    private static final class Rig {
+        final TalonFX drive;
+        final TalonFX steer;
+        final CANcoder cancoder;
+        final Module module;
+        final ModuleIO.ModuleIOInputs seen = new ModuleIO.ModuleIOInputs();
+        final double motorSign;
+        double angle; // where the wheel really points, rotations
+        double target;
+        double stepSeconds = System.nanoTime() / 1e9;
+        int drivenWhileLost = 0;
+
+        Rig(boolean inverted, double startAngle, SteerFeedbackType feedback) {
+            CANBus bus = new CANBus("");
+            int id = nextId;
+            nextId += 2;
+            motorSign = inverted ? -1.0 : 1.0;
+            angle = startAngle;
+            target = startAngle;
+            drive = SimulatedMotors.awaitAnswer(new TalonFX(id, bus));
+            steer = SimulatedMotors.awaitAnswer(new TalonFX(id + 1, bus));
+            cancoder = new CANcoder(id, bus);
+            moveSteering();
+            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                    new SwerveModuleConstants<>();
+            m.WheelRadius = 0.05;
+            m.DriveMotorId = id;
+            m.SteerMotorId = id + 1;
+            m.EncoderId = id;
+            m.DriveMotorGearRatio = 6.0;
+            m.SteerMotorGearRatio = STEER_RATIO;
+            m.SlipCurrent = 60.0;
+            m.FeedbackSource = feedback;
+            m.SteerMotorInverted = inverted;
+            m.SteerMotorGains = new Slot0Configs().withKP(60.0).withKD(0.3);
+            m.DriveMotorInitialConfigs = new TalonFXConfiguration();
+            m.SteerMotorInitialConfigs = new TalonFXConfiguration();
+            m.EncoderInitialConfigs = new CANcoderConfiguration();
+            ModuleIOTalonFX io =
+                    new ModuleIOTalonFX(
+                            new SwerveConfig(
+                                    bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null,
+                                    null),
+                            m);
+            SimulatedMotors.setRate(drive.getControlMode(), 100.0);
+            ModuleIO spy =
+                    new ModuleIO() {
+                        @Override
+                        public void updateInputs(ModuleIOInputs inputs) {
+                            io.updateInputs(inputs);
+                            seen.turnSteeringLost = inputs.turnSteeringLost;
+                            seen.turnOnMotorEncoder = inputs.turnOnMotorEncoder;
+                            seen.turnPosition = inputs.turnPosition;
+                        }
+
+                        @Override
+                        public void setDriveVelocity(double velocity) {
+                            io.setDriveVelocity(velocity);
+                            if (seen.turnSteeringLost) {
+                                drivenWhileLost++;
+                            }
+                        }
+
+                        @Override
+                        public void coastDrive() {
+                            io.coastDrive();
+                        }
+
+                        @Override
+                        public void setTurnPosition(Rotation2d rotation) {
+                            io.setTurnPosition(rotation);
+                        }
+                    };
+            module = new Module(spy, 0, m);
+        }
+
+        double offTarget() {
+            double error = angle - target;
+            return error - Math.rint(error * 2.0) / 2.0; // a wheel may also run backwards
+        }
+
+        private void moveSteering() {
+            double now = System.nanoTime() / 1e9;
+            double dt = Math.min(now - stepSeconds, 0.02);
+            stepSeconds = now;
+            var motor = steer.getSimState();
+            motor.Orientation =
+                    motorSign > 0
+                            ? ChassisReference.CounterClockwise_Positive
+                            : ChassisReference.Clockwise_Positive;
+            motor.setSupplyVoltage(12.0);
+            double rotorSpeed = motor.getMotorVoltage() * 8.0;
+            angle += rotorSpeed / STEER_RATIO * dt;
+            // The motor's own encoder starts anywhere: here 0.3 module rotations off
+            motor.setRawRotorPosition((angle - 0.3) * STEER_RATIO);
+            motor.setRotorVelocity(rotorSpeed);
+            drive.getSimState().setSupplyVoltage(12.0);
+            var sensor = cancoder.getSimState();
+            sensor.setSupplyVoltage(12.0);
+            sensor.setRawPosition(angle);
+            sensor.setVelocity(rotorSpeed / STEER_RATIO);
+        }
+
+        /** Runs the robot's loop for so long, or until it holds. */
+        boolean run(double seconds, BooleanSupplier until) {
+            long end = System.nanoTime() + (long) (seconds * 1e9);
+            while (System.nanoTime() < end) {
+                Unmanaged.feedEnable(1000);
+                for (int i = 0; i < 5; i++) {
+                    moveSteering();
+                    try {
+                        Thread.sleep(4);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                module.periodic();
+                module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.fromRotations(target)));
+                if (until.getAsBoolean()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void run(double seconds) {
+            run(seconds, () -> false);
+        }
+
+        void silenceCancoder(boolean silent) {
+            double rate = silent ? 0.0 : 100.0;
+            for (BaseStatusSignal signal :
+                    new BaseStatusSignal[] {
+                        cancoder.getPosition(),
+                        cancoder.getAbsolutePosition(),
+                        cancoder.getVelocity(),
+                        cancoder.getMagnetHealth()
+                    }) {
+                SimulatedMotors.setRate(signal, rate);
+            }
+        }
+
+        ControlModeValue driveMode() {
+            return drive.getControlMode().getValue();
+        }
+
+        void steersTo(double wanted, String what) {
+            target = wanted;
+            assertTrue(run(3.0, () -> Math.abs(offTarget()) < CLOSE), what + ": at " + angle);
+            run(0.1);
+            assertEquals(0.0, offTarget(), CLOSE, what + " and stays there");
+            double said = seen.turnPosition.getRotations() - angle;
+            assertEquals(0.0, said - Math.rint(said), CLOSE, what + ": the reported angle is real");
+        }
+    }
+
+    @BeforeAll
+    static void startHal() {
+        assertTrue(HAL.initialize());
+    }
+
+    private static void enable(boolean enabled) {
+        DriverStationSim.setDsAttached(true);
+        DriverStationSim.setRobotMode(RobotMode.TELEOPERATED);
+        DriverStationSim.setEnabled(enabled);
+        DriverStationSim.notifyNewData();
+        DriverStationBackend.refreshData();
+    }
+
+    @AfterEach
+    void disable() {
+        enable(false);
+    }
+
+    @Test
+    void aWheelWhoseCancoderDiesDrivesOnAfterHalfASecond() {
+        enable(true);
+        Rig rig = new Rig(false, 0.2, SteerFeedbackType.FusedCANcoder);
+        rig.run(1.0);
+        rig.steersTo(0.35, "healthy");
+        assertFalse(rig.seen.turnOnMotorEncoder);
+
+        rig.silenceCancoder(true);
+        assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "steering lost");
+        rig.target = 0.5; // it cannot follow this yet
+        rig.run(0.1);
+        assertEquals(ControlModeValue.CoastOut, rig.driveMode(), "the wheel rolls freely");
+        double said = rig.seen.turnPosition.getRotations() - rig.angle;
+        assertEquals(0.0, said - Math.rint(said), CLOSE, "the log says where the wheel points");
+        assertTrue(rig.run(3.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
+        assertFalse(rig.seen.turnSteeringLost);
+        assertEquals(0, rig.drivenWhileLost, "never driven while it cannot steer");
+        for (double target : new double[] {0.5, 0.1, -0.15}) {
+            rig.steersTo(target, "dead CANcoder, to " + target);
+        }
+        assertEquals(ControlModeValue.VelocityVoltageFOC, rig.driveMode(), "and drives");
+
+        rig.silenceCancoder(false);
+        rig.run(1.5);
+        assertTrue(rig.seen.turnOnMotorEncoder, "never changes back while enabled");
+        enable(false);
+        assertTrue(rig.run(4.0, () -> !rig.seen.turnOnMotorEncoder), "changes back when disabled");
+        rig.run(0.6);
+        enable(true);
+        rig.steersTo(0.3, "on the CANcoder again");
+        assertFalse(rig.seen.turnSteeringLost);
+        assertFalse(rig.seen.turnOnMotorEncoder);
+    }
+
+    /** RemoteCANcoder: what a motor without a Pro license does when it is set to FusedCANcoder. */
+    @Test
+    void anInvertedSteerMotorWhoseMagnetIsOutOfRangeDrivesOnToo() {
+        enable(true);
+        Rig rig = new Rig(true, -0.1, SteerFeedbackType.RemoteCANcoder);
+        rig.run(1.0);
+        rig.steersTo(-0.3, "healthy");
+        rig.cancoder.getSimState().setMagnetHealth(MagnetHealthValue.Magnet_Red);
+        assertTrue(rig.run(4.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
+        for (double target : new double[] {-0.1, 0.2}) {
+            rig.steersTo(target, "bad magnet, to " + target);
+        }
+    }
+
+    @Test
+    void aShortDropoutHealsAndChangesNothing() {
+        enable(true);
+        Rig rig = new Rig(false, 0.2, SteerFeedbackType.FusedCANcoder);
+        rig.run(1.0);
+        rig.silenceCancoder(true);
+        assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "steering lost");
+        rig.silenceCancoder(false);
+        assertTrue(rig.run(2.0, () -> !rig.seen.turnSteeringLost), "steers again");
+        rig.run(1.0);
+        assertFalse(rig.seen.turnOnMotorEncoder);
+        rig.steersTo(0.4, "after the dropout");
+    }
+}
