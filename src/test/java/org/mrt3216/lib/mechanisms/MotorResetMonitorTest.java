@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
+import org.wpilib.simulation.AlertSim;
 
 class MotorResetMonitorTest {
     @Test
@@ -109,6 +111,25 @@ class MotorResetMonitorTest {
         assertTrue(monitor.positionLost());
         monitor.markHomed();
         assertFalse(monitor.positionLost());
+    }
+
+    /** Also when the motor was homed before and never rebooted. */
+    @Test
+    void aFailedHomingLosesThePositionAndRaisesTheAlertAtOnce() {
+        MotorResetMonitor monitor = new MotorResetMonitor("Test/FailedHoming");
+        monitor.markHomed();
+        assertFalse(isFailedHomingAlertOn());
+        monitor.markLost();
+        assertFalse(monitor.isHomed());
+        assertTrue(monitor.positionLost());
+        assertTrue(isFailedHomingAlertOn());
+        monitor.markHomed();
+        assertFalse(isFailedHomingAlertOn());
+    }
+
+    private static boolean isFailedHomingAlertOn() {
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(alert -> alert.text.contains("Test/FailedHoming"));
     }
 
     @Test
