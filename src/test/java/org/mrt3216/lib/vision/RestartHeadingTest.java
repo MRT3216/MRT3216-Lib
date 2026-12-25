@@ -112,10 +112,10 @@ class RestartHeadingTest {
         loop();
         double start = now;
         for (int i = 0; i < 9; i++) {
-            restart.addSample(start + 0.06 * i, 0.5, 0.0);
+            restart.addSample(start + 0.07 * i, 0.5, 0.0);
             assertNone("solve " + i);
         }
-        restart.addSample(start + 0.6, 0.5, 0.0);
+        restart.addSample(start + 0.65, 0.5, 0.0);
         assertTurns(Math.toDegrees(0.5));
     }
 
@@ -133,18 +133,17 @@ class RestartHeadingTest {
 
     @Test
     void solvesOlderThanASecondAreForgotten() {
-        solves(9, 30.0);
-        double last = now;
-        now = last + 1.02;
-        restart.update(now, true, true, true);
-        solves(9, 30.0);
-        assertNone("nine then and nine now");
-
-        restart = new RestartHeading();
-        solves(9, 30.0); // the first of them is 0.98 s old below, so still counts
-        now += 0.98 - 8 * TICK - TICK;
-        solves(1, 30.0);
-        assertTurns(30.0);
+        for (double age : new double[] {0.99, 1.01}) {
+            restart = new RestartHeading();
+            loop();
+            double start = now;
+            restart.addSample(start, 0.5, 0.0);
+            for (int i = 0; i < 9; i++) {
+                restart.addSample(start + 0.2 + 0.08 * i, 0.5, 0.0);
+            }
+            restart.update(start + age, true, true, true);
+            assertEquals(age < 1.0, restart.takeCorrection().isPresent(), "the tenth is " + age + " s old");
+        }
     }
 
     @Test

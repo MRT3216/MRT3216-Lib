@@ -441,10 +441,12 @@ class VisionRecoveryTest {
             restarted("restart" + turned, turned);
             vision.correctHeadingAfterRestart();
             Pose2d truth = drive.getSimTruePose();
+            int headingsSet = drive.headingSetCount();
             ticks(20, 0.0);
             assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9, "not after 0.4 s");
             ticks(15, 0.0);
             assertEquals(1, headingTurns);
+            assertEquals(headingsSet, drive.headingSetCount(), "the driver did not set it");
             assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
             assertFalse(vision.isHeadingMismatched());
             assertEquals(truth, drive.getSimTruePose(), "the simulated robot itself does not turn");
@@ -488,6 +490,8 @@ class VisionRecoveryTest {
         DriverStationSim.notifyNewData();
         restarted("restart-shop", 90.0);
         vision.correctHeadingAfterRestart();
+        ticks(1, 0.0);
+        driverStation(true, true, false); // on a field only later: not a restart either
         ticks(100, 0.0);
         assertEquals(0, headingTurns);
     }
@@ -512,7 +516,8 @@ class VisionRecoveryTest {
         drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
         ticks(20, 0.0);
         assertEquals(0, headingTurns, "only 0.4 s since");
-        ticks(20, 0.0);
+        // Setting the pose moves the simulated robot too, so frames on their way then are off.
+        ticks(40, 0.0);
         assertEquals(1, headingTurns);
         assertEquals(65.0, drive.getRotation().getDegrees(), 1e-6);
     }
