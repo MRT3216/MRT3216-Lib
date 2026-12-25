@@ -41,7 +41,14 @@ public class MechanismIOYams implements MechanismIO {
 
     private boolean resetBaselineTaken = false;
     private double confirmedResetRotations = Double.NaN;
-    private double lastPositionTime = Double.NaN;
+
+    /**
+     * The time of the newest position so far; only a later one is new. Never goes back, except to
+     * start over for the first homing after a reboot, which may have restarted the clock.
+     */
+    private double newestPositionTime = Double.NaN;
+
+    private boolean clockMayHaveRestarted = false;
 
     /**
      * For a TalonFX, the motor's connection, reboots and position resets are read too. For any other
@@ -72,7 +79,8 @@ public class MechanismIOYams implements MechanismIO {
      * @param writePosition writes a mechanism position, in rotations, to the motor controller and
      *     says whether it answered that it took it. False when that cannot be known
      * @param positionTime when the newest position arrived from the motor controller, seconds on any
-     *     clock that only goes up; NaN when that cannot be known
+     *     clock that only goes up, or starts over only with a reboot that {@code resetOccurred}
+     *     reports; NaN when that cannot be known
      */
     public MechanismIOYams(
             SmartMechanism mechanism,
@@ -95,7 +103,25 @@ public class MechanismIOYams implements MechanismIO {
 
     private static DoubleSupplier positionTime(TalonFX talon) {
         StatusSignal<Angle> position = talon.getPosition(false).clone();
-        return () -> position.refresh(false).getTimestamp().getTime();
+        // The robot controller's own clock: the motor's could start over when the motor reboots.
+        return () -> position.refresh(false).getAllTimestamps().getSystemTimestamp().getTime();
+    }
+
+    /** Takes in the time of the current position; true if it is later than every one before it. */
+    private boolean sawNewPosition() {
+        double time = positionTime.getAsDouble();
+        if (!Double.isFinite(time)) {
+            return false;
+        }
+        if (Double.isNaN(newestPositionTime)) {
+            newestPositionTime = time; // the first one could be of any age
+            return false;
+        }
+        if (time <= newestPositionTime) {
+            return false;
+        }
+        newestPositionTime = time;
+        return true;
     }
 
     private static Optional<TalonFX> talonFX(SmartMechanism mechanism) {
@@ -110,12 +136,11 @@ public class MechanismIOYams implements MechanismIO {
         resetBaselineTaken = true;
         if (reset) {
             confirmedResetRotations = Double.NaN; // whatever it took, it has forgotten
+            clockMayHaveRestarted = true;
         }
         inputs.confirmedResetRotations = confirmedResetRotations;
         // Read before the position itself, which is then at least this new.
-        double time = positionTime.getAsDouble();
-        inputs.positionFresh = time > lastPositionTime;
-        lastPositionTime = time;
+        inputs.positionFresh = sawNewPosition();
         MotorInputs.update(inputs, motor, reset);
         inputs.connected = connectedDebounce.calculate(connected.getAsBoolean());
     }
@@ -153,6 +178,11 @@ public class MechanismIOYams implements MechanismIO {
         if (writePosition.test(rotations)) {
             confirmedResetRotations = rotations;
         }
+        if (clockMayHaveRestarted) {
+            clockMayHaveRestarted = false;
+            newestPositionTime = Double.NaN;
+        }
+        sawNewPosition(); // what is there already is not an answer to this reset
     }
 
     @Override

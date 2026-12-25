@@ -65,8 +65,8 @@ public class MotorInputs {
      */
     public double confirmedResetRotations = Double.NaN;
     /**
-     * Whether the motor controller has sent a new position since the last loop. Not debounced: false
-     * for each loop in which {@link #positionRotations} is an old value. False when the IO cannot tell.
+     * Whether {@link #positionRotations} is newer than every position before it. Not debounced: false
+     * for each loop with a repeated or older value, and when the IO cannot tell.
      */
     public boolean positionFresh = false;
 

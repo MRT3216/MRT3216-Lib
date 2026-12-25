@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.hardware.TalonFX;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.command2.CommandScheduler;
@@ -164,19 +165,193 @@ class MechanismIOYamsTest {
     }
 
     @Test
-    void aPositionIsNewOnlyWhenOneArrivedSinceTheLastLoop() {
+    void aPositionIsNewOnlyWhenItIsLaterThanEveryOneBefore() {
         double[] time = {5.0};
         MechanismIOYams io =
                 new MechanismIOYams(mechanism(56), () -> true, () -> false, r -> true, () -> time[0]);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         io.updateInputs(inputs);
         assertFalse(inputs.positionFresh, "the first one could be of any age");
-        double[] times = {5.02, 5.02, 5.0, 5.01, Double.NaN, 5.04, 5.06};
-        boolean[] fresh = {true, false, false, true, false, false, true};
+        double[] times = {
+            5.02, 5.02, 5.0, 5.01, 5.02, 5.03, Double.NaN, 5.03, 5.04,
+            Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 0.0, 5.04, 5.05
+        };
+        boolean[] fresh = {
+            true, false, false, false, false, true, false, false, true, false, false, false, false, true
+        };
         for (int i = 0; i < times.length; i++) {
             time[0] = times[i];
             io.updateInputs(inputs);
             assertEquals(fresh[i], inputs.positionFresh, "loop " + i);
+        }
+    }
+
+    /**
+     * Homing at 0 with a motor that reads 0 all along and says yes to every reset, so that only the
+     * times of its positions decide.
+     */
+    private static final class ScriptedTimes implements AutoCloseable {
+        double time = Double.NaN;
+        boolean reset = false;
+        final BenchMechanism mechanism;
+
+        ScriptedTimes(int canId) {
+            MechanismIOYams io =
+                    new MechanismIOYams(mechanism(canId), () -> true, () -> reset, r -> true, () -> time);
+            mechanism = new BenchMechanism("Test/YamsTimes", owner -> io, 0.02);
+        }
+
+        /** One loop per time; true as soon as the mechanism counts as homed. */
+        boolean homesOn(double... times) {
+            for (double t : times) {
+                time = t;
+                mechanism.periodic();
+                assertEquals(0.0, mechanism.getPositionRotations(), 0.02, "it reads home");
+                if (!mechanism.positionLost()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** One loop per time, homed or not. */
+        void see(double... times) {
+            for (double t : times) {
+                time = t;
+                mechanism.periodic();
+            }
+        }
+
+        @Override
+        public void close() {
+            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+        }
+    }
+
+    @Test
+    void homingTakesFivePositionsEachLaterThanAllBefore() {
+        try (ScriptedTimes motor = new ScriptedTimes(58)) {
+            motor.see(5.0);
+            motor.mechanism.setHome(0.0);
+            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04));
+            assertTrue(motor.homesOn(5.05));
+        }
+    }
+
+    /** The same few old positions over and over, for longer than homing waits. */
+    @Test
+    void oldPositionsComingBackNeverHome() {
+        double nan = Double.NaN;
+        double[][] patterns = {
+            {5.04},
+            {5.03, 5.04},
+            {5.04, 5.03, 5.02, 5.01},
+            {5.01, 5.02, 5.03, 5.04}, // counting up, but all seen before
+            {nan},
+            {nan, 5.04},
+            {nan, 5.03, nan, 5.04},
+            {0.0, 5.04},
+            {Double.NEGATIVE_INFINITY, 5.04, Double.POSITIVE_INFINITY, 5.04}
+        };
+        try (ScriptedTimes motor = new ScriptedTimes(59)) {
+            motor.see(5.0, 5.04);
+            for (double[] pattern : patterns) {
+                // Seen before homing began.
+                motor.mechanism.setHome(0.0);
+                for (int i = 0; i < 40; i++) {
+                    assertFalse(motor.homesOn(pattern), Arrays.toString(pattern));
+                }
+            }
+            // Seen while homing: four count, and none of them counts again.
+            for (int p = 0; p < patterns.length; p++) {
+                double base = 10.0 + p;
+                motor.see(base);
+                motor.mechanism.setHome(0.0);
+                assertFalse(motor.homesOn(base + 0.01, base + 0.02, base + 0.03, base + 0.04));
+                for (int i = 0; i < 40; i++) {
+                    for (double t : patterns[p]) {
+                        assertFalse(motor.homesOn(t + base - 5.0), Arrays.toString(patterns[p]));
+                    }
+                }
+            }
+        }
+    }
+
+    /** Old and missing ones in between neither count nor start it over. */
+    @Test
+    void newPositionsCountAroundOldOnes() {
+        try (ScriptedTimes motor = new ScriptedTimes(60)) {
+            motor.see(5.0);
+            motor.mechanism.setHome(0.0);
+            assertFalse(
+                    motor.homesOn(5.01, 5.01, 5.02, Double.NaN, 5.02, 5.03, 5.01, 5.03, 5.04, 4.0, 5.04));
+            assertTrue(motor.homesOn(5.05));
+        }
+    }
+
+    @Test
+    void aNewAttemptMidCountStartsOverAndKeepsWhatWasSeen() {
+        try (ScriptedTimes motor = new ScriptedTimes(61)) {
+            motor.see(5.0);
+            motor.mechanism.setHome(0.0);
+            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04));
+            motor.mechanism.setHome(0.0);
+            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04), "all from before this attempt");
+            assertFalse(motor.homesOn(5.05, 5.06, 5.07, 5.08));
+            assertTrue(motor.homesOn(5.09));
+        }
+    }
+
+    /** What had already arrived when the reset was sent is no answer to it. */
+    @Test
+    void aPositionThatWasThereBeforeTheResetDoesNotCount() {
+        try (ScriptedTimes motor = new ScriptedTimes(62)) {
+            motor.see(5.0);
+            motor.time = 5.01; // arrived since the last loop
+            motor.mechanism.setHome(0.0);
+            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04, 5.05));
+            assertTrue(motor.homesOn(5.06));
+        }
+    }
+
+    /** A clock that starts over with the motor must not lock the mechanism for good. */
+    @Test
+    void aClockThatStartsOverWithARebootCanStillBeHomed() {
+        for (int seenSince : new int[] {0, 3}) { // loops between the reboot and homing again
+            try (ScriptedTimes motor = new ScriptedTimes(48 + seenSince)) {
+                motor.see(100.0, 100.01);
+                motor.mechanism.setHome(0.0);
+                assertFalse(motor.homesOn(100.02, 100.03, 100.04));
+                motor.reset = true;
+                assertFalse(motor.homesOn(100.05)); // this loop still shows a time from before
+                motor.reset = false;
+                assertFalse(motor.homesOn(0.01, 0.02, 0.03, 0.04, 0.05, 0.06), "the reboot ended homing");
+                for (int i = 0; i < seenSince; i++) {
+                    motor.see(0.07 + 0.01 * i);
+                }
+
+                motor.mechanism.setHome(0.0);
+                assertFalse(motor.homesOn(0.11, 0.12, 0.13, 0.14));
+                assertFalse(motor.homesOn(0.11, 0.12, 0.13, 0.14), "old ones do not count here either");
+                assertTrue(motor.homesOn(0.15));
+
+                // Only for the first homing after a reboot: from then on nothing goes back.
+                motor.mechanism.setHome(0.0);
+                assertFalse(motor.homesOn(0.10, 0.11, 0.12, 0.13, 0.14, 0.15));
+            }
+        }
+    }
+
+    /** With no reboot reported a clock that jumps back proves nothing, so it stays locked. */
+    @Test
+    void aClockThatStartsOverWithoutARebootDoesNotHome() {
+        try (ScriptedTimes motor = new ScriptedTimes(49)) {
+            motor.see(100.0);
+            motor.mechanism.setHome(0.0);
+            assertFalse(motor.homesOn(100.01, 100.02, 100.03, 100.04));
+            for (int i = 0; i < 40; i++) {
+                assertFalse(motor.homesOn(0.01 * i));
+            }
         }
     }
 
