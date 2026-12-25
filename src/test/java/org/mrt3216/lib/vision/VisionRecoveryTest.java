@@ -5,6 +5,7 @@ package org.mrt3216.lib.vision;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -145,7 +146,7 @@ class VisionRecoveryTest {
     }
 
     /** Forwards to the real drive and notes what was fused. */
-    private final class Watcher implements VisionConsumer {
+    private final class Watcher implements VisionConsumer, VisionConsumer.HeadingControl {
         @Override
         public void addVisionMeasurement(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
             fused.add(timestamp);
@@ -155,6 +156,11 @@ class VisionRecoveryTest {
         @Override
         public Rotation2d getRotation() {
             return drive.getRotation();
+        }
+
+        @Override
+        public Optional<HeadingControl> headingControl() {
+            return Optional.of(this);
         }
 
         @Override
@@ -578,6 +584,30 @@ class VisionRecoveryTest {
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
         ticks(60, 0.0);
         assertEquals(1, headingTurns);
+    }
+
+    /** A wrapper from before the correction, or one that forgets it: say so at boot, not in a match. */
+    @Test
+    void aWrapperThatDoesNotPassTheCorrectionOnFailsAtBoot() {
+        VisionConsumer forgets =
+                new VisionConsumer() {
+                    @Override
+                    public void addVisionMeasurement(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
+                        drive.addVisionMeasurement(pose, timestamp, stdDevs);
+                    }
+
+                    @Override
+                    public Rotation2d getRotation() {
+                        return drive.getRotation();
+                    }
+                };
+        for (boolean gated : new boolean[] {false, true}) {
+            consumer = gated ? TagMap.gate(forgets, () -> false) : forgets;
+            cameras.clear();
+            restarted("restart-forgets-" + gated, 90.0);
+            ticks(5, 0.0); // without asking for the correction it works as ever
+            assertThrows(IllegalStateException.class, vision::correctHeadingAfterRestart);
+        }
     }
 
     @Test

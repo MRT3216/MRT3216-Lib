@@ -170,13 +170,22 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
 
         /** A wrong tag map gives a wrong heading too, so not while blocked. */
         @Override
-        public boolean turnHeading(Rotation2d by) {
-            return !blocked.getAsBoolean() && drive.turnHeading(by);
+        public Optional<HeadingControl> headingControl() {
+            return drive.headingControl().map(this::unlessBlocked);
         }
 
-        @Override
-        public int headingSetCount() {
-            return drive.headingSetCount();
+        private HeadingControl unlessBlocked(HeadingControl control) {
+            return new HeadingControl() {
+                @Override
+                public boolean turnHeading(Rotation2d by) {
+                    return !blocked.getAsBoolean() && control.turnHeading(by);
+                }
+
+                @Override
+                public int headingSetCount() {
+                    return control.headingSetCount();
+                }
+            };
         }
 
         @Override

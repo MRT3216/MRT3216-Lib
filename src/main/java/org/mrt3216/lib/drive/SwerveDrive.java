@@ -44,7 +44,8 @@ import org.wpilib.util.Alert;
  * through this code and give the same answers. Robot code builds one with the IO implementations
  * for real, sim or replay, then wires PathPlanner with {@code AutoSetup.configurePathPlanner}.
  */
-public class SwerveDrive extends SubsystemBase implements VisionConsumer {
+public class SwerveDrive extends SubsystemBase
+        implements VisionConsumer, VisionConsumer.HeadingControl {
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
@@ -625,6 +626,11 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         gyroHeading.headingReset();
         poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
         visionCorrections.reset(Timer.getTimestamp());
+    }
+
+    @Override
+    public Optional<HeadingControl> headingControl() {
+        return Optional.of(this);
     }
 
     @Override

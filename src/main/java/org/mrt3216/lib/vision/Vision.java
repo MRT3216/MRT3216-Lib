@@ -100,7 +100,8 @@ public class Vision extends SubsystemBase {
     private final VisionProcessor processor;
     private final HeadingCheck headingCheck = HeadingCheck.defaults();
     private final RestartHeading restartHeading = new RestartHeading();
-    private boolean correctsHeadingAfterRestart = false;
+    /** Set only when the robot asked for the correction. */
+    private Optional<VisionConsumer.HeadingControl> headingControl = Optional.empty();
     private int headingSetCount = 0;
     /** Static because an alert name can be used once per program, and tests build several of these. */
     private static final Alert HEADING_MISMATCH_ALERT =
@@ -294,9 +295,18 @@ public class Vision extends SubsystemBase {
      *
      * <p>A command that holds a heading or follows a path at that moment turns the robot by the
      * correction: it was driving at a wrong heading until then.
+     *
+     * @throws IllegalStateException if the drive, or a wrapper around it, has no {@link
+     *     VisionConsumer#headingControl}. It would be so at every boot, in simulation too, and without
+     *     this nobody would notice before a match.
      */
     public void correctHeadingAfterRestart() {
-        correctsHeadingAfterRestart = true;
+        headingControl = consumer.headingControl();
+        if (headingControl.isEmpty()) {
+            throw new IllegalStateException(
+                    "Vision cannot correct the heading: the drive, or a wrapper around it, does not pass on"
+                            + " headingControl().");
+        }
     }
 
     /**
@@ -325,7 +335,10 @@ public class Vision extends SubsystemBase {
 
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
-        int headingSets = consumer.headingSetCount();
+        int headingSets =
+                headingControl
+                        .map(VisionConsumer.HeadingControl::headingSetCount)
+                        .orElse(headingSetCount);
         if (headingSets != headingSetCount) {
             headingSetCount = headingSets;
             restartHeading.headingWasSet(RobotState.isAutonomous());
@@ -488,9 +501,9 @@ public class Vision extends SubsystemBase {
 
     private void updateRestartHeading() {
         OptionalDouble correction =
-                correctsHeadingAfterRestart ? restartHeading.correction() : OptionalDouble.empty();
+                headingControl.isPresent() ? restartHeading.correction() : OptionalDouble.empty();
         if (correction.isPresent()
-                && consumer.turnHeading(new Rotation2d(correction.getAsDouble()))) {
+                && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
             restartHeading.corrected();
             headingCheck.clear();
             Logger.recordOutput(

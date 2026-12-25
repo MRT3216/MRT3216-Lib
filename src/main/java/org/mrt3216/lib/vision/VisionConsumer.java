@@ -24,20 +24,29 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
     Rotation2d getRotation();
 
     /**
-     * Turns the robot's heading by this much and keeps its position. Vision asks for it only when
-     * {@link Vision#correctHeadingAfterRestart} allows it, until it was done once.
-     *
-     * <p>No default, so that a wrapper around the drive cannot forget to pass it on.
-     *
-     * @return whether the heading was turned. False if it may not be now: vision asks again.
+     * The way to turn the robot's heading, or empty when vision cannot. A wrapper around the drive that
+     * does not pass it on makes {@link Vision#correctHeadingAfterRestart} fail at boot.
      */
-    boolean turnHeading(Rotation2d by);
+    default Optional<HeadingControl> headingControl() {
+        return Optional.empty();
+    }
 
     /**
-     * How many times the robot's heading was set, other than by {@link #turnHeading}. No default, as
-     * above: without it vision would overrule the driver.
+     * Turning the robot's heading, together with knowing who else set it: without the second, vision
+     * would overrule the driver.
      */
-    int headingSetCount();
+    interface HeadingControl {
+        /**
+         * Turns the robot's heading by this much and keeps its position. Vision asks for it only when
+         * {@link Vision#correctHeadingAfterRestart} allows it, until it was done once.
+         *
+         * @return whether the heading was turned. False if it may not be now: vision asks again.
+         */
+        boolean turnHeading(Rotation2d by);
+
+        /** How many times the robot's heading was set, other than by {@link #turnHeading}. */
+        int headingSetCount();
+    }
 
     @Override
     default Optional<Rotation2d> headingAt(double timestampSeconds) {

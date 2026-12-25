@@ -63,16 +63,6 @@ class VisionFuseTest {
         }
 
         @Override
-        public boolean turnHeading(Rotation2d by) {
-            throw new AssertionError("nobody asked for this");
-        }
-
-        @Override
-        public int headingSetCount() {
-            return 0;
-        }
-
-        @Override
         public Rotation2d getRotation() {
             return Rotation2d.ZERO;
         }
