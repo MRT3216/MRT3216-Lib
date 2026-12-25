@@ -131,7 +131,7 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** An encoder change waits this long for the motor's reply, and is tried 5 times. */
     private static final double CHANGE_TIMEOUT_SECS = 0.1;
 
-    /** Older readings of the steer motor's own encoder, its fault and the CANcoder are not used. */
+    /** Older readings of the steer motor and the CANcoder say nothing about where the wheel points now. */
     private static final double MAX_CHECK_AGE_SECS = 0.1;
 
     // Every request above asks for FOC (Phoenix 6 turns it on unless told not to), so both motors
@@ -369,7 +369,9 @@ public class ModuleIOTalonFX implements ModuleIO {
 
         inputs.turnEncoderConnected = turnEncoderConnectedDebounce.calculate(turnEncoderStatus.isOK());
         updateSteerFallback(
-                turnStatus.isOK(),
+                // Phoenix calls the last message of a silent motor OK for a good while
+                turnStatus.isOK()
+                        && PhoenixOdometryThread.isArriving(turnPosition, MAX_CHECK_AGE_SECS),
                 PhoenixOdometryThread.isArriving(turnRotorPosition, MAX_CHECK_AGE_SECS)
                         && PhoenixOdometryThread.isArriving(turnRotorVelocity, MAX_CHECK_AGE_SECS)
                         && PhoenixOdometryThread.isArriving(turnSensorFault, MAX_CHECK_AGE_SECS),
@@ -458,11 +460,17 @@ public class ModuleIOTalonFX implements ModuleIO {
         if (ended != null) {
             steerFallback.finished(now, ended.worked(), ended.atSecs());
         }
-        // All angles moved on to the same moment: their messages are sent separately
+        // All angles moved on to the same moment: their messages are sent separately. Not those of a
+        // silent motor: its last speed would carry its last angle on, to one that fits by chance.
         double position =
-                BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnPosition, turnVelocity);
+                motorAnswering
+                        ? BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnPosition, turnVelocity)
+                        : turnPosition.getValueAsDouble();
         double encoderAngle =
-                BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAbsolutePosition, turnVelocity);
+                motorAnswering
+                        ? BaseStatusSignal.getLatencyCompensatedValueAsDouble(
+                                turnAbsolutePosition, turnVelocity)
+                        : turnAbsolutePosition.getValueAsDouble();
         double rotor =
                 BaseStatusSignal.getLatencyCompensatedValueAsDouble(
                                 turnRotorPosition, turnRotorVelocity)

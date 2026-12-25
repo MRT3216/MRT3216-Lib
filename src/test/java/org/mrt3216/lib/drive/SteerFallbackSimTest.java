@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
+import org.mrt3216.lib.mechanisms.ProLicense;
 import org.wpilib.driverstation.internal.DriverStationBackend;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.RobotMode;
@@ -43,8 +44,11 @@ import org.wpilib.simulation.DriverStationSim;
 class SteerFallbackSimTest {
     private static final double STEER_RATIO = 12.8;
     private static final double CLOSE = 0.02; // rotations, 7 degrees
+    private static final double DRIVE_RATIO = 6.0;
+    /** Drive motor rotations for each turn of the steering. */
+    private static final double COUPLING = 3.5;
 
-    private static int nextId = 1; // no other test uses 1 to 8 and 21 to 24
+    private static int nextId = 1; // no other test uses 1 to 8 and 21 to 26
 
     /** The module, and a steering that turns as its motor says. */
     private static final class Rig {
@@ -67,7 +71,10 @@ class SteerFallbackSimTest {
         int loops = 0;
         int lostLoops = 0;
         double longestLoopSecs = 0.0;
-        double lastSample = Double.NaN; // the newest angle for the odometry, rotations
+        double lastSample = Double.NaN; // the newest good angle for the odometry, rotations
+        double lastDistance = Double.NaN; // and the wheel's distance with it, wheel rotations
+        final double startAngle;
+        double pushedPerSec = Double.NaN; // a motor without power does not hold its wheel
         int goodSamplesWhileLost = 0;
 
         Rig(boolean inverted, double startAngle, SteerFeedbackType feedback) {
@@ -76,6 +83,7 @@ class SteerFallbackSimTest {
             nextId = id == 7 ? 21 : id + 2;
             motorSign = inverted ? -1.0 : 1.0;
             angle = startAngle;
+            this.startAngle = startAngle;
             target = startAngle;
             drive = SimulatedMotors.awaitAnswer(new TalonFX(id, bus));
             steer = SimulatedMotors.awaitAnswer(new TalonFX(id + 1, bus));
@@ -87,7 +95,8 @@ class SteerFallbackSimTest {
             m.DriveMotorId = id;
             m.SteerMotorId = id + 1;
             m.EncoderId = id;
-            m.DriveMotorGearRatio = 6.0;
+            m.DriveMotorGearRatio = DRIVE_RATIO;
+            m.CouplingGearRatio = COUPLING;
             m.SteerMotorGearRatio = STEER_RATIO;
             m.SlipCurrent = 60.0;
             m.FeedbackSource = feedback;
@@ -112,8 +121,11 @@ class SteerFallbackSimTest {
                             seen.turnSteeringLost = inputs.turnSteeringLost;
                             seen.turnOnMotorEncoder = inputs.turnOnMotorEncoder;
                             seen.turnPosition = inputs.turnPosition;
-                            for (Rotation2d sample : inputs.odometryTurnPositions) {
-                                lastSample = sample.getRotations();
+                            for (int i = 0; i < inputs.odometryValid.length; i++) {
+                                if (inputs.odometryValid[i]) {
+                                    lastSample = inputs.odometryTurnPositions[i].getRotations();
+                                    lastDistance = inputs.odometryDrivePositionsRad[i] / (2.0 * Math.PI);
+                                }
                             }
                             for (boolean valid : inputs.odometryValid) {
                                 badSamples += valid ? 0 : 1;
@@ -164,6 +176,15 @@ class SteerFallbackSimTest {
             return difference - Math.rint(difference);
         }
 
+        /**
+         * The wheel never rolls here, and turning the steering must not look as if it did. A whole turn
+         * is left out: the motor may count from another one after a change of encoder.
+         */
+        double distanceWrong() {
+            double turns = lastDistance / (COUPLING / DRIVE_RATIO);
+            return turns - Math.rint(turns);
+        }
+
         private void moveSteering() {
             double now = System.nanoTime() / 1e9;
             double dt = Math.min(now - stepSeconds, 0.02);
@@ -175,11 +196,15 @@ class SteerFallbackSimTest {
                             : ChassisReference.Clockwise_Positive;
             motor.setSupplyVoltage(12.0);
             double rotorSpeed = motor.getMotorVoltage() * 8.0;
+            if (!Double.isNaN(pushedPerSec)) {
+                rotorSpeed = pushedPerSec * STEER_RATIO;
+            }
             angle += rotorSpeed / STEER_RATIO * dt;
             // The motor's own encoder starts anywhere: here 0.3 module rotations off
             motor.setRawRotorPosition((angle - 0.3) * STEER_RATIO);
             motor.setRotorVelocity(rotorSpeed);
             drive.getSimState().setSupplyVoltage(12.0);
+            drive.getSimState().setRawRotorPosition((angle - startAngle) * COUPLING);
             var sensor = cancoder.getSimState();
             sensor.setSupplyVoltage(12.0);
             sensor.setRawPosition(angle);
@@ -221,6 +246,26 @@ class SteerFallbackSimTest {
             run(seconds, () -> false);
         }
 
+        /** All of these come in one message, as often as any of them asks for. */
+        void silenceSteerMotor(boolean silent) {
+            for (BaseStatusSignal signal :
+                    new BaseStatusSignal[] {
+                        steer.getPosition(false),
+                        steer.getVelocity(false),
+                        steer.getMotorVoltage(false),
+                        steer.getStatorCurrent(false),
+                        steer.getSupplyCurrent(false),
+                        steer.getDeviceTemp(false),
+                        steer.getFaultField(false),
+                        steer.getRotorPosition(false),
+                        steer.getRotorVelocity(false),
+                        steer.getFault_RemoteSensorDataInvalid(false),
+                        new ProLicense(steer).signal()
+                    }) {
+                SimulatedMotors.setRate(signal, silent ? 0.0 : 100.0);
+            }
+        }
+
         void silenceCancoder(boolean silent) {
             double rate = silent ? 0.0 : 100.0;
             for (BaseStatusSignal signal :
@@ -260,7 +305,8 @@ class SteerFallbackSimTest {
                                 boolean there =
                                         Math.abs(offTarget()) < CLOSE
                                                 && Math.abs(saidWrong()) < CLOSE
-                                                && Math.abs(sampleWrong()) < CLOSE;
+                                                && Math.abs(sampleWrong()) < CLOSE
+                                                && Math.abs(distanceWrong()) < CLOSE;
                                 settled[0] = there ? settled[0] + 1 : 0;
                                 return settled[0] >= 10;
                             });
@@ -273,6 +319,8 @@ class SteerFallbackSimTest {
                             + saidWrong()
                             + ", to the odometry by "
                             + sampleWrong()
+                            + ", its distance by "
+                            + distanceWrong()
                             + ". Loops: "
                             + loops
                             + ", steering lost in "
@@ -360,6 +408,46 @@ class SteerFallbackSimTest {
         rig.steersTo(0.3, "on the CANcoder again");
         assertFalse(rig.seen.turnSteeringLost);
         assertFalse(rig.seen.turnOnMotorEncoder);
+    }
+
+    /** A steer motor that reboots or loses power does not hold its wheel, and cannot say where it points. */
+    @Test
+    void aWheelThatTurnsWhileItsSteerMotorIsSilentIsNotDriven() {
+        enable(true);
+        Rig rig = new Rig(false, 0.2, SteerFeedbackType.FusedCANcoder);
+        rig.run(1.0);
+        rig.steersTo(0.35, "healthy");
+        rig.silenceSteerMotor(true);
+        rig.pushedPerSec = 0.0;
+        rig.run(0.2);
+        assertFalse(rig.seen.turnSteeringLost, "it still points there, says the CANcoder");
+
+        // It turned fast when it fell silent. That speed must not carry its last angle on.
+        rig.silenceSteerMotor(false);
+        rig.run(0.2);
+        rig.pushedPerSec = 2.0;
+        rig.run(0.2);
+        rig.silenceSteerMotor(true);
+        rig.pushedPerSec = 0.0;
+        rig.run(0.2);
+        for (int i = 0; i < 10; i++) {
+            rig.run(0.03);
+            assertFalse(rig.seen.turnSteeringLost, "it stopped where the motor last said, " + i);
+        }
+
+        rig.pushedPerSec = 2.0;
+        assertTrue(rig.run(1.0, () -> rig.seen.turnSteeringLost), "it was pushed away");
+        rig.goodSamplesWhileLost = 0;
+        rig.run(0.05);
+        rig.pushedPerSec = 0.0;
+        rig.run(0.3);
+        assertTrue(rig.seen.turnSteeringLost);
+        assertEquals(0, rig.drivenWhileLost);
+        assertEquals(0, rig.goodSamplesWhileLost);
+        rig.silenceSteerMotor(false);
+        rig.pushedPerSec = Double.NaN;
+        rig.steersTo(0.1, "it answers again");
+        assertFalse(rig.seen.turnSteeringLost);
     }
 
     /** RemoteCANcoder: what a motor without a Pro license does when it is set to FusedCANcoder. */
