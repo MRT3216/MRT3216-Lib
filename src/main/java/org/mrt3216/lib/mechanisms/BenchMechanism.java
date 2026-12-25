@@ -76,7 +76,8 @@ public class BenchMechanism extends SubsystemBase {
     static final int HOME_FRESH_READINGS = 5;
 
     /**
-     * New positions since a goal was set before it can count as reached. The first may have arrived
+     * New positions in a row, all at the goal and since it was set, before it counts as reached: one
+     * alone could be the last thing a motor said while passing it. The first may also have arrived
      * just before the goal, so one is not enough.
      */
     static final int GOAL_FRESH_READINGS = 2;
@@ -178,7 +179,8 @@ public class BenchMechanism extends SubsystemBase {
         }
 
         if (inputs.positionFresh) {
-            goalFreshReadings++;
+            goalFreshReadings =
+                    isAtSetpoint(goalRotations, inputs, toleranceRotations) ? goalFreshReadings + 1 : 0;
             stalePositionLoops = 0;
         } else {
             stalePositionLoops++;

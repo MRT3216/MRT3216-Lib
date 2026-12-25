@@ -431,6 +431,8 @@ class BenchMechanismTest {
             inputs.statorCurrentAmps = source.statorCurrentAmps;
             inputs.supplyCurrentAmps = source.supplyCurrentAmps;
             inputs.temperatureCelsius = source.temperatureCelsius;
+            inputs.positionFresh = source.positionFresh;
+            inputs.positionTimed = source.positionTimed;
         }
     }
 
@@ -448,6 +450,8 @@ class BenchMechanismTest {
             // BenchMechanism keeps its inputs private; the sim position is its public view of them.
             MotorInputsAutoLogged snapshot = new MotorInputsAutoLogged();
             snapshot.positionRotations = live.getPositionRotations();
+            snapshot.positionFresh = true; // as the sim says in every loop
+            snapshot.positionTimed = true;
             recordedInputs.add(snapshot);
             recordedAtSetpoint.add(live.atSetpoint());
             recordedGoal.add(live.getGoalRotations());
@@ -773,6 +777,8 @@ class BenchMechanismTest {
                 phase -> {
                     MotorInputsAutoLogged snapshot = new MotorInputsAutoLogged();
                     snapshot.positionRotations = live.getPositionRotations();
+                    snapshot.positionFresh = true; // as the sim says in every loop
+                    snapshot.positionTimed = true;
                     recordedInputs.add(snapshot);
                     recordedAtSetpoint.add(live.atSetpoint());
                     recordedGoal.add(live.getGoalRotations());
@@ -1266,6 +1272,34 @@ class BenchMechanismTest {
             }
             goTo.end(false);
         }
+    }
+
+    /** New positions away from the goal, one at it, and then the motor goes quiet but still counts as connected. */
+    @Test
+    void onePositionAtTheGoalAfterOthersAwayFromItDoesNotReachIt() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        Command goTo = mechanism.goToCommand(2.0);
+        goTo.initialize();
+        goTo.execute();
+        for (int i = 0; i < 4; i++) { // away, at it, away, at it: never two in a row
+            io.sim.resetPosition(i % 2 == 0 ? 1.0 : 2.0);
+            loop(mechanism, goTo);
+            assertEquals(i % 2 == 0 ? 1.0 : 2.0, mechanism.getPositionRotations(), 0.5);
+            assertFalse(goTo.isFinished(), "loop " + i);
+        }
+        io.fresh = false;
+        for (int i = 0; i < 10; i++) {
+            io.sim.resetPosition(2.0);
+            loop(mechanism, goTo);
+            assertFalse(goTo.isFinished(), "quiet, loop " + i);
+        }
+        io.fresh = true;
+        for (int i = 0; i < 2; i++) {
+            io.sim.resetPosition(2.0);
+            loop(mechanism, goTo);
+        }
+        assertTrue(goTo.isFinished());
     }
 
     /** The motor goes quiet after it arrived, while it still counts as connected. */
