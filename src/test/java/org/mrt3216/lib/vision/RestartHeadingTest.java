@@ -33,13 +33,15 @@ class RestartHeadingTest {
     }
 
     private void assertNone(String why) {
-        assertTrue(restart.takeCorrection().isEmpty(), why);
+        assertTrue(restart.correction().isEmpty(), why);
     }
 
     private void assertTurns(double degrees) {
-        OptionalDouble correction = restart.takeCorrection();
+        OptionalDouble correction = restart.correction();
         assertTrue(correction.isPresent());
         assertEquals(degrees, Math.toDegrees(correction.getAsDouble()), 1e-6);
+        assertEquals(State.WATCHING, restart.state(), "until it was really done");
+        restart.corrected();
     }
 
     @Test
@@ -119,7 +121,22 @@ class RestartHeadingTest {
         assertTurns(Math.toDegrees(0.5));
     }
 
-    /** Several cameras can give ten solves at once, all of the same bad moment. */
+    /** One old solve and many cameras in one instant are two moments, not ten. */
+    @Test
+    void solvesOfTheSameMomentCountOnce() {
+        for (double apart : new double[] {0.0, 0.014, 0.016}) {
+            restart = new RestartHeading();
+            loop();
+            double start = now;
+            for (int moment = 0; moment < 5; moment++) {
+                restart.addSample(start + 0.13 * moment, 0.5, 0.0);
+                restart.addSample(start + 0.13 * moment + apart, 0.5, 0.0);
+            }
+            assertEquals(apart > 0.015, restart.correction().isPresent(), apart + " s apart");
+        }
+    }
+
+    /** Ten solves can come quickly, all of the same bad moment. */
     @Test
     void itTakesHalfASecond() {
         loop();
@@ -142,13 +159,13 @@ class RestartHeadingTest {
                 restart.addSample(start + 0.2 + 0.08 * i, 0.5, 0.0);
             }
             restart.update(start + age, true, true, true);
-            assertEquals(age < 1.0, restart.takeCorrection().isPresent(), "the tenth is " + age + " s old");
+            assertEquals(age < 1.0, restart.correction().isPresent(), "the tenth is " + age + " s old");
         }
     }
 
     @Test
     void solvesThatDisagreeDoNotCorrect() {
-        for (double off : new double[] {2.5, -2.5, 180.0, Double.NaN, Double.POSITIVE_INFINITY}) {
+        for (double off : new double[] {2.05, -2.05, 180.0, Double.NaN, Double.POSITIVE_INFINITY}) {
             restart = new RestartHeading();
             solves(7, 90.0);
             solves(1, 90.0 + off);
@@ -161,9 +178,9 @@ class RestartHeadingTest {
 
     @Test
     void theMiddleOfSolvesThatNearlyAgreeIsUsed() {
-        solves(5, 91.5);
+        solves(5, 91.95);
         solves(6, 90.0);
-        solves(5, 88.5);
+        solves(5, 88.05);
         assertTurns(90.0);
     }
 

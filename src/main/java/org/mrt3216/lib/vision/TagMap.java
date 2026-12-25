@@ -103,7 +103,7 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
     }
 
     /**
-     * Wraps the drive so vision poses are dropped while {@code blocked} is true. Heading and turn
+     * Wraps the drive so vision poses and heading corrections are dropped while {@code blocked} is true. Heading and turn
      * rate still come from the drive, so vision's logging and checks keep running.
      *
      * <p>{@code blocked} is also called every time vision reads the heading or turn rate, which
@@ -165,6 +165,17 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
             forwardedThisLoop = 0;
             droppedThisLoop = 0;
             return drive.getRotation();
+        }
+
+        /** A wrong tag map gives a wrong heading too, so not while blocked. */
+        @Override
+        public boolean turnHeading(Rotation2d by) {
+            return !blocked.getAsBoolean() && drive.turnHeading(by);
+        }
+
+        @Override
+        public int headingSetCount() {
+            return drive.headingSetCount();
         }
 
         @Override

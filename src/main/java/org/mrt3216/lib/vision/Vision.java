@@ -291,6 +291,9 @@ public class Vision extends SubsystemBase {
      * while enabled. Off unless this is called, at boot. It needs about a second of steady views of
      * two or more tags, within half a minute of the restart, and does nothing once the driver has set
      * the heading. Logged under {@code Vision/RestartHeading}.
+     *
+     * <p>A command that holds a heading or follows a path at that moment turns the robot by the
+     * correction: it was driving at a wrong heading until then.
      */
     public void correctHeadingAfterRestart() {
         correctsHeadingAfterRestart = true;
@@ -485,9 +488,10 @@ public class Vision extends SubsystemBase {
 
     private void updateRestartHeading() {
         OptionalDouble correction =
-                correctsHeadingAfterRestart ? restartHeading.takeCorrection() : OptionalDouble.empty();
-        if (correction.isPresent()) {
-            consumer.turnHeading(new Rotation2d(correction.getAsDouble()));
+                correctsHeadingAfterRestart ? restartHeading.correction() : OptionalDouble.empty();
+        if (correction.isPresent()
+                && consumer.turnHeading(new Rotation2d(correction.getAsDouble()))) {
+            restartHeading.corrected();
             headingCheck.clear();
             Logger.recordOutput(
                     "Vision/RestartHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));

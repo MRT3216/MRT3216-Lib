@@ -25,7 +25,8 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 
 ## Vision rules in short
 
-- The gyro owns heading: vision never changes it (heading std dev is infinite).
+- The gyro owns heading: vision never changes it (heading std dev is infinite). The one exception, off
+  unless the robot asks for it, is `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match.
 - Multi-tag poses are trusted by `k * d^2 / n`; single-tag poses pick whichever of the two
   possible solutions matches the gyro, and are rejected if neither does.
 - Every rejected pose is logged with its reason (`Vision/Camera<i>/RejectReasons`), so a camera

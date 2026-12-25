@@ -16,8 +16,9 @@ import org.wpilib.math.util.MathUtil;
  * robot is already enabled. In any other start the robot is seen disabled first. A restart in the
  * few disabled seconds between auto and teleop looks like a normal start, so it is not corrected.
  *
- * <p>The correction needs {@link #MIN_SAMPLES} solves of two or more tags within {@link
- * #WINDOW_SECS}, spread over {@link #MIN_SPAN_SECS}, that all agree with each other. It can come
+ * <p>The correction needs solves of two or more tags from {@link #MIN_SAMPLES} different moments
+ * within {@link #WINDOW_SECS}, spread over {@link #MIN_SPAN_SECS}, that all agree with each other.
+ * Several cameras seeing the same moment count once: a bad one is bad for all of them. It can come
  * until {@link #ALLOWED_SECS} after the restart, and never once the driver has set the heading.
  *
  * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
@@ -29,6 +30,8 @@ final class RestartHeading {
     static final double WINDOW_SECS = 1.0;
     static final double MIN_SPAN_SECS = 0.5;
     static final int MIN_SAMPLES = 10;
+    /** Frames closer together than this are of the same moment. */
+    static final double SAME_MOMENT_SECS = 0.015;
     /** Farthest any solve may be from the middle one. */
     static final double MAX_SPREAD_RAD = Math.toRadians(2.0);
 
@@ -84,9 +87,26 @@ final class RestartHeading {
         }
     }
 
-    /** How far to turn the robot's heading, radians, given at most once. Empty when it must stay. */
-    OptionalDouble takeCorrection() {
-        if (state != State.WATCHING || samples.size() < MIN_SAMPLES) {
+    private int moments() {
+        int moments = 0;
+        double last = Double.NEGATIVE_INFINITY;
+        for (double time : samples.stream().mapToDouble(Sample::timestamp).sorted().toArray()) {
+            if (time - last >= SAME_MOMENT_SECS) {
+                moments++;
+                last = time;
+            }
+        }
+        return moments;
+    }
+
+    /** Call once the heading was really turned: it happens only once. */
+    void corrected() {
+        state = State.DONE;
+    }
+
+    /** How far to turn the robot's heading, radians. Empty when it must stay. */
+    OptionalDouble correction() {
+        if (state != State.WATCHING || moments() < MIN_SAMPLES) {
             return OptionalDouble.empty();
         }
         double first = samples.stream().mapToDouble(Sample::timestamp).min().orElseThrow();
@@ -107,7 +127,6 @@ final class RestartHeading {
                 && offsets[offsets.length - 1] - middle <= MAX_SPREAD_RAD)) {
             return OptionalDouble.empty();
         }
-        state = State.DONE;
         return OptionalDouble.of(MathUtil.angleModulus(reference + middle));
     }
 }

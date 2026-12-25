@@ -158,9 +158,9 @@ class VisionRecoveryTest {
         }
 
         @Override
-        public void turnHeading(Rotation2d by) {
+        public boolean turnHeading(Rotation2d by) {
             headingTurns++;
-            drive.turnHeading(by);
+            return drive.turnHeading(by);
         }
 
         @Override
@@ -193,8 +193,8 @@ class VisionRecoveryTest {
     private SwerveDrive drive;
     private Vision vision;
     private int headingTurns = 0;
-    /** Where the robot really stands, for a heading reset that is wrong; null: where the sim says. */
-    private Pose2d standingAt = null;
+    private boolean gateBlocked = false;
+    private VisionConsumer consumer = new Watcher();
 
     @BeforeEach
     void start() {
@@ -227,13 +227,14 @@ class VisionRecoveryTest {
         }
         vision =
                 new Vision(
-                        new Watcher(),
+                        consumer,
                         FIELD,
                         Set.of(),
                         VisionParams.defaults(),
                         Arrays.stream(names).map(name -> new CameraConfig(name, ROBOT_TO_CAMERA)).toList(),
                         cameras.toArray(new VisionIO[0]));
         drive.periodic();
+        drive.setSimTruePose(START);
         drive.setPose(START);
     }
 
@@ -254,9 +255,7 @@ class VisionRecoveryTest {
                 wheel.meters += metersPerTick;
             }
             drive.periodic();
-            truths.add(
-                    new Truth(
-                            Timer.getTimestamp(), standingAt != null ? standingAt : drive.getSimTruePose()));
+            truths.add(new Truth(Timer.getTimestamp(), drive.getSimTruePose()));
             vision.periodic();
         }
     }
@@ -353,7 +352,6 @@ class VisionRecoveryTest {
         double lastFrame = Timer.getTimestamp() - cameras.get(0).ageSecs;
         cameras.get(0).dark = true;
         ticks(5, 0.0);
-        standingAt = START;
         drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(90.0)));
         ticks(60, 0.0);
         cameras.get(0).dark = false;
@@ -459,7 +457,13 @@ class VisionRecoveryTest {
     /** The code restarted with the robot turned from where it thinks it faces. */
     private void restarted(String camera, double turnedDeg) {
         addCameras(camera);
-        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(turnedDeg));
+        facing(turnedDeg);
+        truths.clear(); // no pictures from before the restart
+    }
+
+    /** Turns the simulated robot where it stands; the robot is not told. */
+    private void facing(double degrees) {
+        drive.setSimTruePose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(degrees)));
     }
 
     @Test
@@ -490,7 +494,7 @@ class VisionRecoveryTest {
             assertFalse(vision.isHeadingMismatched());
 
             // Once: the next time it is off, only the alert says so.
-            cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(turned + 20.0));
+            facing(turned + 20.0);
             ticks(100, 0.0);
             assertEquals(1, headingTurns);
             assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
@@ -552,10 +556,55 @@ class VisionRecoveryTest {
         drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
         ticks(20, 0.0);
         assertEquals(0, headingTurns, "only 0.4 s since");
-        // Setting the pose moves the simulated robot too, so frames on their way then are off.
-        ticks(40, 0.0);
+        ticks(15, 0.0);
         assertEquals(1, headingTurns);
-        assertEquals(65.0, drive.getRotation().getDegrees(), 1e-6);
+        assertEquals(40.0, drive.getRotation().getDegrees(), 1e-6);
+    }
+
+    /** As a robot with a practice tag map is wired. While blocked the map is wrong, and so is this. */
+    @Test
+    void theTagMapGatePassesTheCorrectionOnUnlessItIsBlocked() {
+        consumer = TagMap.gate(new Watcher(), () -> gateBlocked);
+        gateBlocked = true;
+        driverStation(true, true, false);
+        restarted("restart-gate", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(60, 0.0);
+        assertEquals(0, headingTurns);
+        assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
+        gateBlocked = false;
+        ticks(1, 0.0);
+        assertEquals(1, headingTurns, "it was only held back");
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
+        ticks(60, 0.0);
+        assertEquals(1, headingTurns);
+    }
+
+    @Test
+    void theTagMapGateLetsTheDriversResetWin() {
+        consumer = TagMap.gate(new Watcher(), () -> false);
+        driverStation(true, true, false);
+        restarted("restart-gate-driver", 90.0);
+        vision.correctHeadingAfterRestart();
+        ticks(20, 0.0);
+        drive.setPose(START);
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    /** Frames that come later and later: 0.7 s of loops, but the pictures span only 0.46 s. */
+    @Test
+    void aSolveCountsFromWhenItsPictureWasTaken() {
+        driverStation(true, true, false);
+        restarted("restart-late", 90.0);
+        vision.correctHeadingAfterRestart();
+        for (int i = 0; i < 35; i++) {
+            cameras.get(0).ageSecs += 0.007;
+            ticks(1, 0.0);
+        }
+        assertEquals(0, headingTurns);
+        ticks(15, 0.0);
+        assertEquals(1, headingTurns);
     }
 
     /** One tag cannot measure the heading by itself. */

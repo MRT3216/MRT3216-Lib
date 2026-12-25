@@ -126,6 +126,54 @@ class SwerveDrivePeriodicTest {
         clock += 0.02;
     }
 
+    /**
+     * A robot stood at the wrong spot and angle must show in sim: once it was placed, resetting the
+     * pose does not put it right, and it drives off in the direction it really faces.
+     */
+    @Test
+    void aPoseResetDoesNotMoveASimulatedRobotThatWasPlaced() {
+        flush();
+        Pose2d first = new Pose2d(1.0, 1.0, Rotation2d.fromDegrees(20.0));
+        drive.setPose(first);
+        assertEquals(first, drive.getSimTruePose(), "nobody placed it, so it goes along");
+        drive.setPose(Pose2d.ZERO);
+
+        Pose2d standing = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(90.0));
+        drive.setSimTruePose(standing);
+        assertEquals(standing, drive.getSimTruePose());
+        assertEquals(Pose2d.ZERO, drive.getPose(), "placing it tells the robot nothing");
+
+        Pose2d believed = new Pose2d(5.0, 1.0, Rotation2d.fromDegrees(180.0));
+        drive.setPose(believed);
+        assertEquals(standing, drive.getSimTruePose());
+
+        driveTwoSamples(0.05, Rotation2d.ZERO);
+        assertEquals(4.95, drive.getPose().getX(), EPS);
+        assertEquals(1.0, drive.getPose().getY(), EPS);
+        assertEquals(2.0, drive.getSimTruePose().getX(), EPS);
+        assertEquals(3.05, drive.getSimTruePose().getY(), EPS);
+        assertEquals(90.0, drive.getSimTruePose().getRotation().getDegrees(), EPS);
+    }
+
+    /** Away from the field's corner, so that turning around that corner would show. */
+    @Test
+    void turningTheHeadingKeepsThePlace() {
+        flush();
+        drive.setPose(new Pose2d(3.0, 4.0, Rotation2d.fromDegrees(20.0)));
+        int sets = drive.headingSetCount();
+        Pose2d truth = drive.getSimTruePose();
+        assertTrue(drive.turnHeading(Rotation2d.fromDegrees(-90.0)));
+        assertEquals(3.0, drive.getPose().getX(), EPS);
+        assertEquals(4.0, drive.getPose().getY(), EPS);
+        assertEquals(-70.0, drive.getPose().getRotation().getDegrees(), EPS);
+        assertEquals(sets, drive.headingSetCount());
+        assertEquals(truth, drive.getSimTruePose());
+        driveTwoSamples(0.05, Rotation2d.ZERO);
+        assertEquals(-70.0, drive.getRotation().getDegrees(), EPS, "and it stays");
+        drive.setPose(Pose2d.ZERO);
+        assertEquals(sets + 1, drive.headingSetCount());
+    }
+
     @Test
     void severalSamplesPerLoopAreAllReplayed() {
         flush();
