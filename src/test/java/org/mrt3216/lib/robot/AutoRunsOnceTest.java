@@ -5,6 +5,7 @@ package org.mrt3216.lib.robot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -12,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
@@ -25,6 +27,7 @@ import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.Subsystem;
+import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.MatchType;
 import org.wpilib.driverstation.RobotState;
@@ -225,12 +228,169 @@ class AutoRunsOnceTest {
                     field.expect(starts, false, held);
                     assertEquals(steps, field.robot.steps, "not one step, " + held);
 
-                    // Nor later in the same auto. Its start can't be undone, but it takes no step.
+                    // Nor later, whoever asks and when, disabled or not: it does not even begin.
+                    Pose2d there = new Pose2d(3.0, 1.0, Rotation2d.fromDegrees(70.0));
+                    field.robot.pose = there;
+                    field.robot.otherCode = () -> CommandScheduler.getInstance().schedule(auto);
+                    Command alsoSchedules =
+                            Commands.run(() -> CommandScheduler.getInstance().schedule(auto))
+                                    .ignoringDisable(true);
+                    CommandScheduler.getInstance().schedule(alsoSchedules);
+                    field.auto(3);
+                    field.expect(starts, false, held);
+                    field.disabled(3);
                     CommandScheduler.getInstance().schedule(auto);
-                    field.auto(5);
-                    field.expect(starts + 1, false, held);
+                    field.expect(starts, false, held);
+                    field.robot.otherCode = () -> {};
+                    alsoSchedules.cancel();
                     assertEquals(steps, field.robot.steps, "not one step, " + held);
+                    assertEquals(there, field.robot.pose, "it keeps its position and heading");
                 }
+                // With everything cancelled nothing refuses it, but it stops in the next loop.
+                field.auto(1);
+                int stepsNow = field.robot.steps;
+                CommandScheduler.getInstance().cancelAll();
+                CommandScheduler.getInstance().schedule(auto);
+                field.auto(2);
+                field.expect(field.robot.starts, false, AutoGuard.ALREADY_RAN);
+                assertEquals(stepsNow, field.robot.steps, "not one step");
+                field.teleop(2);
+                CommandScheduler.getInstance().schedule(auto);
+                assertTrue(auto.isScheduled(), "after auto it is a command like any other");
+                field.teleop(1);
+                auto.cancel();
+            }
+        },
+        RESTARTED_BY_SOMEONE_ELSE_WHILE_IT_RUNS {
+            @Override
+            void play(Field field) {
+                field.robot.reuses = true;
+                field.robot.kept = null;
+                Command auto = field.robot.body().getAutonomousCommand();
+                field.auto(5);
+                auto.cancel();
+                CommandScheduler.getInstance().schedule(auto);
+                field.expect(2, true, ""); // that can't be refused, but it does not go on
+                field.auto(2);
+                field.expect(2, false, "");
+                assertEquals(5, field.robot.steps, "not one step");
+                CommandScheduler.getInstance().schedule(auto);
+                field.auto(2);
+                field.expect(2, false, ""); // and from then on it is refused
+                // The same in the loop itself, before the commands run.
+                field.teleop(1);
+                field.auto(2);
+                field.robot.otherCode =
+                        () -> {
+                            auto.cancel();
+                            CommandScheduler.getInstance().schedule(auto);
+                        };
+                field.auto(1);
+                field.robot.otherCode = () -> {};
+                field.auto(1);
+                field.expect(4, false, "");
+                CommandScheduler.getInstance().schedule(auto);
+                field.auto(2);
+                field.expect(4, false, "");
+                // Another command takes its mechanism, and something asks for the auto in that same loop.
+                field.teleop(1);
+                field.auto(2);
+                field.expect(5, true, "");
+                int[] steps = {0};
+                CommandScheduler.getInstance()
+                        .schedule(
+                                Commands.waitSeconds(0.01)
+                                        .andThen(
+                                                () -> {
+                                                    steps[0] = field.robot.steps;
+                                                    CommandScheduler.getInstance()
+                                                            .schedule(Commands.idle(field.robot.mechanism));
+                                                    CommandScheduler.getInstance().schedule(auto);
+                                                }));
+                field.auto(3);
+                assertFalse(auto.isScheduled(), "it does not go on");
+                assertTrue(steps[0] > 5, "it ran until then");
+                assertEquals(steps[0], field.robot.steps, "not one more step");
+                int starts = field.robot.starts;
+                CommandScheduler.getInstance().schedule(auto);
+                field.expect(starts, false, "");
+            }
+        },
+        THE_ONE_BEFORE_ASKED_FOR_WHILE_ANOTHER_RUNS {
+            @Override
+            void play(Field field) {
+                field.auto(3);
+                Command before = field.robot.auto;
+                field.teleop(2);
+                field.auto(3);
+                field.robot.otherCode = () -> CommandScheduler.getInstance().schedule(before);
+                field.auto(3);
+                field.expect(2, true, "");
+            }
+        },
+        ITS_REQUIREMENTS_ARE_A_FIXED_SET {
+            @Override
+            void play(Field field) {
+                field.robot.reuses = true;
+                int[] steps = {0};
+                Command auto =
+                        new Command() {
+                            @Override
+                            public void execute() {
+                                steps[0]++;
+                            }
+
+                            @Override
+                            public Set<Subsystem> getRequirements() {
+                                return Set.of();
+                            }
+                        };
+                field.robot.kept = auto;
+                field.auto(5);
+                assertEquals(5, steps[0]);
+                field.disabled(1);
+                field.auto(2);
+                CommandScheduler.getInstance().schedule(auto);
+                field.auto(3);
+                field.expect(0, false, AutoGuard.ALREADY_RAN);
+                assertEquals(5, steps[0], "not one more step");
+            }
+        },
+        FINISHED_AND_SCHEDULED_AGAIN {
+            @Override
+            void play(Field field) {
+                field.robot.reuses = true;
+                field.robot.kept = null;
+                field.robot.maxSteps = 3;
+                Command auto = field.robot.body().getAutonomousCommand();
+                Runnable asks = () -> CommandScheduler.getInstance().schedule(auto);
+                // Asked for before and after it in each loop, also in the one in which it ends.
+                Command before = Commands.run(asks);
+                Command after = Commands.run(asks);
+                for (int match = 1; match <= 2; match++) {
+                    DriverStationSim.setMatchNumber(field.match + 50 * match);
+                    field.robot.steps = 0;
+                    field.robot.choosesAuto = () -> CommandScheduler.getInstance().schedule(before);
+                    field.auto(1);
+                    field.robot.choosesAuto = () -> {};
+                    CommandScheduler.getInstance().schedule(after);
+                    field.auto(5);
+                    field.expect(match, false, "");
+                    field.robot.otherCode = asks;
+                    field.auto(5);
+                    field.expect(match, false, "");
+                    field.robot.otherCode = () -> {};
+                    before.cancel();
+                    after.cancel();
+                    field.disabled(2);
+                }
+                field.robot.otherCode = asks;
+                field.loops(org.wpilib.hardware.hal.RobotMode.UTILITY, true, 1);
+                field.robot.otherCode = () -> {};
+                CommandScheduler.getInstance().cancelAll();
+                CommandScheduler.getInstance().schedule(auto);
+                assertTrue(auto.isScheduled(), "utility mode may try an auto");
+                auto.cancel();
             }
         },
         ALREADY_SCHEDULED_BY_SOMEONE_ELSE {
@@ -240,17 +400,23 @@ class AutoRunsOnceTest {
                 field.robot.runsDisabled = true;
                 field.robot.kept = null;
                 Command auto = field.robot.body().getAutonomousCommand();
+                DriverStationSim.setAllianceStationId(field.otherStation);
+                field.disabled(1);
                 CommandScheduler.getInstance().schedule(auto);
                 field.disabled(2);
+                DriverStationSim.setAllianceStationId(field.station);
+                Optional<Alliance> wrong = field.robot.startedAs;
                 field.auto(5);
-                field.expect(1, true, ""); // it runs, so it is the auto
+                field.expect(2, true, ""); // from its beginning, with the alliance of now
+                assertEquals(MatchState.getAlliance(), field.robot.startedAs);
+                assertNotEquals(wrong, field.robot.startedAs);
                 DriverStationSim.setAllianceStationId(field.otherStation);
                 field.auto(1);
-                field.expect(1, false, AutoGuard.ALLIANCE_CHANGED);
+                field.expect(2, false, AutoGuard.ALLIANCE_CHANGED);
                 DriverStationSim.setAllianceStationId(field.station);
                 field.disabled(1);
                 field.auto(5);
-                field.expect(1, false, AutoGuard.ALREADY_RAN);
+                field.expect(2, false, AutoGuard.ALREADY_RAN);
             }
         },
         ENDS_ITSELF_AT_ONCE {
@@ -351,6 +517,10 @@ class AutoRunsOnceTest {
         /** Gives the same command object each time, as a chooser does. */
         boolean reuses = false;
         private Command kept;
+        /** What some other code does in every loop, before the commands run. */
+        Runnable otherCode = () -> {};
+        /** The alliance when the auto began. */
+        Optional<Alliance> startedAs = Optional.empty();
         int maxSteps = Integer.MAX_VALUE;
         /** Runs when the robot asks for its auto. */
         Runnable choosesAuto = () -> {};
@@ -364,6 +534,14 @@ class AutoRunsOnceTest {
 
         TestRobot(RobotMode mode) {
             super(new RobotSetup("Test", mode, false, "", new BuildInfo("", "", "", "", "", 0)));
+            CommandScheduler.getInstance()
+                    .registerSubsystem(
+                            new Subsystem() {
+                                @Override
+                                public void periodic() {
+                                    otherCode.run();
+                                }
+                            });
         }
 
         @Override
@@ -385,6 +563,7 @@ class AutoRunsOnceTest {
                             Commands.startRun(
                                     () -> {
                                         starts++;
+                                        startedAs = MatchState.getAlliance();
                                         pose = Pose2d.ZERO;
                                         if (endsAtOnce) {
                                             auto.cancel();
@@ -454,6 +633,7 @@ class AutoRunsOnceTest {
             robot.endsAtOnce = false;
             robot.reuses = false;
             robot.maxSteps = Integer.MAX_VALUE;
+            robot.otherCode = () -> {};
             DriverStationSim.setDsAttached(true);
             DriverStationSim.setFmsAttached(true);
             DriverStationSim.setAllianceStationId(station);

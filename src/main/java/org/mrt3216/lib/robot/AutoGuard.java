@@ -25,7 +25,8 @@ import org.wpilib.driverstation.Alliance;
  * field a missing field does not count.
  *
  * <p>A new match is another match number, or any auto after teleop, as some fields send no number. The
- * numbers seen while the auto's command ran are its match; if there were none, the first one after it is. A
+ * numbers seen while the auto's command ran are its match; if there were none, the first one in the {@link
+ * #FIELD_SECS} after it is, and without that only teleop allows the next auto. A
  * number that is missing, or that comes without the field, says nothing. After a restart of the robot code nothing is known of an earlier auto.
  *
  * <p>Pure: fed values, no Driver Station, so it is unit tested.

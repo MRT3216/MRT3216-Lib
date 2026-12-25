@@ -23,6 +23,8 @@ import org.mrt3216.lib.util.MatchSummaryWriter;
 import org.mrt3216.lib.util.SystemLoadMonitor;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command2.Commands;
+import org.wpilib.command2.Subsystem;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
@@ -62,6 +64,19 @@ public abstract class MrtRobot extends LoggedRobot {
     /** Whether the auto's command got to its start. */
     private boolean autoInitialized = false;
     private final AutoGuard autoGuard = new AutoGuard();
+    /** Every auto needs this, except the one that runs. */
+    private final Subsystem autoSlot = new Subsystem() {};
+    /**
+     * Holds {@link #autoSlot} from the start of auto until teleop, so that the scheduler refuses an auto that
+     * anything else asks for. It runs after the auto in each loop, so also in the loop in which that ends.
+     */
+    private final Command autoBlocker =
+            Commands.run(this::refuseEndedAuto, autoSlot)
+                    .withInterruptBehavior(Command.InterruptionBehavior.CANCEL_INCOMING)
+                    .ignoringDisable(true)
+                    .withName("AutoBlocker");
+    /** Whether only this class may start the auto: from the start of auto until teleop. */
+    private boolean autoGuarded = false;
     /** Why auto stands still, until teleop; empty when it does not. */
     private Optional<String> autoHeld = Optional.empty();
     private final Alert autoHeldAlert = new Alert("Robot/AutoHeld", "", Alert.Level.HIGH);
@@ -111,7 +126,9 @@ public abstract class MrtRobot extends LoggedRobot {
         }
 
         CommandScheduler.getInstance()
-                .onCommandInitialize(command -> autoInitialized |= command == autonomousCommand);
+                .onCommandInitialize(command -> autoInitialized |= command == chosenAuto);
+        CommandScheduler.getInstance().onCommandFinish(this::noteAutoEnded);
+        CommandScheduler.getInstance().onCommandInterrupt(this::noteAutoEnded);
 
         body = createBody();
     }
@@ -305,16 +322,27 @@ public abstract class MrtRobot extends LoggedRobot {
         if (autoWanted) {
             autoWanted = false;
             chosenAuto = body.getAutonomousCommand();
+            if (chosenAuto != null) {
+                // Something else may have started it, and perhaps for the other alliance.
+                chosenAuto.cancel();
+            }
+            autoGuarded = true;
             autoHeld = startAuto(loop);
         }
-        if (loop.autoEnabled() && autoHeld.isPresent() && chosenAuto != null) {
-            chosenAuto.cancel(); // something else may have scheduled it
-        }
-        boolean running = autonomousCommand != null && autonomousCommand.isScheduled();
+        boolean running = autonomousCommand != null;
         Optional<String> stop = autoGuard.check(loop, running);
         if (stop.isPresent()) {
             cancelAuto();
             autoHeld = stop;
+        }
+        if (autoGuarded) {
+            if (autonomousCommand == null && chosenAuto != null && chosenAuto.isScheduled()) {
+                // The scheduler could not refuse it. It may have taken the slot along when it ended.
+                chosenAuto.cancel();
+                autoBlocker.cancel();
+            }
+            refuseEndedAuto();
+            CommandScheduler.getInstance().schedule(autoBlocker);
         }
         if (!summaryInputs.enabled
                 && (autoHeld.isEmpty() || autoHeld.get().equals(AutoGuard.NO_ALLIANCE))) {
@@ -329,6 +357,32 @@ public abstract class MrtRobot extends LoggedRobot {
         summary.recordAlert("Robot/AutoHeld", !text.isEmpty());
     }
 
+    private void noteAutoEnded(Command command) {
+        if (command == autonomousCommand) {
+            autonomousCommand = null;
+        }
+    }
+
+    private void refuseEndedAuto() {
+        if (autonomousCommand == null && chosenAuto != null) {
+            setRefused(chosenAuto, true);
+        }
+    }
+
+    private void setRefused(Command auto, boolean refused) {
+        try {
+            // Not addRequirements(): a decorated command does not pass that on to the one it wraps, and
+            // answers with the requirements of that one.
+            if (refused) {
+                auto.getRequirements().add(autoSlot);
+            } else {
+                auto.getRequirements().remove(autoSlot);
+            }
+        } catch (UnsupportedOperationException e) {
+            // A fixed set. The scheduler can't refuse such an auto; runAuto() still cancels it.
+        }
+    }
+
     /** @return why no auto started, or empty if one did or the robot has none */
     private Optional<String> startAuto(AutoGuard.Loop loop) {
         Optional<String> held = autoGuard.enabled(loop, body.repeatsAutoInMatch());
@@ -340,9 +394,11 @@ public abstract class MrtRobot extends LoggedRobot {
             return Optional.empty();
         }
         autoInitialized = false;
-        CommandScheduler.getInstance().schedule(autonomousCommand);
+        setRefused(chosenAuto, false);
+        autoBlocker.cancel(); // and scheduled again after the auto
+        CommandScheduler.getInstance().schedule(chosenAuto);
         // One that ended itself at once did run. The scheduler refuses one without a word.
-        if (!autoInitialized && !autonomousCommand.isScheduled()) {
+        if (!autoInitialized && !chosenAuto.isScheduled()) {
             autonomousCommand = null;
             return Optional.of(AutoGuard.REFUSED);
         }
@@ -358,14 +414,20 @@ public abstract class MrtRobot extends LoggedRobot {
     private void cancelAuto() {
         if (autonomousCommand != null) {
             autonomousCommand.cancel();
-            autonomousCommand = null;
         }
+    }
+
+    private void allowAuto() {
+        refuseEndedAuto(); // once the next auto starts, for which the robot may choose another one
+        autoGuarded = false;
+        autoBlocker.cancel();
     }
 
     @Override
     public void teleopInit() {
         // Stop the auto when teleop starts.
         cancelAuto();
+        allowAuto();
         autoGuard.teleopStarted();
         autoHeld = Optional.empty();
     }
@@ -374,6 +436,7 @@ public abstract class MrtRobot extends LoggedRobot {
     @Override
     public void utilityInit() {
         CommandScheduler.getInstance().cancelAll();
+        allowAuto();
         autoHeld = Optional.empty();
     }
 

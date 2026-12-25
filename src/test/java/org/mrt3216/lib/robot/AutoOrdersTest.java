@@ -349,6 +349,8 @@ class AutoOrdersTest {
             Set<String> outcomes = new HashSet<>();
             Set<Kind> kinds = new HashSet<>();
             int starts = 0;
+            int refused = 0;
+            boolean guarded = false;
             double now = 0.0;
             for (int i = 0; i < LOOPS; i++) {
                 Step step = script.next();
@@ -359,6 +361,17 @@ class AutoOrdersTest {
                 send(step);
                 rule.next(step);
                 auto.kind = step.kind();
+                // From the start of auto until teleop, other code asks for the auto in every other loop.
+                // In the loop that starts auto, that is the one before.
+                guarded = step.mode() == Mode.AUTO || (guarded && step.mode() == Mode.DISABLED);
+                Command asked = guarded && i % 2 == 0 ? robot.auto : null;
+                robot.otherCode =
+                        () -> {
+                            if (asked != null) {
+                                CommandScheduler.getInstance().schedule(asked);
+                            }
+                        };
+                refused += asked != null && !rule.running ? 1 : 0;
                 robot.loop();
                 auto.release();
                 String where = "in loop " + i + ", " + step;
@@ -375,6 +388,7 @@ class AutoOrdersTest {
             // Each of the four reasons, nothing to say, and an auto that runs.
             assertEquals(6, outcomes.size(), outcomes.toString());
             assertEquals(Set.of(Kind.values()), kinds, "each kind was asked for");
+            assertTrue(refused > LOOPS / 10, "asked for " + refused + " times when it must not start");
         }
 
         private static void send(Step step) {
@@ -581,7 +595,8 @@ class AutoOrdersTest {
         @Override
         public void end() {
             System.out.println(loops + " loops, " + held + " held, " + different + " different");
-            if (loops > LOOPS * 0.99 && held > LOOPS / 10 && different == 0) {
+            // A replay does not hand out the very last loops of a log (two, when tried).
+            if (loops >= LOOPS - 5 && held > LOOPS / 10 && different == 0) {
                 System.out.println("replayed the same");
             }
             System.out.flush();

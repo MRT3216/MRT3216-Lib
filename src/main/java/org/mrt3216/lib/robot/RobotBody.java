@@ -16,8 +16,11 @@ public interface RobotBody {
      * <p>It is cancelled as soon as auto is no longer enabled, also when it may run while disabled, and when
      * the alliance changes. That stops only this command: one that it schedules by itself goes on.
      *
-     * <p>Asked for at every start of auto, also when auto then stands still: something else may have
-     * scheduled the command already. Give the same object each time for that to be noticed.
+     * <p>Only {@link MrtRobot} starts it. One that something else started before auto is cancelled and
+     * started again. From the start of auto until teleop the scheduler refuses it from anyone else, for
+     * which it gets one more requirement. That is about this object: another one that does the same is not
+     * recognized, so don't schedule those yourself. Code that cancels the running auto and schedules it again at
+     * once makes it begin a second time, which can set the position, but it stops before it does more.
      *
      * @return the auto command, or null for none
      */

@@ -87,6 +87,8 @@ When auto stands still, the alert and the log value `Robot/AutoHeld` say why. Th
 - An auto ends when the robot is disabled, also one whose command may run while disabled.
 - Another match number, with the field connected, or teleop, allows the next auto. Only an auto that really started counts.
 - Auto does not start while the alliance is unknown, and stops if the alliance changes while it runs.
+- Only `MrtRobot` starts the command from `getAutonomousCommand()`: from the start of auto until teleop the
+  scheduler refuses it from anything else, and one that already runs when auto starts is started again.
 - Auto does not start when a running command that can't be interrupted holds a mechanism it needs.
 
 The sticks of the drive commands in `DriveCommands` do nothing during auto. `joystickDriveAtAngle` and
