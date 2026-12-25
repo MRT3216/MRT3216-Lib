@@ -7,9 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Arrays;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.SteerFallback.Action;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
 /** When a wheel is given up, when its motor changes encoder, and above all when neither happens. */
 class SteerFallbackTest {
@@ -21,11 +27,14 @@ class SteerFallbackTest {
 
     // A healthy module at rest, on target, on an enabled robot
     private boolean answering = true;
+    private boolean checks = true; // its own encoder and its fault are heard
     private boolean reset = false;
     private boolean fault = false;
     private boolean encoder = true;
     private boolean magnetBad = false;
     private double angle = 0.4;
+    private double encoderSays = Double.NaN; // NaN: the real angle
+    private double messageTime = Double.NaN; // NaN: a new message each loop
     private double position = 0.4;
     private double velocity = 0.0;
     private double volts = 1.0;
@@ -38,11 +47,14 @@ class SteerFallbackTest {
                 now,
                 new SteerFallback.Reading(
                         answering,
+                        checks,
                         reset,
                         fault,
                         encoder,
                         magnetBad,
+                        Double.isNaN(encoderSays) ? angle : encoderSays,
                         position,
+                        Double.isNaN(messageTime) ? now : messageTime,
                         angle - OFFSET,
                         velocity,
                         volts,
@@ -81,11 +93,11 @@ class SteerFallbackTest {
         quiet(0.5);
         cancoderDies();
         secondsUntil(Action.USE_MOTOR_ENCODER);
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         fault = false;
         position = angle - OFFSET;
         volts = 1.0;
-        loop();
+        quiet(0.06);
         assertTrue(fallback.isOnMotorEncoder());
     }
 
@@ -107,11 +119,13 @@ class SteerFallbackTest {
         quiet(0.1);
         assertTrue(fallback.isSteeringLost());
         assertEquals(0.0, fallback.motorShift());
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         loop();
         assertTrue(fallback.isChanging(), "until the motor reports its own encoder's angle");
         angle += 0.2; // pushed meanwhile: its own encoder counts that
         position = angle - OFFSET;
+        quiet(0.04);
+        assertTrue(fallback.isChanging(), "two messages can fit by chance");
         loop();
         assertTrue(fallback.isOnMotorEncoder());
         assertEquals(angle, position + fallback.motorShift(), 1e-9);
@@ -204,8 +218,15 @@ class SteerFallbackTest {
         loop();
         assertTrue(fallback.isSteeringLost(), "nobody knows yet which of the two is right");
         assertFalse(fallback.isOdometryTrusted());
-        // The CANcoder is good, so after a while the new angle is the right one
-        quiet(0.4);
+        quiet(5.0);
+        assertTrue(fallback.isSteeringLost(), "the CANcoder says something else, however long it lasts");
+        assertFalse(fallback.isOdometryTrusted());
+        assertEquals(angle, fallback.angleFrom(angle - OFFSET), 1e-9, "the real one is not forgotten");
+        // Now the CANcoder says the same as the motor, so after a while that is the right one
+        encoderSays = 2.0; // whole turns do not matter
+        quiet(0.2);
+        assertTrue(fallback.isSteeringLost());
+        quiet(0.1);
         assertFalse(fallback.isSteeringLost());
         assertTrue(fallback.isOdometryTrusted());
         assertEquals(0.0, fallback.angleFrom(angle - OFFSET), 1e-9);
@@ -235,7 +256,8 @@ class SteerFallbackTest {
                         each.update(
                                 now,
                                 new SteerFallback.Reading(
-                                        true, false, fault, encoder, false, position, truth - OFFSET,
+                                        true, true, false, fault, encoder, false, truth, position, now,
+                                        truth - OFFSET,
                                         0.0, 1.0, truth, false));
                     };
             fault = false;
@@ -244,7 +266,7 @@ class SteerFallbackTest {
                 step.run();
             }
             position = 0.0;
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 100; i++) {
                 step.run();
                 // 0.04 is close enough to the made-up 0 to steer by
                 assertEquals(truth > SteerFallback.TOLERANCE, each.isSteeringLost(), "loop " + i);
@@ -287,7 +309,7 @@ class SteerFallbackTest {
     @Test
     void aFirstAngleThatStillMovesIsNotTaken() {
         for (int i = 0; i < 50; i++) {
-            position = i * 0.015;
+            encoderSays = position = i * 0.015;
             loop();
         }
         assertTrue(Double.isNaN(fallback.angleFrom(0.0)));
@@ -296,7 +318,7 @@ class SteerFallbackTest {
     @Test
     void gearPlayIsFollowedSlowly() {
         quiet(0.5);
-        position = angle + 0.02;
+        encoderSays = position = angle + 0.02;
         quiet(5.0);
         assertEquals(position, fallback.angleFrom(angle - OFFSET), 0.001);
     }
@@ -378,10 +400,10 @@ class SteerFallbackTest {
         quiet(0.5);
         cancoderDies();
         secondsUntil(Action.USE_MOTOR_ENCODER);
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         velocity = 5.0;
         position = angle - OFFSET - 0.15; // 30 ms behind
-        loop();
+        quiet(0.06);
         assertTrue(fallback.isOnMotorEncoder());
     }
 
@@ -412,7 +434,7 @@ class SteerFallbackTest {
         quiet(0.5);
         cancoderDies();
         secondsUntil(Action.USE_MOTOR_ENCODER);
-        fallback.finished(now, false);
+        fallback.finished(now, false, now);
         fault = false;
         position = angle;
         quiet(2.0);
@@ -427,7 +449,7 @@ class SteerFallbackTest {
         quiet(0.5);
         cancoderDies();
         secondsUntil(Action.USE_MOTOR_ENCODER);
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         quiet(0.2);
         assertTrue(fallback.isChanging());
         quiet(0.1);
@@ -443,13 +465,18 @@ class SteerFallbackTest {
         quiet(0.5);
         cancoderDies();
         secondsUntil(Action.USE_MOTOR_ENCODER);
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         position = angle - OFFSET;
         answering = false;
         loop();
+        quiet(0.06);
         assertTrue(fallback.isSteeringLost());
         answering = true;
-        loop();
+        checks = false;
+        quiet(0.08);
+        assertTrue(fallback.isSteeringLost(), "nor one that cannot be compared");
+        checks = true;
+        quiet(0.06);
         assertFalse(fallback.isSteeringLost());
     }
 
@@ -474,7 +501,7 @@ class SteerFallbackTest {
         loop();
         reset = false;
         assertTrue(fallback.isChanging(), "the IO is still busy");
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         position = angle - OFFSET;
         quiet(1.0);
         assertTrue(fallback.isSteeringLost());
@@ -488,13 +515,13 @@ class SteerFallbackTest {
         reset = true;
         loop();
         reset = false;
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         encoder = true;
         fault = false;
         position = angle;
         disabled = true;
         secondsUntil(Action.USE_CANCODER);
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         quiet(0.3);
         disabled = false;
         onMotorEncoder();
@@ -531,7 +558,7 @@ class SteerFallbackTest {
         assertTrue(fallback.isSteeringLost());
         assertFalse(fallback.isOdometryTrusted());
         quiet(0.1);
-        fallback.finished(now, true);
+        fallback.finished(now, true, now);
         assertTrue(Double.isNaN(fallback.angleFrom(0.0)), "the difference is another one now");
         quiet(0.2);
         assertTrue(fallback.isSteeringLost(), "its last messages can be from before the change");
@@ -546,9 +573,13 @@ class SteerFallbackTest {
         assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
         quiet(0.3);
         assertTrue(fallback.isChanging(), "waits for the IO this time too");
-        fallback.finished(now, true);
-        position = angle - OFFSET;
+        fallback.finished(now, true, now);
+        messageTime = now;
         loop();
+        assertTrue(fallback.isChanging(), "and for the motor's messages");
+        messageTime = Double.NaN;
+        position = angle - OFFSET;
+        quiet(0.06);
         assertTrue(fallback.isOnMotorEncoder());
     }
 
@@ -558,26 +589,244 @@ class SteerFallbackTest {
         encoder = true;
         disabled = true;
         secondsUntil(Action.USE_CANCODER);
-        fallback.finished(now, false);
+        fallback.finished(now, false, now);
         loop();
         assertTrue(fallback.isSteeringLost());
         assertEquals(1.0, secondsUntil(Action.USE_CANCODER), 0.041);
     }
 
-    /** A motor that does not answer is Module's to handle. What was known before stays. */
+    /**
+     * A message from before the change says 0, and so does the motor's own encoder: they fit by chance.
+     * The wheel must wait for messages from after the change.
+     */
     @Test
-    void aSilentMotorChangesNothing() {
+    void anOldAngleThatFitsByChanceDoesNotConfirmTheChange() {
+        angle = position = target = OFFSET;
+        quiet(0.5);
+        cancoderDies();
+        secondsUntil(Action.USE_MOTOR_ENCODER);
+        messageTime = now;
+        fallback.finished(now, true, now);
+        quiet(0.2);
+        assertTrue(fallback.isSteeringLost());
+        assertFalse(fallback.isOdometryTrusted());
+        messageTime = now; // one new message, read again and again
+        quiet(0.04);
+        assertTrue(fallback.isSteeringLost());
+        messageTime = Double.NaN;
+        loop();
+        assertTrue(fallback.isSteeringLost(), "settled too late: nobody knows");
+        assertTrue(Double.isNaN(fallback.angleFrom(0.0)));
+    }
+
+    @Test
+    void messagesThatDoNotAllFitDoNotConfirmTheChange() {
+        quiet(0.5);
+        cancoderDies();
+        secondsUntil(Action.USE_MOTOR_ENCODER);
+        fallback.finished(now, true, now);
+        for (int i = 0; i < 9; i++) {
+            position = i % 3 == 2 ? 0.0 : angle - OFFSET;
+            loop();
+            assertTrue(fallback.isChanging(), "message " + i);
+        }
+        position = angle - OFFSET;
+        quiet(0.06);
+        assertTrue(fallback.isOnMotorEncoder());
+    }
+
+    @Test
+    void onTheWayBackTheMotorMustBeHeardAfterTheChange() {
+        onMotorEncoder();
+        encoder = true;
+        disabled = true;
+        secondsUntil(Action.USE_CANCODER);
+        messageTime = now;
+        fallback.finished(now, true, now);
+        encoderSays = position; // the old angle even fits what the CANcoder says
+        quiet(1.0);
+        assertTrue(fallback.isSteeringLost());
+        messageTime = Double.NaN;
+        quiet(0.04);
+        assertFalse(fallback.isSteeringLost());
+    }
+
+    /** A motor that does not answer is Module's to handle, while its CANcoder is fine. */
+    @Test
+    void aSilentMotorWithAGoodCancoderChangesNothing() {
         quiet(0.5);
         answering = false;
-        cancoderDies();
+        position = 0.0;
         quiet(2.0);
         assertFalse(fallback.isSteeringLost());
-        answering = true;
-        quiet(0.3);
+        assertTrue(fallback.isOdometryTrusted());
+    }
+
+    /** Whether the motor answers or not: without a CANcoder nobody can say that all is well. */
+    @Test
+    void whatCannotBeCheckedWithoutACancoderIsLostAtOnce() {
+        for (boolean motorAnswers : new boolean[] {false, true}) {
+            for (boolean silent : new boolean[] {false, true}) {
+                SteerFallbackTest each = new SteerFallbackTest();
+                each.quiet(0.5);
+                each.answering = motorAnswers;
+                each.checks = false;
+                each.encoder = !silent;
+                each.magnetBad = !silent;
+                each.loop();
+                assertTrue(each.fallback.isSteeringLost());
+                assertFalse(each.fallback.isOdometryTrusted());
+                each.answering = each.checks = each.encoder = true;
+                each.magnetBad = false;
+                each.loop();
+                assertFalse(each.fallback.isSteeringLost(), "and heals at once");
+            }
+        }
+    }
+
+    /** With a good CANcoder the angle itself can be checked, whatever else is missing. */
+    @Test
+    void whatOnlyTheCancoderCanCheckIsDrivenWhileItAgrees() {
+        quiet(0.5);
+        checks = false;
+        encoderSays = angle + 3.0;
+        quiet(2.0);
+        assertFalse(fallback.isSteeringLost());
+        assertTrue(fallback.isOdometryTrusted());
+        position = 0.0;
+        loop();
+        assertTrue(fallback.isSteeringLost());
+        assertFalse(fallback.isOdometryTrusted());
+    }
+
+    /** Missed readings stop the half second, they do not start it anew. */
+    @Test
+    void missedReadingsDoNotPutOffTheChangeForGood() {
+        for (boolean wholeMotor : new boolean[] {false, true}) {
+            SteerFallbackTest each = new SteerFallbackTest();
+            each.quiet(0.5);
+            each.cancoderDies();
+            int heard = 0;
+            for (int i = 0; ; i++) {
+                assertTrue(i < 200, "never changed");
+                boolean missed = i % 3 == 1;
+                each.answering = !(missed && wholeMotor);
+                each.checks = !missed;
+                heard += missed ? 0 : 1;
+                Action action = each.loop();
+                assertTrue(each.fallback.isSteeringLost());
+                if (action != Action.NONE) {
+                    assertFalse(missed, "not in a loop in which nothing is known");
+                    break;
+                }
+            }
+            assertEquals(26, heard, 1);
+        }
+    }
+
+    /** SyncCANcoder raises no fault, but its angle can leave all the same. */
+    @Test
+    void aWrongAngleWithoutAFaultStartsTheChangeToo() {
+        quiet(0.5);
+        cancoderDies();
+        fault = false;
+        assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
+    }
+
+    @Test
+    void aMotorThatSteersOnWithoutACancoderAndWithoutAFaultKeepsItsWheel() {
+        quiet(0.5);
+        encoder = false;
+        quiet(3.0);
+        assertFalse(fallback.isSteeringLost());
+        assertTrue(fallback.isOdometryTrusted());
+        position = 0.0; // only now is it wrong: it gets its half second to heal
+        assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
+    }
+
+    /** Before the first difference is known only the CANcoder can tell a made-up angle. */
+    @Test
+    void aMadeUpAngleFromTheStartIsSeenByTheCancoder() {
+        position = 0.0;
+        quiet(3.0);
+        assertTrue(fallback.isSteeringLost());
+        assertTrue(Double.isNaN(fallback.angleFrom(0.0)));
+        position = angle;
+        loop();
+        assertFalse(fallback.isSteeringLost());
+    }
+
+    /** Close to the real angle a made-up one is not seen, but it must not be learned. */
+    @Test
+    void anAngleThatIsALittleOffTeachesNothing() {
+        for (double off : new double[] {-0.04, -0.021, 0.021, 0.04}) {
+            SteerFallbackTest each = new SteerFallbackTest();
+            each.quiet(0.5);
+            each.position = each.angle + off;
+            each.quiet(5.0);
+            assertEquals(each.angle, each.fallback.angleFrom(each.angle - OFFSET), 1e-9);
+        }
+    }
+
+    /** The same through a whole module: what it tells its motors in the very loop things go wrong. */
+    @Test
+    void aModuleDrivesOnlyWhileItsSteeringCanBeChecked() {
+        String[] told = {""};
+        ModuleIO io =
+                new ModuleIO() {
+                    @Override
+                    public void updateInputs(ModuleIOInputs inputs) {
+                        loop();
+                        inputs.driveConnected = true;
+                        inputs.turnConnected = true; // debounced: true for another half second
+                        inputs.turnEncoderConnected = true;
+                        inputs.turnPosition = Rotation2d.fromRotations(position);
+                        inputs.turnSteeringLost = fallback.isSteeringLost();
+                    }
+
+                    @Override
+                    public void setDriveVelocity(double velocity) {
+                        told[0] = "drive";
+                    }
+
+                    @Override
+                    public void coastDrive() {
+                        told[0] = "coast";
+                    }
+                };
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.WheelRadius = 0.05;
+        Module module = new Module(io, 0, m);
+        Supplier<String> step =
+                () -> {
+                    module.periodic();
+                    module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.fromRotations(0.4)));
+                    return told[0];
+                };
+        for (int i = 0; i < 30; i++) {
+            assertEquals("drive", step.get());
+        }
+        checks = false; // only what the fallback needs is missing
+        for (int i = 0; i < 100; i++) {
+            assertEquals("drive", step.get(), "the CANcoder still agrees");
+        }
+        cancoderDies();
+        for (int i = 0; i < 100; i++) {
+            assertEquals("coast", step.get(), "loop " + i);
+        }
+        encoder = true;
+        assertEquals("coast", step.get(), "the CANcoder is back and the motor still says 0");
+        position = angle;
+        assertEquals("drive", step.get());
         answering = false;
-        quiet(1.0);
-        answering = true;
-        assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021, "counted anew");
+        encoder = false;
+        assertEquals("coast", step.get(), "neither of them is heard");
+        answering = checks = encoder = true;
+        fault = false;
+        position = angle;
+        assertEquals("drive", step.get());
+        module.stop();
     }
 
     private enum Event {
@@ -588,6 +837,12 @@ class SteerFallbackTest {
         SHORT_DROPOUT,
         MOTOR_SILENT,
         MOTOR_REBOOTS,
+        /** The motor says 0 while everybody else hears the CANcoder. */
+        MADE_UP_ANGLE,
+        /** The motor's own encoder and its fault are not heard. */
+        CHECKS_SILENT,
+        CHECKS_AND_CANCODER_SILENT,
+        CHECKS_SILENT_AND_MADE_UP_ANGLE,
         DISABLED,
         DISABLED_WITH_SILENT_CANCODER,
         /** The next change of encoder fails. */
@@ -617,7 +872,7 @@ class SteerFallbackTest {
             }
             events[length + 1] = Event.DISABLED;
             events[length + 2] = Event.GOOD;
-            for (int faultLate : new int[] {0, 3}) {
+            for (int faultLate : new int[] {0, 3, 1000}) { // the last: never
                 for (boolean blindSteers : new boolean[] {false, true}) {
                     play(events, faultLate, blindSteers);
                 }
@@ -640,24 +895,38 @@ class SteerFallbackTest {
         int busyLoops = 0;
         boolean nextFails = false;
         int blindLoops = 0;
+        double heardRotor = 0.0;
+        boolean heardFault = false;
+        double said = 0.0;
+        double saidAt = Double.NaN;
+        int oldMessages = 0;
         for (int e = 0; e < events.length; e++) {
             Event event = events[e];
-            String what =
-                    Arrays.toString(events)
-                            + " at "
-                            + e
-                            + ", fault late by "
-                            + faultLate
-                            + ", steers blind "
-                            + blindSteers;
+            int at = e;
+            Supplier<String> what =
+                    () ->
+                            Arrays.toString(events)
+                                    + " at "
+                                    + at
+                                    + ", fault late by "
+                                    + faultLate
+                                    + ", steers blind "
+                                    + blindSteers;
             nextFails |= event == Event.CHANGE_FAILS;
             boolean disabled =
                     event == Event.DISABLED || event == Event.DISABLED_WITH_SILENT_CANCODER;
             boolean silent =
                     event == Event.CANCODER_SILENT
                             || event == Event.SHORT_DROPOUT
+                            || event == Event.CHECKS_AND_CANCODER_SILENT
                             || event == Event.DISABLED_WITH_SILENT_CANCODER;
             boolean red = event == Event.MAGNET_RED;
+            boolean madeUp =
+                    event == Event.MADE_UP_ANGLE || event == Event.CHECKS_SILENT_AND_MADE_UP_ANGLE;
+            boolean checked =
+                    event != Event.CHECKS_SILENT
+                            && event != Event.CHECKS_AND_CANCODER_SILENT
+                            && event != Event.CHECKS_SILENT_AND_MADE_UP_ANGLE;
             int loops = event == Event.SHORT_DROPOUT ? 15 : 60;
             // The last wait at the pit must be long enough even if a change just failed
             loops = e == events.length - 2 ? 200 : loops;
@@ -667,7 +936,8 @@ class SteerFallbackTest {
                     if (!nextFails) {
                         motor.onOwnEncoder = busy == Action.USE_MOTOR_ENCODER;
                     }
-                    fallback.finished(now, !nextFails);
+                    fallback.finished(now, !nextFails, now);
+                    oldMessages = 2; // the last one from before is read again
                     nextFails = false;
                     busy = Action.NONE;
                 }
@@ -675,16 +945,24 @@ class SteerFallbackTest {
                 if (reboots) {
                     motor.rotorZero = motor.truth; // its own encoder starts from zero
                 }
-                boolean blind = (silent || red) && !motor.onOwnEncoder;
+                boolean blind = (silent || red || madeUp) && !motor.onOwnEncoder;
                 blindLoops = blind ? blindLoops + 1 : 0;
-                double said =
+                double says =
                         motor.onOwnEncoder ? motor.truth - motor.rotorZero : blind ? 0.0 : motor.truth;
+                if (oldMessages-- <= 0) {
+                    said = says;
+                    saidAt = now;
+                }
+                if (checked) {
+                    heardRotor = motor.truth - motor.rotorZero;
+                    heardFault = blindLoops > faultLate;
+                }
                 double target = 0.2 + 0.15 * (e % 3);
                 boolean answers = event != Event.MOTOR_SILENT;
                 // Told to do nothing while steering is lost, as ModuleIOTalonFX does
                 boolean told = answers && !disabled && !fallback.isSteeringLost();
                 boolean steers = told && (!blind || blindSteers);
-                double error = target - (said + fallback.motorShift());
+                double error = target - (says + fallback.motorShift());
                 error -= Math.rint(error);
                 double step = steers ? Math.max(-0.03, Math.min(0.03, error)) : told ? 0.0 : 0.007;
                 Action action =
@@ -692,30 +970,33 @@ class SteerFallbackTest {
                                 now,
                                 new SteerFallback.Reading(
                                         answers,
+                                        checked,
                                         reboots,
-                                        blindLoops > faultLate,
+                                        heardFault,
                                         !silent,
                                         red,
+                                        motor.truth - 2.0,
                                         said,
-                                        motor.truth - motor.rotorZero,
+                                        saidAt,
+                                        heardRotor,
                                         step / LOOP,
                                         steers ? 40.0 * error : 0.0,
                                         target,
                                         disabled));
                 motor.truth += step;
                 if (action != Action.NONE) {
-                    assertEquals(Action.NONE, busy, "one change at a time: " + what);
+                    assertEquals(Action.NONE, busy, () -> "one change at a time: " + what.get());
                     assertTrue(action != Action.USE_CANCODER || disabled, what);
                     busy = action;
                     busyLoops = 0;
                 }
 
-                double off = said + fallback.motorShift() - (motor.truth - step);
+                double off = says + fallback.motorShift() - (motor.truth - step);
                 double tolerance = SteerFallback.TOLERANCE + 0.04 * Math.abs(step / LOOP);
                 boolean wrong = Math.abs(off - Math.rint(off)) > tolerance + 1e-9;
                 boolean driven = answers && !disabled && !fallback.isSteeringLost();
-                assertFalse(driven && wrong, "driven with a made-up angle: " + what + ", loop " + i);
-                assertFalse(wrong && answers && fallback.isOdometryTrusted(), "odometry: " + what);
+                assertFalse(driven && wrong, () -> "driven with a made-up angle: " + what.get());
+                assertFalse(wrong && answers && fallback.isOdometryTrusted(), () -> "odometry: " + what.get());
             }
         }
         String what = Arrays.toString(events);

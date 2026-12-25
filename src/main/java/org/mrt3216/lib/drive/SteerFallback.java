@@ -28,10 +28,14 @@ package org.mrt3216.lib.drive;
  * does: it may steer on with the fault set, and that wheel must not be given up. Steering counts as
  * lost when the reported angle left the motor's own encoder, fault or not (the fault can be a few
  * loops late), or when the fault is on and the motor does nothing while the wheel is well off its
- * target. Without a fault, and with a good CANcoder, its new angle is accepted after a moment.
+ * target. A new or first difference is accepted only while a good CANcoder says the same angle as the
+ * motor: a made-up angle can stay for long before the fault comes.
  *
- * <p>Known limit: before the difference is known (the first quarter second after start-up or after
- * the motor rebooted) a made-up angle shows only once the motor's fault or the CANcoder's silence is noticed.
+ * <p>When the motor's own encoder or its fault cannot be read, nothing here can be checked. Then the
+ * wheel is driven only while the CANcoder is good and agrees with the motor.
+ *
+ * <p>Known limit: a made-up angle within 18 degrees of the real one is not seen by itself. The wheel
+ * then steers that far off until the fault or the idle motor gives it away.
  *
  * <p>Pure: no clock or hardware, so it is unit tested. {@link ModuleIOTalonFX} feeds it and does what
  * it asks. Angles are in module rotations and count on past one turn.
@@ -58,12 +62,15 @@ final class SteerFallback {
     /**
      * One loop's measurements.
      *
-     * @param motorAnswering whether the signals of the steer motor used here are arriving
+     * @param motorAnswering whether the steer motor's angle, speed and voltage are arriving
+     * @param checksAnswering whether the motor's own encoder and its fault are arriving too
      * @param motorReset whether the steer motor reported a reboot
      * @param sensorFault the motor's own report that its remote sensor gives no valid data
-     * @param encoderAnswering whether the CANcoder answers
+     * @param encoderAnswering whether the CANcoder answers, with a recent angle
      * @param magnetBad whether the CANcoder says its magnet is out of range
+     * @param encoderAngle the wheel's angle as the CANcoder itself says it, within one turn
      * @param position the angle the motor reports and steers by
+     * @param positionTime when the message with that angle came, seconds on any steady clock
      * @param rotor the motor's own encoder divided by the steer ratio
      * @param velocity steer speed, rotations per second
      * @param volts what the motor applies
@@ -72,18 +79,41 @@ final class SteerFallback {
      */
     record Reading(
             boolean motorAnswering,
+            boolean checksAnswering,
             boolean motorReset,
             boolean sensorFault,
             boolean encoderAnswering,
             boolean magnetBad,
+            double encoderAngle,
             double position,
+            double positionTime,
             double rotor,
             double velocity,
             double volts,
             double target,
-            boolean disabled) {}
+            boolean disabled) {
+        /** Whether all it takes to judge the motor's angle could be read. */
+        boolean readable() {
+            return motorAnswering && checksAnswering;
+        }
 
-    /** How long the fault must last before the motor changes encoder. Short dropouts heal alone. */
+        boolean encoderGood() {
+            return encoderAnswering && !magnetBad;
+        }
+
+        /** Whether a good CANcoder says the same angle as the motor, whole turns aside. */
+        boolean encoderAgrees(double tolerance) {
+            double apart = position - encoderAngle;
+            return encoderGood() && Math.abs(apart - Math.rint(apart)) <= tolerance + skew();
+        }
+
+        /** At speed the readings are not of one moment. */
+        double skew() {
+            return Math.abs(velocity) * SKEW_SECS;
+        }
+    }
+
+    /** How long the CANcoder must be gone before the motor changes encoder. Short dropouts heal alone. */
     static final double SWITCH_AFTER_SECS = 0.5;
 
     /** The two encoders must differ by the same amount this long before the difference is used. */
@@ -110,6 +140,15 @@ final class SteerFallback {
     /** The difference is learned only below this steer speed, where that lag does not matter. */
     private static final double LEARN_MAX_SPEED = 0.5;
 
+    /** Nothing is learned unless the CANcoder and the motor are this close (7 degrees). */
+    private static final double LEARN_AGREE = 0.02;
+
+    /**
+     * New messages in a row that must show the motor on its own encoder after a change to it. One alone
+     * could have been on its way, and could fit by chance.
+     */
+    static final int CONFIRM_MESSAGES = 3;
+
     /** While learning, the difference may move no more than this. */
     private static final double LEARN_TOLERANCE = 0.01;
 
@@ -122,18 +161,26 @@ final class SteerFallback {
     private double offset = Double.NaN; // angle minus the motor's own encoder; NaN = not known
     private double candidate = Double.NaN;
     private double candidateSince;
-    private double faultSince = Double.NaN;
+    private double deadSince = Double.NaN;
     private double idleSince = Double.NaN;
     private double goodSince = Double.NaN;
     private double settleBy = Double.NaN;
     private boolean resetWhileChanging = false;
+    private double changedAt = Double.NaN; // on the clock of Reading.positionTime
+    private double lastPositionTime = Double.NaN;
+    private int confirmed = 0;
+    private double lastUpdate = Double.NaN;
     private boolean lost = false;
+    private boolean unchecked = false; // cannot be judged now, and nothing says that all is well
     private boolean trusted = true;
     private boolean lastTrusted = true;
 
     /** Call once per loop. */
     Action update(double now, Reading r) {
         lastTrusted = trusted;
+        double dt = now - lastUpdate;
+        lastUpdate = now;
+        unchecked = false;
         if (r.motorReset()) {
             // Its own encoder restarted from somewhere else.
             offset = Double.NaN;
@@ -144,26 +191,30 @@ final class SteerFallback {
                 mode = Mode.NO_ANGLE;
             }
         }
-        boolean encoderGood = r.encoderAnswering() && !r.magnetBad();
-        if (!encoderGood || !r.disabled()) {
+        if (!r.encoderGood() || !r.disabled()) {
             goodSince = Double.NaN;
         } else if (Double.isNaN(goodSince)) {
             goodSince = now;
         }
 
-        if (mode == Mode.TO_CANCODER && now >= settleBy) {
+        if (mode == Mode.TO_CANCODER && now >= settleBy && r.positionTime() > changedAt) {
             mode = Mode.CANCODER;
         }
         switch (mode) {
             case CANCODER -> {
-                return onCancoder(now, r, encoderGood);
+                return onCancoder(now, dt, r);
             }
             case TO_MOTOR -> {
                 if (!Double.isNaN(settleBy)) {
                     // It steers by its own encoder once it reports that one's angle
-                    if (r.motorAnswering()
-                            && Math.abs(r.position() - r.rotor())
-                                    < TOLERANCE + Math.abs(r.velocity()) * SKEW_SECS) {
+                    if (r.readable()
+                            && r.positionTime() > changedAt
+                            && r.positionTime() != lastPositionTime) {
+                        boolean fits = Math.abs(r.position() - r.rotor()) < TOLERANCE + r.skew();
+                        confirmed = fits ? confirmed + 1 : 0;
+                        lastPositionTime = r.positionTime();
+                    }
+                    if (confirmed >= CONFIRM_MESSAGES) {
                         mode = Mode.MOTOR;
                     } else if (now > settleBy) {
                         mode = Mode.NO_ANGLE;
@@ -187,26 +238,23 @@ final class SteerFallback {
         return Action.NONE;
     }
 
-    private Action onCancoder(double now, Reading r, boolean encoderGood) {
-        if (!r.motorAnswering()) {
-            // Module already handles a motor that does not answer. Judge again when it does.
-            faultSince = Double.NaN;
+    private Action onCancoder(double now, double dt, Reading r) {
+        boolean encoderGood = r.encoderGood();
+        if (!r.readable()) {
             idleSince = Double.NaN;
             candidate = Double.NaN;
+            deadSince += dt; // the half second waits, it does not start anew
+            // Module handles a motor that does not answer at all, once it is sure of that
+            unchecked = r.motorAnswering() ? !r.encoderAgrees(TOLERANCE) : !encoderGood;
+            trusted = !lost && !unchecked;
             return Action.NONE;
-        }
-        if (!r.sensorFault()) {
-            faultSince = Double.NaN;
-        } else if (Double.isNaN(faultSince)) {
-            faultSince = now;
         }
 
         boolean known = !Double.isNaN(offset);
         double difference = r.position() - r.rotor();
-        double tolerance = TOLERANCE + Math.abs(r.velocity()) * SKEW_SECS;
-        boolean left = known && Math.abs(difference - offset) > tolerance;
+        boolean left = known && Math.abs(difference - offset) > TOLERANCE + r.skew();
 
-        if (r.sensorFault() || !encoderGood) {
+        if (r.sensorFault() || !r.encoderAgrees(LEARN_AGREE)) {
             candidate = Double.NaN;
         } else if (!left && known) {
             candidate = Double.NaN;
@@ -219,7 +267,7 @@ final class SteerFallback {
             candidate = difference;
             candidateSince = now;
         } else if (now - candidateSince >= LEARN_SECS) {
-            // First time, or the motor took its angle from the CANcoder again.
+            // First time, or the motor took its angle from the CANcoder again, which confirms it.
             offset = difference;
             candidate = Double.NaN;
             known = true;
@@ -241,7 +289,7 @@ final class SteerFallback {
 
         if (!known) {
             // Never had a good angle: dead from the start.
-            lost = r.sensorFault() || !encoderGood;
+            lost = r.sensorFault() || !r.encoderAgrees(TOLERANCE);
         } else if (r.sensorFault()) {
             // Once lost, lost until the fault is gone: near its target an idle motor looks fine.
             lost = lost || left || doesNothing;
@@ -251,7 +299,13 @@ final class SteerFallback {
         }
         trusted = !lost;
 
-        if (lost && known && !encoderGood && now - faultSince >= SWITCH_AFTER_SECS) {
+        // SyncCANcoder raises no fault: a wrong angle without a CANcoder counts as well
+        if (!r.sensorFault() && !(lost && !encoderGood)) {
+            deadSince = Double.NaN;
+        } else if (Double.isNaN(deadSince)) {
+            deadSince = now;
+        }
+        if (lost && known && !encoderGood && now - deadSince >= SWITCH_AFTER_SECS) {
             mode = Mode.TO_MOTOR;
             settleBy = Double.NaN;
             resetWhileChanging = false;
@@ -265,8 +319,12 @@ final class SteerFallback {
      * Reports that the action last returned is done.
      *
      * @param worked whether the motor confirmed it
+     * @param confirmedAt when, on the clock of {@link Reading#positionTime}
      */
-    void finished(double now, boolean worked) {
+    void finished(double now, boolean worked, double confirmedAt) {
+        changedAt = confirmedAt;
+        lastPositionTime = Double.NaN;
+        confirmed = 0;
         if (mode == Mode.TO_MOTOR) {
             settleBy = now + SETTLE_SECS;
             if (!worked || resetWhileChanging) {
@@ -301,7 +359,7 @@ final class SteerFallback {
      * and do not ask the motor for an angle.
      */
     boolean isSteeringLost() {
-        return lost;
+        return lost || unchecked;
     }
 
     /** Whether this loop's odometry samples may be used. The oldest can be from the loop before. */

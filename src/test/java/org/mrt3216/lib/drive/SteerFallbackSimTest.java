@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.FeedbackConfigs;
 import com.ctre.phoenix6.configs.Slot0Configs;
@@ -43,7 +44,7 @@ class SteerFallbackSimTest {
     private static final double STEER_RATIO = 12.8;
     private static final double CLOSE = 0.02; // rotations, 7 degrees
 
-    private static int nextId = 1; // no other test uses 1 to 8
+    private static int nextId = 1; // no other test uses 1 to 8 and 21 to 24
 
     /** The module, and a steering that turns as its motor says. */
     private static final class Rig {
@@ -66,7 +67,7 @@ class SteerFallbackSimTest {
         Rig(boolean inverted, double startAngle, SteerFeedbackType feedback) {
             CANBus bus = new CANBus("");
             int id = nextId;
-            nextId += 2;
+            nextId = id == 7 ? 21 : id + 2;
             motorSign = inverted ? -1.0 : 1.0;
             angle = startAngle;
             target = startAngle;
@@ -296,11 +297,15 @@ class SteerFallbackSimTest {
 
         rig.silenceCancoder(true);
         assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "steering lost");
+        double lostAt = System.nanoTime() / 1e9;
         rig.target = 0.5; // it cannot follow this yet
         assertTrue(
                 rig.run(0.4, () -> rig.driveMode() == ControlModeValue.CoastOut), "the wheel rolls freely");
         assertEquals(0.0, rig.saidWrong(), CLOSE, "the log says where the wheel points");
         assertTrue(rig.run(3.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
+        double tookSecs = System.nanoTime() / 1e9 - lostAt;
+        assertTrue(tookSecs > 0.45, "not for a short dropout: " + tookSecs);
+        assertTrue(tookSecs < 1.5, "half a second, and the change: " + tookSecs);
         assertFalse(rig.seen.turnSteeringLost);
         assertEquals(FeedbackSensorSourceValue.RotorSensor, rig.feedbackSource());
         assertEquals(0, rig.drivenWhileLost, "never driven while it cannot steer");
@@ -319,7 +324,10 @@ class SteerFallbackSimTest {
         rig.run(1.5);
         assertTrue(rig.seen.turnOnMotorEncoder, "never changes back while enabled");
         enable(false);
+        double disabledAt = System.nanoTime() / 1e9;
         assertTrue(rig.run(4.0, () -> !rig.seen.turnOnMotorEncoder), "changes back when disabled");
+        double waitedSecs = System.nanoTime() / 1e9 - disabledAt;
+        assertTrue(waitedSecs > 0.95, "only after a second: " + waitedSecs);
         rig.run(0.6);
         assertEquals(FeedbackSensorSourceValue.FusedCANcoder, rig.feedbackSource());
         enable(true);
@@ -361,6 +369,59 @@ class SteerFallbackSimTest {
         rig.steersTo(0.2, "dead CANcoder");
     }
 
+    /**
+     * The motor listens to a CANcoder that is not there, while the robot still hears the real one. The
+     * angle 0 it makes up must not be believed, however long it lasts.
+     */
+    @Test
+    void aMotorThatDoesNotHearAGoodCancoderIsNotDrivenUntilItDoes() {
+        enable(true);
+        Rig rig = new Rig(false, 0.2, SteerFeedbackType.FusedCANcoder);
+        rig.run(1.0);
+        rig.steersTo(0.35, "healthy");
+        FeedbackConfigs right = new FeedbackConfigs();
+        SimulatedMotors.readBack(() -> rig.steer.getConfigurator().refresh(right, 2.0));
+        FeedbackConfigs wrong = right.clone();
+        wrong.FeedbackRemoteSensorID = 62; // no device has this id
+        SimulatedMotors.readBack(() -> rig.steer.getConfigurator().apply(wrong, 2.0));
+        assertTrue(rig.run(2.0, () -> rig.seen.turnSteeringLost), "steering lost");
+        rig.run(0.1);
+        rig.goodSamplesWhileLost = 0;
+        for (int i = 0; i < 10; i++) {
+            rig.run(0.15);
+            assertTrue(rig.seen.turnSteeringLost, "still lost");
+            assertFalse(rig.seen.turnOnMotorEncoder);
+            assertEquals(0.0, rig.saidWrong(), CLOSE, "the log says where the wheel points");
+        }
+        assertEquals(0, rig.drivenWhileLost);
+        assertEquals(0, rig.steeredWhileLost);
+        assertEquals(0, rig.goodSamplesWhileLost);
+        SimulatedMotors.readBack(() -> rig.steer.getConfigurator().apply(right, 2.0));
+        assertTrue(rig.run(3.0, () -> !rig.seen.turnSteeringLost), "it hears the CANcoder again");
+        rig.steersTo(0.1, "healed");
+    }
+
+    /**
+     * On SyncCANcoder the simulated motor never takes the CANcoder's angle over, and says nothing of it: a
+     * wrong angle with no fault at all. Only the CANcoder's own angle can tell.
+     */
+    @Test
+    void aWrongAngleWithoutAFaultIsNotBelieved() {
+        enable(true);
+        Rig rig = new Rig(false, 0.2, SteerFeedbackType.SyncCANcoder);
+        rig.run(0.5);
+        rig.drivenWhileLost = 0;
+        for (int i = 0; i < 8; i++) {
+            rig.run(0.2);
+            double wrong = rig.steer.getPosition().getValueAsDouble() - rig.angle;
+            assertTrue(Math.abs(wrong - Math.rint(wrong)) > 0.1, "the simulation got better: " + wrong);
+            assertTrue(rig.seen.turnSteeringLost, "steering lost");
+        }
+        assertFalse(rig.steer.getFault_RemoteSensorDataInvalid().getValue());
+        assertFalse(rig.seen.turnOnMotorEncoder);
+        assertEquals(0, rig.drivenWhileLost);
+    }
+
     @Test
     void aShortDropoutHealsAndChangesNothing() {
         enable(true);
@@ -373,5 +434,15 @@ class SteerFallbackSimTest {
         rig.run(1.0);
         assertFalse(rig.seen.turnOnMotorEncoder);
         rig.steersTo(0.4, "after the dropout");
+
+        // The time of a message is compared with that of an encoder change: both are on one clock
+        double before = Utils.getCurrentTimeSeconds();
+        var position = rig.steer.getPosition();
+        for (int i = 0; i < 20; i++) {
+            assertTrue(position.waitForUpdate(SimulatedMotors.CALL_TIMEOUT_SECS).getStatus().isOK());
+        }
+        double message = PhoenixOdometryThread.frameTime(position);
+        assertTrue(message > before, message + " after " + before);
+        assertTrue(message <= Utils.getCurrentTimeSeconds());
     }
 }

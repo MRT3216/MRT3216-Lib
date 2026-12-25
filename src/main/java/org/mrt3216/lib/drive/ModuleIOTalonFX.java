@@ -9,6 +9,7 @@ import static org.mrt3216.lib.util.PhoenixUtil.tryUntilOk;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.FeedbackConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
@@ -121,14 +122,17 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** Angle last asked of the steer motor, rotations; NaN when it is not told an angle. */
     private double turnTarget = Double.NaN;
 
-    /** Whether an encoder change that just ended worked, from its thread to the main loop. */
-    private final AtomicReference<Boolean> encoderChangeWorked = new AtomicReference<>();
+    /** How an encoder change ended, and when, on the clock of Phoenix's messages. */
+    private record EncoderChange(boolean worked, double atSecs) {}
+
+    /** An encoder change that just ended, from its thread to the main loop. */
+    private final AtomicReference<EncoderChange> endedEncoderChange = new AtomicReference<>();
 
     /** An encoder change waits this long for the motor's reply, and is tried 5 times. */
     private static final double CHANGE_TIMEOUT_SECS = 0.1;
 
-    /** An older reading of the steer motor's own encoder is not compared with its angle. */
-    private static final double MAX_ROTOR_AGE_SECS = 0.1;
+    /** Older readings of the steer motor's own encoder, its fault and the CANcoder are not used. */
+    private static final double MAX_CHECK_AGE_SECS = 0.1;
 
     // Every request above asks for FOC (Phoenix 6 turns it on unless told not to), so both motors
     // always use Phoenix Pro.
@@ -336,8 +340,7 @@ public class ModuleIOTalonFX implements ModuleIO {
                 turnFaultField,
                 turnMagnetHealth);
         // On their own too: a lost one must not mark the motor disconnected
-        var turnFallbackStatus =
-                BaseStatusSignal.refreshAll(turnRotorPosition, turnRotorVelocity, turnSensorFault);
+        BaseStatusSignal.refreshAll(turnRotorPosition, turnRotorVelocity, turnSensorFault);
 
         // A reboot resets position and the status rates. Report it in the logged inputs, and put the
         // rates back once the robot is disabled.
@@ -358,11 +361,12 @@ public class ModuleIOTalonFX implements ModuleIO {
 
         inputs.turnEncoderConnected = turnEncoderConnectedDebounce.calculate(turnEncoderStatus.isOK());
         updateSteerFallback(
-                turnStatus.isOK()
-                        && turnFallbackStatus.isOK()
-                        && PhoenixOdometryThread.isArriving(turnRotorPosition, MAX_ROTOR_AGE_SECS),
+                turnStatus.isOK(),
+                PhoenixOdometryThread.isArriving(turnRotorPosition, MAX_CHECK_AGE_SECS)
+                        && PhoenixOdometryThread.isArriving(turnRotorVelocity, MAX_CHECK_AGE_SECS)
+                        && PhoenixOdometryThread.isArriving(turnSensorFault, MAX_CHECK_AGE_SECS),
                 turnReset,
-                turnEncoderStatus.isOK(),
+                PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_CHECK_AGE_SECS),
                 inputs);
         // The motor reports angle 0 while it has no CANcoder: say where the wheel really points
         double turnRotations = turnPosition.getValueAsDouble() + steerFallback.motorShift();
@@ -436,15 +440,21 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     /** Feeds {@link SteerFallback} and starts what it asks for. */
     private void updateSteerFallback(
-            boolean motorAnswering, boolean motorReset, boolean encoderAnswering, ModuleIOInputs inputs) {
+            boolean motorAnswering,
+            boolean checksAnswering,
+            boolean motorReset,
+            boolean encoderAnswering,
+            ModuleIOInputs inputs) {
         double now = Timer.getMonotonicTimestamp();
-        Boolean changeWorked = encoderChangeWorked.getAndSet(null);
-        if (changeWorked != null) {
-            steerFallback.finished(now, changeWorked);
+        EncoderChange ended = endedEncoderChange.getAndSet(null);
+        if (ended != null) {
+            steerFallback.finished(now, ended.worked(), ended.atSecs());
         }
-        // Both angles moved on to the same moment: their messages are sent separately
+        // All angles moved on to the same moment: their messages are sent separately
         double position =
                 BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnPosition, turnVelocity);
+        double encoderAngle =
+                BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAbsolutePosition, turnVelocity);
         double rotor =
                 BaseStatusSignal.getLatencyCompensatedValueAsDouble(
                                 turnRotorPosition, turnRotorVelocity)
@@ -454,12 +464,15 @@ public class ModuleIOTalonFX implements ModuleIO {
                         now,
                         new SteerFallback.Reading(
                                 motorAnswering,
+                                checksAnswering,
                                 motorReset,
                                 turnSensorFault.getValue(),
                                 encoderAnswering,
-                                turnMagnetHealth.getStatus().isOK()
-                                        && turnMagnetHealth.getValue() == MagnetHealthValue.Magnet_Red,
+                                // The last word counts: a missed message says nothing good
+                                turnMagnetHealth.getValue() == MagnetHealthValue.Magnet_Red,
+                                encoderAngle,
                                 position,
+                                PhoenixOdometryThread.frameTime(turnPosition),
                                 rotor,
                                 turnRotorVelocity.getValueAsDouble() / constants.SteerMotorGearRatio,
                                 turnAppliedVolts.getValueAsDouble(),
@@ -493,7 +506,8 @@ public class ModuleIOTalonFX implements ModuleIO {
                                                                         .apply(feedback, CHANGE_TIMEOUT_SECS))
                                                 .isOK();
                             } finally {
-                                encoderChangeWorked.set(worked);
+                                endedEncoderChange.set(
+                                        new EncoderChange(worked, Utils.getCurrentTimeSeconds()));
                             }
                         },
                         "SteerEncoderChange" + constants.SteerMotorId);
