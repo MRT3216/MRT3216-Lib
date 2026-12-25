@@ -240,6 +240,16 @@ public class Module {
         return sample < inputs.odometryLate.length && inputs.odometryLate[sample];
     }
 
+    /** Whether a new drive message had come for a sample. An IO that cannot tell says nothing: yes. */
+    boolean isOdometryDriveNew(int sample) {
+        return sample >= inputs.odometryDriveIsNew.length || inputs.odometryDriveIsNew[sample];
+    }
+
+    /** The same for the turn motor. */
+    boolean isOdometryTurnNew(int sample) {
+        return sample >= inputs.odometryTurnIsNew.length || inputs.odometryTurnIsNew[sample];
+    }
+
     /** Timestamps of the odometry samples received this cycle. */
     public double[] getOdometryTimestamps() {
         return inputs.odometryTimestamps;

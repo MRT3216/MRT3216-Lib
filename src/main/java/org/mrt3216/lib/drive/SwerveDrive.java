@@ -318,6 +318,8 @@ public class SwerveDrive extends SubsystemBase
         }
         boolean[] modulesAnswering = new boolean[4];
         boolean[] modulesLate = new boolean[4];
+        boolean[] driveIsNew = new boolean[4];
+        boolean[] turnIsNew = new boolean[4];
         String[] odometryRejects = new String[4];
         long[] odometryRejectCounts = new long[4];
         boolean odometryHeld = false;
@@ -330,9 +332,17 @@ public class SwerveDrive extends SubsystemBase
                 modulePositions[moduleIndex] = modules[moduleIndex].getOdometryPositions()[i];
                 modulesAnswering[moduleIndex] = modules[moduleIndex].isOdometryValid(i);
                 modulesLate[moduleIndex] = modules[moduleIndex].isOdometryLate(i);
+                driveIsNew[moduleIndex] = modules[moduleIndex].isOdometryDriveNew(i);
+                turnIsNew[moduleIndex] = modules[moduleIndex].isOdometryTurnNew(i);
             }
             // A module with bad readings must not move the pose: the others stand in for it.
-            odometryGuard.update(sampleTimestamps[i], modulesAnswering, modulesLate, modulePositions);
+            odometryGuard.update(
+                    sampleTimestamps[i],
+                    modulesAnswering,
+                    modulesLate,
+                    driveIsNew,
+                    turnIsNew,
+                    modulePositions);
             for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
                 if (odometryGuard.reject(moduleIndex) != OdometryGuard.Reject.NONE) {
                     odometryRejects[moduleIndex] = odometryGuard.reject(moduleIndex).name();

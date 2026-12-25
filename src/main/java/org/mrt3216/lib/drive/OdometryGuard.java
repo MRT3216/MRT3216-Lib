@@ -19,27 +19,27 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * <ul>
  *   <li>its motors were answering this sample and the one before it,
  *   <li>its position is a real number, and
- *   <li>its wheel moved no farther than it could have since the last sample, or, when all readings had
- *       stood still for a moment, no farther than that from where its speed would have taken it.
+ *   <li>its wheel moved no farther than it could have since the last sample, or, when no message
+ *       had come for a moment, no farther than that from where its speed would have taken it.
  * </ul>
  *
  * <p>The second half of the last rule is for a bus that pauses: every wheel looks stopped, and the
  * first frame afterwards brings the distance of the whole pause in one step. The step is compared with
- * the speed the wheel had just before, not with the most it could travel in that time. So a wheel that
- * has been at rest for longer than {@link #MAX_PAUSE_SECS} may not jump any farther than in a normal
- * sample, and one that moves only onward. Nor may the step be farther than the fastest wheel gets in the
- * pause. One wheel whose reading stands still while others change is not a pause of the bus, so its next
- * step gets no such room.
+ * the speed the wheel had just before, not with the most it could travel in that time, and may not be
+ * farther than the fastest wheel gets in the pause.
+ *
+ * <p>What tells a pause from a stop is the arrival time of the messages, not the readings: a motor at
+ * rest goes on sending the same position. So a wheel that stops gets no room for a jump. Nor does one
+ * whose messages stop while those of other motors still come: that is not a pause of the bus.
  *
  * <p>A pause does not begin and end in the same sample for every message. While a module is only late,
  * the others stand in for it if two of them are good. If not, nobody knows how the robot moves right
  * now, so the guard waits: every reading stays where it is, no module gets a new baseline, and the next
  * sample with two good ones brings the whole distance.
  *
- * <p>Known limit: right after a stop the repeated readings of a wheel at rest look like those of a
- * pause. If all four wheels stop from speed at once and one encoder jumps onward within {@link
- * #MAX_PAUSE_SECS}, about as far as the wheel would have rolled, the jump counts (at most 0.32 m at 4
- * m/s, for one module of four). An encoder that jumps in just that moment has not been seen.
+ * <p>Known limit: an encoder that jumps while nothing is heard, onward and about as far as its wheel
+ * would have rolled, counts. Nothing can tell it from a real pause. It is one module of four, and at
+ * most 0.32 m at a top speed of 4 m/s, 0.395 m at 5 m/s: the time is fixed, so it grows with the speed.
  *
  * <p>Known limit: a wheel's speed is known about 20 ms after its first good sample. When the bus pauses
  * before that, the step is called a jump. For one module that just came back nothing is lost, because
@@ -85,9 +85,9 @@ final class OdometryGuard {
     private static final double MIN_DT_SECS = 0.02;
 
     /**
-     * A reading that stood still for longer than this belongs to a wheel that has stopped, not to a bus
-     * that paused. Above {@link PhoenixOdometryThread#MAX_POSITION_AGE_SECS}, with room for the time
-     * between two samples: a longer pause is marked as not answering anyway.
+     * After a longer time without messages the speed from before says nothing any more. Above {@link
+     * PhoenixOdometryThread#MAX_POSITION_AGE_SECS}, with room for the time between two samples: a longer
+     * pause is marked as not answering anyway.
      */
     static final double MAX_PAUSE_SECS = 0.06;
 
@@ -105,12 +105,12 @@ final class OdometryGuard {
 
     private final SwerveModulePosition[] lastRaw;
     private final boolean[] hasBaseline;
-    /** When each module's distance last changed. */
-    private final double[] lastMoveTime;
-    /** Since then, the longest time in which no module's reading changed. */
-    private final double[] longestStill;
-    /** When the distance or angle of any module that counts last changed. */
-    private double lastChangeTime = Double.NaN;
+    /** When a drive message of each module last came that counted. */
+    private final double[] lastMessageTime;
+    /** Since then, the longest time in which no motor sent anything. */
+    private final double[] longestSilence;
+    /** When a message of any motor last came. */
+    private double lastAnyMessageTime = Double.NaN;
     /** Each wheel's speed before its last pause, and where the measurement now running began. */
     private final double[] speed;
     private final double[] speedStartTime;
@@ -133,8 +133,8 @@ final class OdometryGuard {
         int n = modules.length;
         lastRaw = new SwerveModulePosition[n];
         hasBaseline = new boolean[n];
-        lastMoveTime = new double[n];
-        longestStill = new double[n];
+        lastMessageTime = new double[n];
+        longestSilence = new double[n];
         speed = new double[n];
         speedStartTime = new double[n];
         speedStartDistance = new double[n];
@@ -154,10 +154,17 @@ final class OdometryGuard {
      * @param timestamp when it was taken, seconds
      * @param answering for each module, whether both motors were answering
      * @param late for each module that was not, whether it was only late
+     * @param driveNew for each module, whether a message of its drive motor came since the last sample
+     * @param turnNew the same for its turn motor
      * @param raw for each module, the wheel distance and angle it reported
      */
     void update(
-            double timestamp, boolean[] answering, boolean[] late, SwerveModulePosition[] raw) {
+            double timestamp,
+            boolean[] answering,
+            boolean[] late,
+            boolean[] driveNew,
+            boolean[] turnNew,
+            SwerveModulePosition[] raw) {
         double dt = timestamp - lastTimestamp;
         if (!(dt > MIN_DT_SECS)) { // also NaN: the first sample
             dt = MIN_DT_SECS;
@@ -166,7 +173,7 @@ final class OdometryGuard {
         double maxTravel = maxSpeedMetersPerSec * SPEED_MARGIN * dt + SLACK_METERS;
 
         int n = modules.length;
-        measureStillness(timestamp, answering, raw);
+        measureSilence(timestamp, driveNew, turnNew);
         Translation2d[] moved = new Translation2d[n];
         usedCount = 0;
         boolean someLate = false;
@@ -195,8 +202,8 @@ final class OdometryGuard {
         for (int i = 0; i < n; i++) {
             if (waiting && (rejects[i] == Reject.NONE || rejects[i] == Reject.LATE)) {
                 rejects[i] = Reject.LATE;
-                // The same as a pause: the time since its last reading that counted
-                longestStill[i] = timestamp - lastMoveTime[i];
+                // The same as a pause: the time since its last message that counted
+                longestSilence[i] = timestamp - lastMessageTime[i];
                 continue; // the baseline stays: the next good reading brings all of the distance
             }
             Reject reject = rejects[i];
@@ -210,9 +217,8 @@ final class OdometryGuard {
                                     || reject == Reject.NEW_BASELINE
                                     || reject == Reject.JUMP);
             if (hasBaseline[i]) {
-                double travel = raw[i].distance - lastRaw[i].distance;
                 lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
-                measureSpeed(i, timestamp, reject == Reject.NONE, travel != 0.0);
+                measureSpeed(i, timestamp, reject == Reject.NONE, driveNew[i]);
             }
         }
 
@@ -241,49 +247,42 @@ final class OdometryGuard {
         return Double.isFinite(reading.distance) && Double.isFinite(reading.angle.getRadians());
     }
 
-    /** Notes for each module how long all readings stood still together. A dead one's don't count. */
-    private void measureStillness(double timestamp, boolean[] answering, SwerveModulePosition[] raw) {
-        boolean changed = false;
+    /** Notes for each module how long no motor sent anything. */
+    private void measureSilence(double timestamp, boolean[] driveNew, boolean[] turnNew) {
+        boolean anyNew = false;
         for (int i = 0; i < modules.length; i++) {
-            changed |=
-                    answering[i]
-                            && isFinite(raw[i])
-                            && (raw[i].distance != lastRaw[i].distance
-                                    || raw[i].angle.getRadians() != lastRaw[i].angle.getRadians());
+            anyNew |= driveNew[i] || turnNew[i];
         }
-        if (changed) {
+        if (anyNew) {
             for (int i = 0; i < modules.length; i++) {
-                longestStill[i] = Math.max(longestStill[i], timestamp - lastChangeTime);
+                longestSilence[i] = Math.max(longestSilence[i], timestamp - lastAnyMessageTime);
             }
-            lastChangeTime = timestamp;
+            lastAnyMessageTime = timestamp;
         }
     }
 
     /**
      * Whether a step brings the distance of a pause of the whole bus: about as far as the wheel's last
-     * speed would have taken it since its reading stood still, and no farther than the fastest wheel
+     * speed would have taken it since its last message, and no farther than the fastest wheel
      * gets in that time. Without a pause that is never more than {@code maxTravel}.
      */
     private boolean fitsPause(int module, double timestamp, double travel, double maxTravel) {
-        double pause = timestamp - lastMoveTime[module];
+        double pause = timestamp - lastMessageTime[module];
         return pause <= MAX_PAUSE_SECS
-                && pause - longestStill[module] <= MAX_SPREAD_SECS
+                && pause - longestSilence[module] <= MAX_SPREAD_SECS
                 && Math.abs(travel - speed[module] * pause) <= maxTravel
                 && Math.abs(travel) <= maxSpeedMetersPerSec * SPEED_MARGIN * pause + SLACK_METERS;
     }
 
-    /**
-     * Keeps a wheel's speed for {@link #fitsPause}. A repeated reading leaves it alone. The first move
-     * after a rest gives a speed near zero, since the rest is part of the time it is measured over.
-     */
-    private void measureSpeed(int module, double timestamp, boolean counted, boolean changed) {
-        if (counted && !changed) {
+    /** Keeps a wheel's speed for {@link #fitsPause}. Without a new message there is nothing to measure. */
+    private void measureSpeed(int module, double timestamp, boolean counted, boolean isNew) {
+        if (counted && !isNew) {
             return;
         }
         double measured = timestamp - speedStartTime[module];
         double distance = lastRaw[module].distance;
-        lastMoveTime[module] = timestamp;
-        longestStill[module] = 0.0;
+        lastMessageTime[module] = timestamp;
+        longestSilence[module] = 0.0;
         if (!counted) {
             speed[module] = 0.0; // a new count: the step to it is not a speed
         } else if (measured >= SPEED_WINDOW_SECS) {

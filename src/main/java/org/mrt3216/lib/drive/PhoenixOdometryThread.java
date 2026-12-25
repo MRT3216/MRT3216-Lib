@@ -70,6 +70,11 @@ public final class PhoenixOdometryThread extends Thread {
     private final List<BaseStatusSignal> frameTimeSignals = new ArrayList<>();
     private final List<Queue<Double>> frameTimeQueues = new ArrayList<>();
 
+    private final List<BaseStatusSignal> isNewSignals = new ArrayList<>();
+    private final List<Queue<Boolean>> isNewQueues = new ArrayList<>();
+    /** For each of those, the {@link #frameTime} in the last sample. */
+    private final List<Double> lastFrameTimes = new ArrayList<>();
+
     private static PhoenixOdometryThread instance = null;
 
     /** Static because an alert name can be used once per program, and tests build several threads. */
@@ -181,6 +186,24 @@ public final class PhoenixOdometryThread extends Thread {
         try {
             frameTimeSignals.add(signal);
             frameTimeQueues.add(queue);
+        } finally {
+            ODOMETRY_LOCK.unlock();
+        }
+        return queue;
+    }
+
+    /**
+     * Returns a new queue that receives, for each sample, whether a new message of this signal came
+     * since the sample before, also one with the same value. Pass the same object given to {@link
+     * #registerSignal(StatusSignal)}.
+     */
+    Queue<Boolean> makeIsNewQueue(BaseStatusSignal signal) {
+        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
+        ODOMETRY_LOCK.lock();
+        try {
+            isNewSignals.add(signal);
+            isNewQueues.add(queue);
+            lastFrameTimes.add(Double.NaN);
         } finally {
             ODOMETRY_LOCK.unlock();
         }
@@ -348,6 +371,10 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < frameTimes.length; i++) {
                 frameTimes[i] = frameTime(frameTimeSignals.get(i));
             }
+            double[] isNewFrameTimes = new double[isNewSignals.size()];
+            for (int i = 0; i < isNewFrameTimes.length; i++) {
+                isNewFrameTimes[i] = frameTime(isNewSignals.get(i));
+            }
 
             for (int i = 0; i < phoenixValues.length; i++) {
                 phoenixQueues.get(i).offer(phoenixValues[i]);
@@ -360,6 +387,10 @@ public final class PhoenixOdometryThread extends Thread {
             }
             for (int i = 0; i < frameTimes.length; i++) {
                 frameTimeQueues.get(i).offer(frameTimes[i]);
+            }
+            for (int i = 0; i < isNewFrameTimes.length; i++) {
+                isNewQueues.get(i).offer(isNewFrameTimes[i] != lastFrameTimes.get(i));
+                lastFrameTimes.set(i, isNewFrameTimes[i]);
             }
             for (Queue<Double> timestampQueue : timestampQueues) {
                 timestampQueue.offer(timestamp);

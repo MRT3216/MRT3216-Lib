@@ -64,6 +64,16 @@ public interface ModuleIO {
          */
         public boolean[] odometryLate = new boolean[] {};
 
+        /**
+         * For each sample, whether a new position message of the drive motor came since the sample
+         * before. A motor at rest sends the same position again and again, so only this tells a wheel
+         * that stopped from a bus that paused. True where there is no entry.
+         */
+        public boolean[] odometryDriveIsNew = new boolean[] {};
+
+        /** The same for the turn motor. */
+        public boolean[] odometryTurnIsNew = new boolean[] {};
+
         public double[] odometryTimestamps = new double[] {};
         public double[] odometryDrivePositionsRad = new double[] {};
         public Rotation2d[] odometryTurnPositions = new Rotation2d[] {};
