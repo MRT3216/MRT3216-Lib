@@ -5,6 +5,7 @@ package org.mrt3216.lib;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.hardware.TalonFX;
 
@@ -32,5 +33,19 @@ public final class SimulatedMotors {
                 status.isOK(),
                 "simulated Talon FX " + motor.getDeviceID() + " never answered: " + status);
         return motor;
+    }
+
+    /**
+     * Sets how often a signal is sent, 0 to stop it. Repeated until it works: the simulated bus can
+     * refuse to send a message ("Could not transmit CAN Frame", seen once on GitHub), as a real one
+     * can, and robot code repeats its setup calls for the same reason.
+     */
+    public static void setRate(BaseStatusSignal signal, double rateHz) {
+        long end = System.nanoTime() + (long) (START_LIMIT_SECS * 1e9);
+        StatusCode status;
+        do {
+            status = signal.setUpdateFrequency(rateHz, CALL_TIMEOUT_SECS);
+        } while (!status.isOK() && System.nanoTime() < end);
+        assertTrue(status.isOK(), "could not set the rate of " + signal.getName() + ": " + status);
     }
 }

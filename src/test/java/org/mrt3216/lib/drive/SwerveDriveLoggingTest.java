@@ -9,11 +9,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.littletonrobotics.junction.LogDataReceiver;
 import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.vision.CameraConfig;
+import org.mrt3216.lib.vision.Vision;
+import org.mrt3216.lib.vision.VisionIO;
+import org.mrt3216.lib.vision.VisionParams;
+import org.wpilib.command2.CommandScheduler;
+import org.wpilib.fields.Field;
+import org.wpilib.math.geometry.Transform3d;
 
 /**
  * The drive's pose, module velocities and chassis velocities reach the log. These were written
@@ -30,6 +39,13 @@ class SwerveDriveLoggingTest {
         "/RealOutputs/Drive/OdometryGuard/Rejects",
         "/RealOutputs/Drive/OdometryGuard/RejectCounts",
         "/RealOutputs/Drive/OdometryGuard/Held"
+    };
+
+    /** Here because AdvantageKit's logger can start only once in a test run. */
+    private static final String[] TAG_MAP_KEYS = {
+        "/RealOutputs/Vision/Camera0/TagMapCheck/Mismatched",
+        "/RealOutputs/Vision/Camera0/TagMapCheck/MedianErrorMeters",
+        "/RealOutputs/Vision/Camera0/TagMapCheck/Samples"
     };
 
     /** Drive health inputs added for issue 34: supply current, temperature, faults, CAN bus. */
@@ -74,7 +90,18 @@ class SwerveDriveLoggingTest {
                             new ModuleIO() {},
                             new ModuleIO() {});
 
+            Vision vision =
+                    new Vision(
+                            drive,
+                            new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", List.of()),
+                            Set.of(),
+                            VisionParams.defaults(),
+                            List.of(new CameraConfig("logged", Transform3d.ZERO)),
+                            new VisionIO() {});
+            CommandScheduler.getInstance().unregisterSubsystem(vision);
+
             Logger.AdvancedHooks.invokePeriodicBeforeUser();
+            vision.periodic();
             drive.periodic();
             Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
 
@@ -92,6 +119,9 @@ class SwerveDriveLoggingTest {
             }
             for (String key : REQUIRED_KEYS) {
                 assertTrue(values.containsKey(key), () -> "missing log key " + key + "; present:\n" + present);
+            }
+            for (String key : TAG_MAP_KEYS) {
+                assertTrue(values.containsKey(key), () -> "missing tag map key " + key + "; present:\n" + present);
             }
             for (String key : HEALTH_KEYS) {
                 assertTrue(
