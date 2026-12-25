@@ -33,6 +33,7 @@ public class MechanismIOSim implements MechanismIO {
     private Mode mode = Mode.VOLTAGE;
     private double appliedVolts = 0.0;
     private double setpointRotations = Double.NaN;
+    private double confirmedResetRotations = Double.NaN;
     private final double velocityFeedForwardVoltsPerRps;
 
     /**
@@ -75,6 +76,9 @@ public class MechanismIOSim implements MechanismIO {
         inputs.supplyCurrentAmps =
                 Math.abs(inputs.statorCurrentAmps * appliedVolts / NOMINAL_BATTERY_VOLTS);
         inputs.temperatureCelsius = SIM_TEMPERATURE_CELSIUS;
+        inputs.confirmedResetRotations = confirmedResetRotations;
+        inputs.positionFresh = true;
+        inputs.positionTimed = true;
     }
 
     @Override
@@ -116,5 +120,6 @@ public class MechanismIOSim implements MechanismIO {
     @Override
     public void resetPosition(double rotations) {
         sim.setAngle(Units.rotationsToRadians(rotations));
+        confirmedResetRotations = rotations;
     }
 }

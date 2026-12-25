@@ -52,6 +52,30 @@ public class MotorInputs {
      * sets it.
      */
     public boolean resetOccurred = false;
+    /**
+     * Whether the motor controller answers, as far as the IO knows right now: no delay is added. A
+     * TalonFX itself takes up to half a second to be called silent, so {@link #positionFresh} is what
+     * shows that it answers in this loop. While false every other field is its last known value, so
+     * no decision may trust them. True unless the IO says otherwise (a sim, a log from before this
+     * field).
+     */
+    public boolean connected = true;
+    /**
+     * The position of the last {@link MechanismIO#resetPosition}, once the motor controller has said
+     * that it took it. NaN from the call until then, when it refused or did not answer, after a
+     * reboot, and when the IO cannot tell.
+     */
+    public double confirmedResetRotations = Double.NaN;
+    /**
+     * Whether {@link #positionRotations} is newer than every position before it. Not debounced: false
+     * for each loop with a repeated or older value, and when the IO cannot tell.
+     */
+    public boolean positionFresh = false;
+    /**
+     * Whether the IO can tell how new a position is. While false, {@link #positionFresh} being false
+     * says nothing about the motor.
+     */
+    public boolean positionTimed = false;
 
     /**
      * Copies the motor's current state into {@code inputs}. Call before {@code processInputs}.

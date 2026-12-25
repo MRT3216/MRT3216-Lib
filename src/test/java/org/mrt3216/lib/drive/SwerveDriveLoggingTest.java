@@ -64,6 +64,9 @@ class SwerveDriveLoggingTest {
         "/Drive/CanBus/StatusCode"
     };
 
+    /** Here because AdvantageKit's logger can start only once in a test run. */
+    private static final String MECHANISM_KEY = "/RealOutputs/Test/Logged/PositionLost";
+
     /** Keeps the newest table the logger sends out. */
     private static final class CaptureReceiver implements LogDataReceiver {
         volatile LogTable last;
@@ -81,6 +84,7 @@ class SwerveDriveLoggingTest {
         Logger.addDataReceiver(receiver);
         Logger.start();
         try {
+            var mechanism = loggedMechanism();
             SwerveDrive drive =
                     new SwerveDrive(
                             config(),
@@ -103,6 +107,7 @@ class SwerveDriveLoggingTest {
             Logger.AdvancedHooks.invokePeriodicBeforeUser();
             vision.periodic();
             drive.periodic();
+            mechanism.periodic();
             Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
 
             long deadline = System.currentTimeMillis() + 4000;
@@ -128,9 +133,18 @@ class SwerveDriveLoggingTest {
                         values.containsKey(key),
                         () -> "missing drive health key " + key + "; present:\n" + allKeys(values));
             }
+            assertTrue(values.containsKey(MECHANISM_KEY), () -> "missing " + MECHANISM_KEY + "; present:\n" + present);
         } finally {
             Logger.end();
         }
+    }
+
+    private static org.mrt3216.lib.mechanisms.BenchMechanism loggedMechanism() {
+        var mechanism =
+                new org.mrt3216.lib.mechanisms.BenchMechanism(
+                        "Test/Logged", owner -> new org.mrt3216.lib.mechanisms.MechanismIO() {}, 0.02);
+        org.wpilib.command2.CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+        return mechanism;
     }
 
     private static String allKeys(Map<String, LogTable.LogValue> values) {
