@@ -25,8 +25,9 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 
 ## Vision rules in short
 
-- The gyro owns heading: vision never changes it (heading std dev is infinite). The one exception, off
-  unless the robot asks for it, is `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match.
+- The gyro owns heading: vision never changes it (heading std dev is infinite). The two exceptions, off
+  unless the robot asks for them, are `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match, and
+  `Vision.correctHeadingWhileDisabled()`: while the robot is disabled and stands still, see below.
 - Multi-tag poses are trusted by `k * d^2 / n`; single-tag poses pick whichever of the two
   possible solutions matches the gyro, and are rejected if neither does.
 - Every rejected pose is logged with its reason (`Vision/Camera<i>/RejectReasons`), so a camera
@@ -34,6 +35,21 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 - A camera with `logOnly` set is processed and logged but never fused. Testy's Limelight starts
   this way so it can be compared with PhotonVision against the same ground truth.
 - Every `k` and limit is a tunable number under `/Tuning/Vision` (with tuning mode on).
+
+### Where the robot stands before a match (`StartPosition`)
+
+With `vision.correctHeadingWhileDisabled()` and a `StartPosition` whose `periodic()` runs every loop, the robot may
+be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
+
+- `GUESS`: the start of the chosen auto or, without one, facing away from our drivers. Made again when the auto or
+  the alliance changes, until the robot is first enabled.
+- `CAMERAS`: about a second of steady views of two or more tags, from one camera and with no other camera against it.
+- `DRIVER`: the heading button. It stays, whatever the cameras see, unless the alliance turns out to be another one.
+- `AUTO`: an auto set the pose to its start.
+
+`Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there. Green: the cameras see
+the robot within 1 m of its start. Yellow: nobody has checked (`NO TAG SEEN`). Red: no alliance, no auto chosen on a
+field, too far from the start, or at the other end of the field. Nothing of this changes what an auto does.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

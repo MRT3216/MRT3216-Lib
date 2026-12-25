@@ -100,6 +100,9 @@ public class Vision extends SubsystemBase {
     private final VisionProcessor processor;
     private final HeadingCheck headingCheck = HeadingCheck.defaults();
     private final RestartHeading restartHeading = new RestartHeading();
+    private final DisabledHeading disabledHeading;
+    private boolean correctsAfterRestart = false;
+    private boolean correctsWhileDisabled = false;
     /** Set only when the robot asked for the correction. */
     private Optional<VisionConsumer.HeadingControl> headingControl = Optional.empty();
     private int headingSetCount = 0;
@@ -126,6 +129,8 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
+    /** The last measurement that went to the drive, or null. */
+    private Measurement newestFused;
     /** Capture time of the newest multi-tag solve that agreed with the robot's heading, seconds. */
     private double lastHeadingAgreement = Double.NEGATIVE_INFINITY;
 
@@ -151,6 +156,7 @@ public class Vision extends SubsystemBase {
         this.field = field;
         this.cameras = List.copyOf(cameras);
         this.io = io;
+        disabledHeading = new DisabledHeading(io.length);
         this.processor = new VisionProcessor(field, allowedTags);
 
         kMultiTag = new LoggedTunableNumber("Vision/kMultiTag", params.kMultiTag());
@@ -245,6 +251,21 @@ public class Vision extends SubsystemBase {
         return inputs[cameraIndex].latestTargetObservation.tx();
     }
 
+    /**
+     * Where the cameras last saw the robot, if that was used for its position and the picture is at most
+     * this old.
+     */
+    public Optional<Pose2d> recentPose(double maxAgeSecs) {
+        return newestFused == null || Timer.getTimestamp() - newestFused.timestamp() > maxAgeSecs
+                ? Optional.empty()
+                : Optional.of(newestFused.pose().toPose2d());
+    }
+
+    /** Whether steady views of two cameras say different headings, while the robot is disabled. */
+    public boolean camerasDisagree() {
+        return disabledHeading.state() == DisabledHeading.State.CAMERAS_DISAGREE;
+    }
+
     /** The dashboard text for a camera that cannot be read, or empty when it can. */
     String cameraErrorText(int cameraIndex) {
         String error = inputs[cameraIndex].error;
@@ -305,13 +326,32 @@ public class Vision extends SubsystemBase {
      *     this nobody would notice before a match.
      */
     public void correctHeadingAfterRestart() {
+        needHeadingControl();
+        headingSetByDriverCount = headingControl.orElseThrow().headingSetByDriverCount();
+        correctsAfterRestart = true;
+    }
+
+    /**
+     * Lets vision set the robot's heading while the robot is disabled and stands still, so that it may be
+     * placed at any angle. Off unless this is called, at boot. It needs about a second of steady views of two
+     * or more tags, and repeats when the robot was turned by hand and the gyro missed it. It never overrules
+     * a heading that the driver set. Logged under {@code Vision/DisabledHeading}, and as {@code
+     * Drive/HeadingSource}.
+     *
+     * @throws IllegalStateException as {@link #correctHeadingAfterRestart}
+     */
+    public void correctHeadingWhileDisabled() {
+        needHeadingControl();
+        correctsWhileDisabled = true;
+    }
+
+    private void needHeadingControl() {
         headingControl = consumer.headingControl();
         if (headingControl.isEmpty()) {
             throw new IllegalStateException(
                     "Vision cannot correct the heading: the drive, or a wrapper around it, does not pass on"
                             + " headingControl().");
         }
-        headingSetByDriverCount = headingControl.get().headingSetByDriverCount();
     }
 
     /**
@@ -382,7 +422,7 @@ public class Vision extends SubsystemBase {
                             i, camera, cameraInputs, consumer, now, params, precisionMode, headingTrusted);
             if (!camera.logOnly()) {
                 toFuse.addAll(result.accepted());
-                addHeadingSamples(result);
+                addHeadingSamples(i, result);
             }
 
             List<Pose3d> tagPoses = tagPoses(cameraInputs);
@@ -437,9 +477,11 @@ public class Vision extends SubsystemBase {
         for (Measurement measurement : toFuse) {
             consumer.addVisionMeasurement(
                     measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
+            newestFused = measurement;
         }
 
         updateRestartHeading();
+        updateDisabledHeading();
         updateHeadingCheck(now);
 
         Logger.recordOutput("Vision/Summary/TagPoses", allTagPoses.toArray(new Pose3d[0]));
@@ -472,26 +514,27 @@ public class Vision extends SubsystemBase {
      * Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check, with those
      * refused only for their heading: when the robot's heading is wrong, those are the evidence.
      */
-    private void addHeadingSamples(VisionProcessor.Result result) {
+    private void addHeadingSamples(int i, VisionProcessor.Result result) {
         for (Measurement measurement : result.accepted()) {
             if (measurement.type() == VisionProcessor.SourceType.MULTI_TAG) {
-                addHeadingSample(measurement.timestamp(), measurement.pose());
+                addHeadingSample(i, measurement.timestamp(), measurement.pose());
             }
         }
         for (Rejection rejection : result.rejected()) {
             if (rejection.multiTag() && rejection.reason() == RejectReason.HEADING_MISMATCH) {
-                addHeadingSample(rejection.timestamp(), rejection.pose());
+                addHeadingSample(i, rejection.timestamp(), rejection.pose());
             }
         }
     }
 
-    private void addHeadingSample(double timestamp, Pose3d pose) {
+    private void addHeadingSample(int i, double timestamp, Pose3d pose) {
         consumer.headingAt(timestamp)
                 .ifPresent(
                         heading -> {
                             double visionYaw = pose.getRotation().getZ();
                             headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
                             restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
+                            disabledHeading.addSample(i, timestamp, visionYaw, heading.getRadians());
                         });
     }
 
@@ -503,6 +546,8 @@ public class Vision extends SubsystemBase {
         Logger.processInputs("Vision/RestartHeading/Inputs", restartInputs);
         restartHeading.update(
                 now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled);
+        disabledHeading.update(
+                now, correctsWhileDisabled && !restartInputs.enabled, consumer.yawRateRadPerSec());
         // The first contact is noted also when the robot has not asked: it is then not taken for a later one.
         headingControl.ifPresent(this::checkHeadingControl);
     }
@@ -514,20 +559,46 @@ public class Vision extends SubsystemBase {
         if (control.headingSetCount() != headingSetCount || !control.mayTurnHeading()) {
             headingSetCount = control.headingSetCount();
             restartHeading.startOver();
+            disabledHeading.startOver();
         }
     }
 
     private void updateRestartHeading() {
         OptionalDouble correction =
-                headingControl.isPresent() ? restartHeading.correction() : OptionalDouble.empty();
+                correctsAfterRestart ? restartHeading.correction() : OptionalDouble.empty();
         if (correction.isPresent()
                 && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
             restartHeading.corrected();
-            headingCheck.clear();
+            headingTurned();
             Logger.recordOutput(
                     "Vision/RestartHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
         }
         Logger.recordOutput("Vision/RestartHeading/State", restartHeading.state().name());
+    }
+
+    private void updateDisabledHeading() {
+        if (headingControl.isEmpty()) {
+            return;
+        }
+        VisionConsumer.HeadingControl control = headingControl.get();
+        if (disabledHeading.decide(control.headingSource()) == DisabledHeading.State.AGREED) {
+            OptionalDouble correction = disabledHeading.correction();
+            if (correction.isEmpty()) {
+                control.confirmHeading();
+            } else if (control.turnHeading(new Rotation2d(correction.getAsDouble()))) {
+                headingTurned();
+                Logger.recordOutput(
+                        "Vision/DisabledHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
+            }
+        }
+        Logger.recordOutput("Vision/DisabledHeading/State", disabledHeading.state().name());
+    }
+
+    /** What was seen so far says how far off the heading was. */
+    private void headingTurned() {
+        headingCheck.clear();
+        restartHeading.startOver();
+        disabledHeading.startOver();
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */

@@ -1,0 +1,110 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.auto;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.auto.StartLight.Color;
+import org.mrt3216.lib.util.AllianceFlipUtil;
+import org.mrt3216.lib.vision.HeadingSource;
+import org.wpilib.driverstation.Alliance;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+
+/** What the drive team is told before a match. */
+class StartLightTest {
+    private static final Pose2d START = at(2.0, 3.0);
+
+    private Optional<Alliance> alliance = Optional.of(Alliance.BLUE);
+    private Optional<Pose2d> start = Optional.of(START);
+    private Optional<Pose2d> seen = Optional.of(START);
+    private HeadingSource source = HeadingSource.CAMERAS;
+    private boolean onField = true;
+    private boolean autoChosen = true;
+    private boolean disagree = false;
+
+    private static Pose2d at(double x, double y) {
+        return new Pose2d(x, y, Rotation2d.fromDegrees(20.0));
+    }
+
+    @BeforeEach
+    void field() {
+        AllianceFlipUtil.configure(16.0, 8.0, AllianceFlipUtil.Symmetry.ROTATIONAL);
+    }
+
+    private void assertLight(Color color, String message) {
+        assertEquals(
+                new StartLight(color, message),
+                StartLight.of(
+                        new StartLight.Known(
+                                alliance, onField, autoChosen, start, source, seen, disagree)));
+    }
+
+    @Test
+    void seenAtItsStartItIsReady() {
+        assertLight(Color.GREEN, "READY");
+        start = Optional.empty(); // an auto that starts anywhere
+        seen = Optional.of(at(7.0, 7.0));
+        assertLight(Color.GREEN, "READY");
+    }
+
+    @Test
+    void oneMeterFromTheStartIsTooFar() {
+        seen = Optional.of(at(2.0, 3.99));
+        assertLight(Color.GREEN, "READY");
+        seen = Optional.of(at(1.0, 3.2));
+        assertLight(Color.RED, "1.0 M FROM START");
+        seen = Optional.of(at(2.0, 5.44));
+        assertLight(Color.RED, "2.4 M FROM START");
+        seen = Optional.of(at(Double.NaN, 3.0));
+        assertLight(Color.RED, "NaN M FROM START");
+    }
+
+    @Test
+    void whatNobodyCheckedIsYellow() {
+        for (HeadingSource other :
+                new HeadingSource[] {HeadingSource.GUESS, HeadingSource.DRIVER, HeadingSource.AUTO}) {
+            source = other;
+            seen = Optional.of(at(14.0, 7.0)); // a position alone, with a heading nobody checked
+            assertLight(Color.YELLOW, "NO TAG SEEN");
+        }
+        source = HeadingSource.CAMERAS;
+        seen = Optional.empty();
+        assertLight(Color.YELLOW, "NO TAG SEEN");
+        disagree = true;
+        assertLight(Color.YELLOW, "CAMERAS DISAGREE");
+    }
+
+    @Test
+    void theOtherEndOfTheFieldIsRed() {
+        for (Alliance ours : Alliance.values()) {
+            alliance = Optional.of(ours);
+            for (double x : new double[] {0.5, 7.9, 8.1, 15.5}) {
+                seen = Optional.of(at(x, 3.0));
+                start = seen;
+                boolean ourEnd = (x < 8.0) == (ours == Alliance.BLUE);
+                assertLight(ourEnd ? Color.GREEN : Color.RED, ourEnd ? "READY" : "NOT AT THE " + ours + " END");
+            }
+        }
+    }
+
+    @Test
+    void noAutoIsRedOnAFieldOnly() {
+        autoChosen = false;
+        start = Optional.empty();
+        assertLight(Color.RED, "NO AUTO CHOSEN");
+        onField = false;
+        assertLight(Color.YELLOW, "NO AUTO CHOSEN");
+    }
+
+    @Test
+    void withoutAnAllianceNothingElseMatters() {
+        alliance = Optional.empty();
+        autoChosen = false;
+        assertLight(Color.RED, "NO ALLIANCE");
+    }
+}

@@ -6,17 +6,20 @@ package org.mrt3216.lib.drive;
 import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.inputs.LoggableInputs;
 
-/** Whether the last heading that was set can have been the driver's, logged when it was set. */
+/** Who can have set the last heading that was set: the driver, an auto or else the robot code. Logged when it was set. */
 final class HeadingSetInputs implements LoggableInputs {
     boolean byDriver = false;
+    boolean byAuto = false;
 
     @Override
     public void toLog(LogTable table) {
         table.put("ByDriver", byDriver);
+        table.put("ByAuto", byAuto);
     }
 
     @Override
     public void fromLog(LogTable table) {
         byDriver = table.get("ByDriver", byDriver);
+        byAuto = table.get("ByAuto", byAuto);
     }
 }

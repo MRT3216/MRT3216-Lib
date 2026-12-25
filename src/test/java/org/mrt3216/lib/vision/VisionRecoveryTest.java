@@ -173,6 +173,16 @@ class VisionRecoveryTest {
         }
 
         @Override
+        public void confirmHeading() {
+            drive.confirmHeading();
+        }
+
+        @Override
+        public HeadingSource headingSource() {
+            return drive.headingSource();
+        }
+
+        @Override
         public boolean mayTurnHeading() {
             return mayTurn && drive.mayTurnHeading();
         }
@@ -616,6 +626,9 @@ class VisionRecoveryTest {
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         VisionConsumer.HeadingControl control = consumer.headingControl().orElseThrow();
         assertFalse(control.turnHeading(Rotation2d.fromDegrees(10.0)), "nor when it is just asked");
+        HeadingSource source = drive.headingSource();
+        control.confirmHeading();
+        assertEquals(source, control.headingSource(), "nor may it confirm the heading");
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         gateBlocked = false;
         mayTurn = false;
@@ -628,6 +641,40 @@ class VisionRecoveryTest {
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
         ticks(60, 0.0);
         assertEquals(1, headingTurns);
+    }
+
+    /** The correction while disabled is another one: it does not allow the one after a restart. */
+    @Test
+    void aRobotThatOnlyWantsItWhileDisabledIsNotTurnedAfterARestart() {
+        noStation();
+        restarted("disabled-only", 90.0);
+        vision.correctHeadingWhileDisabled();
+        driverStation(true, true, false);
+        ticks(60, 0.0);
+        assertEquals(0, headingTurns);
+        driverStation(true, false, false);
+        ticks(60, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
+    }
+
+    /** Restarted in a match, then disabled for a moment: corrected then, and not once more when enabled. */
+    @Test
+    void aHeadingCorrectedWhileDisabledNeedsNoneAfterTheRestart() {
+        driverStation(true, true, false);
+        restarted("disabled-restart", 90.0);
+        drive.doubtHeading();
+        vision.correctHeadingAfterRestart();
+        vision.correctHeadingWhileDisabled();
+        ticks(5, 0.0);
+        driverStation(true, false, false);
+        ticks(60, 0.0);
+        assertEquals(1, headingTurns);
+        driverStation(true, true, false);
+        facing(120.0); // turned while the gyro did not notice
+        ticks(100, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
     }
 
     /** A wrapper from before the correction, or one that forgets it: say so at boot, not in a match. */

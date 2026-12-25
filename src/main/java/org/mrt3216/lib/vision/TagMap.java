@@ -182,6 +182,18 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
                 }
 
                 @Override
+                public void confirmHeading() {
+                    if (!blocked.getAsBoolean()) {
+                        control.confirmHeading();
+                    }
+                }
+
+                @Override
+                public HeadingSource headingSource() {
+                    return control.headingSource();
+                }
+
+                @Override
                 public boolean mayTurnHeading() {
                     return !blocked.getAsBoolean() && control.mayTurnHeading();
                 }

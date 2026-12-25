@@ -1,0 +1,87 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.auto;
+
+import java.util.Locale;
+import java.util.Optional;
+import org.mrt3216.lib.util.AllianceFlipUtil;
+import org.mrt3216.lib.util.FieldFrame;
+import org.mrt3216.lib.vision.HeadingSource;
+import org.wpilib.driverstation.Alliance;
+import org.wpilib.math.geometry.Pose2d;
+
+/**
+ * Tells the drive team before a match whether auto can start from where the robot stands.
+ *
+ * @param color green: ready. Yellow: nothing is known to be wrong, but nobody has checked. Red: fix it
+ * @param message why, in a few words
+ */
+record StartLight(Color color, String message) {
+    /** Farthest the robot may stand from the start of its auto, meters. */
+    static final double MAX_FROM_START_METERS = 1.0;
+
+    enum Color {
+        GREEN,
+        YELLOW,
+        RED
+    }
+
+    /**
+     * What is known while the robot is disabled.
+     *
+     * @param alliance our alliance, or empty while it is not known
+     * @param onField whether the field is connected
+     * @param autoChosen whether an auto is chosen
+     * @param start where that auto starts for our alliance, if it has such a place
+     * @param source where the heading comes from
+     * @param seen where the cameras see the robot now, if they do
+     * @param camerasDisagree whether two cameras say different headings
+     */
+    record Known(
+            Optional<Alliance> alliance,
+            boolean onField,
+            boolean autoChosen,
+            Optional<Pose2d> start,
+            HeadingSource source,
+            Optional<Pose2d> seen,
+            boolean camerasDisagree) {}
+
+    static StartLight of(Known known) {
+        if (known.alliance().isEmpty()) {
+            return new StartLight(Color.RED, "NO ALLIANCE");
+        }
+        boolean checked = known.source() == HeadingSource.CAMERAS && known.seen().isPresent();
+        if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
+            return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
+        }
+        if (!known.autoChosen()) {
+            // In practice that is often on purpose.
+            return new StartLight(known.onField() ? Color.RED : Color.YELLOW, "NO AUTO CHOSEN");
+        }
+        if (known.camerasDisagree()) {
+            return new StartLight(Color.YELLOW, "CAMERAS DISAGREE");
+        }
+        if (!checked) {
+            return new StartLight(Color.YELLOW, "NO TAG SEEN");
+        }
+        if (known.start().isPresent()) {
+            double meters =
+                    known.start().get().getTranslation().getDistance(known.seen().get().getTranslation());
+            // Written so that a distance that is not a real number is too far.
+            if (!(meters <= MAX_FROM_START_METERS)) {
+                return new StartLight(
+                        Color.RED, String.format(Locale.ROOT, "%.1f M FROM START", meters));
+            }
+        }
+        return new StartLight(Color.GREEN, "READY");
+    }
+
+    private static boolean atOtherEnd(Pose2d seen, Alliance alliance) {
+        // Our own half is the half with our drivers' wall.
+        Pose2d mirrored = AllianceFlipUtil.apply(seen, true);
+        double fromBlueWall =
+                FieldFrame.CURRENT.awayFromDrivers(Alliance.BLUE).getCos() * (seen.getX() - mirrored.getX());
+        return alliance == Alliance.BLUE ? fromBlueWall > 0.0 : fromBlueWall < 0.0;
+    }
+}

@@ -73,9 +73,12 @@ final class AgreedHeading {
         return moments;
     }
 
-    /** Whether anything was seen in the window. */
-    boolean isEmpty() {
-        return samples.isEmpty();
+    /** Whether each solve in the window is at most this far from the given correction. */
+    boolean allWithin(double correctionRad, double limitRad) {
+        // Written so that a solve that is not a real number is not.
+        return samples.stream()
+                .allMatch(
+                        sample -> Math.abs(MathUtil.angleModulus(sample.errorRad() - correctionRad)) <= limitRad);
     }
 
     /** How far to turn the robot's heading, radians. Empty while the solves are too few or disagree. */
