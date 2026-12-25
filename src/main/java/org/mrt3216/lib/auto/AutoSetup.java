@@ -16,6 +16,8 @@ import org.mrt3216.lib.drive.SwerveDrive;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command2.FunctionalCommand;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.geometry.Pose2d;
 
 /** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
@@ -26,6 +28,9 @@ public final class AutoSetup {
      * Configures PathPlanner's AutoBuilder, the logged pathfinder, path logging, and schedules the
      * warmup commands so the first auto does not stall on class loading. Call once, after the drive
      * is built and before any {@code NamedCommands} are used.
+     *
+     * <p>The pathfinding warmup runs only while the robot is disabled (see {@link
+     * #pathfindingWarmup}), so after a restart in a match the first path may take longer to begin.
      */
     public static void configurePathPlanner(SwerveDrive drive) {
         SwerveConfig config = drive.getConfig();
@@ -46,7 +51,31 @@ public final class AutoSetup {
                 targetPose -> Logger.recordOutput("Odometry/TrajectorySetpoint", targetPose));
 
         CommandScheduler.getInstance()
-                .schedule(FollowPathCommand.warmupCommand(), PathfindingCommand.warmupCommand());
+                .schedule(FollowPathCommand.warmupCommand(), pathfindingWarmup());
+    }
+
+    /**
+     * PathPlanner's pathfinding warmup, ended as soon as the robot is enabled. There is one pathfinder
+     * for all commands, and it hands each path to whoever asks first. The warmup asks for about 5
+     * seconds, so after a code restart in a match it would take the path meant for the driver's or the
+     * auto's command, which then never drives and never ends.
+     *
+     * <p>It checks before it asks. {@code onlyWhile} would check only after the warmup had run once
+     * more, in the very loop in which the first real path can be ready.
+     */
+    private static Command pathfindingWarmup() {
+        Command warmup = PathfindingCommand.warmupCommand();
+        return new FunctionalCommand(
+                        warmup::initialize,
+                        () -> {
+                            if (RobotState.isDisabled()) {
+                                warmup.execute();
+                            }
+                        },
+                        warmup::end,
+                        () -> !RobotState.isDisabled() || warmup.isFinished())
+                .ignoringDisable(true)
+                .withName("PathfindingWarmup");
     }
 
     /**

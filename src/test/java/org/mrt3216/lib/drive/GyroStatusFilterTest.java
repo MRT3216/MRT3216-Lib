@@ -22,6 +22,7 @@ class GyroStatusFilterTest {
     private final GyroIOInputs inputs = new GyroIOInputs();
     private final Queue<Double> timestamps = new ArrayDeque<>();
     private final Queue<Double> yawDegrees = new ArrayDeque<>();
+    private final Queue<Double> frameTimes = new ArrayDeque<>();
 
     @AfterEach
     void restoreClock() {
@@ -37,7 +38,10 @@ class GyroStatusFilterTest {
         clock.nowSecs = 100.0 + secs;
         timestamps.addAll(List.of(1.0, 2.0));
         yawDegrees.addAll(List.of(10.0, 20.0));
-        filter.update(inputs, allOk, yawOk, yawVelocityOk, timestamps, yawDegrees);
+        frameTimes.addAll(List.of(secs - 0.01, secs - 0.005));
+        filter.update(
+                inputs, allOk, yawOk, yawVelocityOk, timestamps, yawDegrees, frameTimes, secs - 0.005);
+        assertTrue(frameTimes.isEmpty());
         assertTrue(timestamps.isEmpty());
         assertTrue(yawDegrees.isEmpty());
     }
@@ -77,6 +81,50 @@ class GyroStatusFilterTest {
         assertTrue(inputs.connected);
         assertEquals(0, inputs.odometryYawTimestamps.length);
         assertEquals(0, inputs.odometryYawPositions.length);
+    }
+
+    /** Told by the frame each sample came from, whichever loop it is read in. */
+    @Test
+    void samplesFromBeforeADropoutOrARebootAreNotNew() {
+        loop(0.0, true, true);
+        assertArrayEquals(new boolean[] {true, true}, inputs.odometryYawIsNew);
+
+        loop(0.1, false, false); // the newest frame: 0.095
+        assertEquals(0, inputs.odometryYawIsNew.length);
+        frames(0.095, 0.095, 0.12);
+        assertArrayEquals(new boolean[] {false, false, true}, inputs.odometryYawIsNew);
+        frames(0.095, 0.12, 0.14);
+        assertArrayEquals(new boolean[] {false, true, true}, inputs.odometryYawIsNew);
+
+        inputs.resetOccurred = true;
+        frames(0.14, 0.15, 0.16);
+        assertArrayEquals(new boolean[] {false, false, false}, inputs.odometryYawIsNew);
+        inputs.resetOccurred = false;
+        frames(0.15, 0.16, 0.161);
+        assertArrayEquals(new boolean[] {false, false, true}, inputs.odometryYawIsNew);
+    }
+
+    /** Phoenix gives the last frame's time for as long as the Pigeon is silent; this does not rely on it. */
+    @Test
+    void aFrameTimeThatGoesBackDoesNotMakeOldSamplesNew() {
+        loop(0.1, true, true); // the newest frame: 0.095
+        for (double failedRead : new double[] {0.095, 0.0}) {
+            filter.update(
+                    inputs, false, false, false, timestamps, yawDegrees, frameTimes, failedRead);
+        }
+        frames(0.09, 0.095, 0.3);
+        assertArrayEquals(new boolean[] {false, false, true}, inputs.odometryYawIsNew);
+    }
+
+    /** A good loop with one sample of each frame. */
+    private void frames(double... times) {
+        for (double time : times) {
+            timestamps.add(time);
+            yawDegrees.add(1.0);
+            frameTimes.add(time);
+        }
+        filter.update(
+                inputs, true, true, true, timestamps, yawDegrees, frameTimes, times[times.length - 1]);
     }
 
     @Test

@@ -17,16 +17,22 @@ final class GyroStatusFilter {
     private final Debouncer connectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
 
+    /** A yaw frame up to this one is from before the last dropout or reboot, seconds. */
+    private double oldUntilFrameSecs = Double.NEGATIVE_INFINITY;
+
     /**
      * Fills {@code connected}, {@code connectedRaw}, {@code yawVelocityValid} and the odometry yaw
-     * samples, and empties both queues.
+     * samples, and empties the queues.
      *
-     * @param inputs the inputs to fill
+     * @param inputs the inputs to fill, with this loop's {@code resetOccurred} already set
      * @param allOk whether every connection signal (yaw and yaw velocity) refreshed this loop
      * @param yawOk whether the yaw signal itself is still arriving
      * @param yawVelocityOk whether the yaw velocity signal itself is still arriving
      * @param timestamps queued sample times, seconds
      * @param yawDegrees queued yaw samples, degrees
+     * @param frameTimes for each of those samples, when its yaw frame arrived, seconds
+     * @param newestFrameTime when the newest yaw frame arrived, on the same clock, read after the
+     *     reboot report
      */
     void update(
             GyroIOInputs inputs,
@@ -34,7 +40,9 @@ final class GyroStatusFilter {
             boolean yawOk,
             boolean yawVelocityOk,
             Queue<Double> timestamps,
-            Queue<Double> yawDegrees) {
+            Queue<Double> yawDegrees,
+            Queue<Double> frameTimes,
+            double newestFrameTime) {
         inputs.connected = connectedDebounce.calculate(allOk);
         inputs.connectedRaw = allOk;
         // Not debounced: vision rejects frames taken in a fast turn, so it must not see an old low
@@ -46,6 +54,13 @@ final class GyroStatusFilter {
         if (!yawOk) {
             timestamps.clear();
             yawDegrees.clear();
+            frameTimes.clear();
+        }
+        // The thread can read a yaw and queue it only after this loop, or several times before the next
+        // frame. So whether a sample is from before is told by its frame, not by the loop it comes in.
+        if (!yawOk || inputs.resetOccurred) {
+            // Never back: a read that fails must not make old samples new.
+            oldUntilFrameSecs = Math.max(oldUntilFrameSecs, newestFrameTime);
         }
         inputs.odometryYawTimestamps =
                 timestamps.stream().mapToDouble((Double value) -> value).toArray();
@@ -53,6 +68,10 @@ final class GyroStatusFilter {
                 yawDegrees.stream()
                         .map((Double value) -> Rotation2d.fromDegrees(value))
                         .toArray(Rotation2d[]::new);
+        inputs.odometryYawIsNew = new boolean[frameTimes.size()];
+        for (int i = 0; i < inputs.odometryYawIsNew.length; i++) {
+            inputs.odometryYawIsNew[i] = frameTimes.remove() > oldUntilFrameSecs;
+        }
         timestamps.clear();
         yawDegrees.clear();
     }

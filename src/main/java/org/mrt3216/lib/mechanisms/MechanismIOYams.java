@@ -11,17 +11,25 @@ import static org.wpilib.units.Units.Volts;
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.controls.ControlRequest;
 import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.CANdi;
 import com.ctre.phoenix6.hardware.TalonFX;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoublePredicate;
 import java.util.function.DoubleSupplier;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.wpilib.framework.RobotBase;
+import org.wpilib.math.system.DCMotor;
 import org.wpilib.system.Timer;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
+import org.wpilib.util.Alert;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
 import yams.core.motorcontrollers.remote.TalonFXWrapper;
@@ -32,10 +40,30 @@ import yams.core.motorcontrollers.remote.TalonFXWrapper;
  * <p>The same class runs on the real robot and in simulation: YAMS simulates the motor and the
  * mechanism physics itself ({@code simIterate}). Each mechanism's {@code ...IOTalonFX} class only
  * builds the YAMS objects and passes the mechanism here.
+ *
+ * <p>A TalonFX that is set up to use Phoenix Pro but has no license raises an alert from here, not from
+ * the subsystem, so every robot's mechanisms have it. The logged inputs say the same.
  */
 public class MechanismIOYams implements MechanismIO {
+    /** YAMS turns FOC off for these, one to four on a gearbox, and on for every other motor. */
+    private static final List<DCMotor> MOTORS_WITHOUT_FOC =
+            IntStream.rangeClosed(1, 4)
+                    .boxed()
+                    .flatMap(
+                            count ->
+                                    Stream.of(
+                                            DCMotor.getKrakenX60(count),
+                                            DCMotor.getKrakenX44(count),
+                                            DCMotor.getFalcon500(count)))
+                    .toList();
+
+    /** One per motor: an alert name can be used once per program, and tests build several of these. */
+    private static final Map<String, Alert> LICENSE_ALERTS = new HashMap<>();
+
     private final SmartMechanism mechanism;
     private final SmartMotorController motor;
+    private final Optional<TalonFX> talon;
+    private final Optional<ProLicense> license;
     private final BooleanSupplier connected;
     private final BooleanSupplier resetOccurred;
     private final DoublePredicate writePosition;
@@ -141,6 +169,8 @@ public class MechanismIOYams implements MechanismIO {
             Optional<ExternalPosition> externalPosition) {
         this.mechanism = mechanism;
         this.motor = mechanism.getMotorController();
+        this.talon = talonFX(mechanism);
+        this.license = talon.map(ProLicense::new);
         this.connected = connected;
         this.resetOccurred = resetOccurred;
         this.writePosition = writePosition;
@@ -333,8 +363,55 @@ public class MechanismIOYams implements MechanismIO {
                 : Optional.empty();
     }
 
+    /** The alert for one motor. Two buses can have a motor with the same CAN ID. */
+    static Alert licenseAlert(TalonFX motor) {
+        String bus = motor.getNetwork().getName();
+        String name = "CAN " + motor.getDeviceID() + (bus.isEmpty() ? "" : " on " + bus);
+        return LICENSE_ALERTS.computeIfAbsent(
+                name,
+                key ->
+                        new Alert(
+                                "PhoenixPro/" + key,
+                                "Motor "
+                                        + key
+                                        + " has no Phoenix Pro license, but is set up to use it. It is weaker"
+                                        + " without FOC, or does not run in torque-current control.",
+                                Alert.Level.MEDIUM));
+    }
+
+    /**
+     * Whether YAMS set this TalonFX up to use Phoenix Pro: with FOC, or with a CANcoder or CANdi, which
+     * YAMS always fuses with the motor's own sensor.
+     */
+    static boolean usesPro(SmartMotorController motor) {
+        var config = motor.getConfig();
+        Object encoder = config.getExternalEncoder().orElse(null);
+        boolean fused =
+                config.getUseExternalFeedback() && (encoder instanceof CANcoder || encoder instanceof CANdi);
+        boolean foc = MOTORS_WITHOUT_FOC.stream().noneMatch(plain -> isSame(plain, motor.getDCMotor()));
+        return foc || fused || config.getVendorControlRequest().filter(MechanismIOYams::asksForFoc).isPresent();
+    }
+
+    /** A robot can give YAMS its own Phoenix request, with FOC whatever the motor is. */
+    private static boolean asksForFoc(Object vendorRequest) {
+        return vendorRequest instanceof ControlRequest request
+                && (request.getName().endsWith("TorqueCurrentFOC")
+                        || Boolean.parseBoolean(request.getControlInfo().get("EnableFOC")));
+    }
+
+    /** As YAMS compares them: a DCMotor has no equals. */
+    private static boolean isSame(DCMotor a, DCMotor b) {
+        return a.stallTorque == b.stallTorque
+                && a.stallCurrent == b.stallCurrent
+                && a.freeCurrent == b.freeCurrent
+                && a.freeSpeed == b.freeSpeed
+                && a.nominalVoltage == b.nominalVoltage;
+    }
+
     @Override
     public void updateInputs(MotorInputs inputs) {
+        inputs.proLicenseMissing = license.map(ProLicense::isMissing).orElse(false) && usesPro(motor);
+        talon.ifPresent(device -> licenseAlert(device).set(inputs.proLicenseMissing));
         boolean reset = resetOccurred.getAsBoolean() && resetBaselineTaken;
         resetBaselineTaken = true;
         if (reset) {
