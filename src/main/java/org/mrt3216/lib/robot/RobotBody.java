@@ -17,10 +17,14 @@ public interface RobotBody {
      * the alliance changes. That stops only this command: one that it schedules by itself goes on.
      *
      * <p>Only {@link MrtRobot} starts it. One that something else started before auto is cancelled and
-     * started again. From the start of auto until teleop the scheduler refuses it from anyone else, for
-     * which it gets one more requirement. That is about this object: another one that does the same is not
-     * recognized, so don't schedule those yourself. Code that cancels the running auto and schedules it again at
-     * once makes it begin a second time, which can set the position, but it stops before it does more.
+     * started again. From the start of auto until teleop the scheduler refuses it from anyone else, except as
+     * below, for which it gets one more requirement. That is about this object: another one that does the same is
+     * not recognized, so don't schedule those yourself.
+     *
+     * <p>Known limit: robot code must not start, restart or cancel the auto itself. When it cancels the running
+     * auto, or everything, and schedules the auto again, that begins a second time, which can set the
+     * position, and is stopped before it does more. The same goes for scheduling an auto whose {@code
+     * getRequirements()} answers with a fixed set or a copy; no command of WPILib or PathPlanner does.
      *
      * @return the auto command, or null for none
      */

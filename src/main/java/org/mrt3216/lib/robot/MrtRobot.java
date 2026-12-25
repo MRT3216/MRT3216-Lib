@@ -68,7 +68,8 @@ public abstract class MrtRobot extends LoggedRobot {
     private final Subsystem autoSlot = new Subsystem() {};
     /**
      * Holds {@link #autoSlot} from the start of auto until teleop, so that the scheduler refuses an auto that
-     * anything else asks for. It runs after the auto in each loop, so also in the loop in which that ends.
+     * anything else asks for; {@link RobotBody#getAutonomousCommand()} says when it can't. It runs after the auto
+     * in each loop, so also in the loop in which that ends.
      */
     private final Command autoBlocker =
             Commands.run(this::refuseEndedAuto, autoSlot)
@@ -379,7 +380,7 @@ public abstract class MrtRobot extends LoggedRobot {
                 auto.getRequirements().remove(autoSlot);
             }
         } catch (UnsupportedOperationException e) {
-            // A fixed set. The scheduler can't refuse such an auto; runAuto() still cancels it.
+            // A fixed set, so a known limit: the scheduler can't refuse such an auto. runAuto() still cancels it.
         }
     }
 

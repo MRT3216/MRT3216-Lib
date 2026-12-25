@@ -153,6 +153,29 @@ class AutoGuardTest {
         }
     }
 
+    /** A known limit: nothing said that there was a field, so it looks like practice. */
+    @Test
+    void aFieldThatIsLateAtBothEnablesIsNotRecognized() {
+        assertEquals(MAY_RUN, enable(false, "", RED, false));
+        now += 5.0;
+        assertEquals(MAY_RUN, enable(false, "", RED, false), "it starts over");
+        assertEquals(MAY_RUN, check(true, "Q12", RED));
+        assertEquals(Optional.of(AutoGuard.ALREADY_RAN), enable(false, "", RED, false), "but once");
+    }
+
+    /** Else someone who practices after a match, and tries again and again, would never get an auto. */
+    @Test
+    void anEnableInWhichAutoStoodStillDoesNotCountAsAnAuto() {
+        assertEquals(MAY_RUN, enable(true, "Q12", RED, false));
+        now += 20.0;
+        assertEquals(Optional.of(AutoGuard.ALREADY_RAN), enable(false, "", RED, false));
+        now += 9.9;
+        assertEquals(MAY_RUN, guard.check(loop(true, false, "", RED), false));
+        assertEquals(Optional.of(AutoGuard.ALREADY_RAN), enable(false, "", RED, false));
+        now += 0.2;
+        assertEquals(MAY_RUN, enable(false, "", RED, false));
+    }
+
     @Test
     void aRobotStandsStillUnlessItSaysOtherwise() {
         RobotBody body = () -> null;

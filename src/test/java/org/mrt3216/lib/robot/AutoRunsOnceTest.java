@@ -11,11 +11,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -121,6 +123,24 @@ class AutoRunsOnceTest {
                 field.disabled(1);
                 field.auto(5);
                 field.expect(1, false, AutoGuard.ALREADY_RAN);
+            }
+        },
+        /** A known limit: until the field is seen this looks like practice. */
+        CUT_OFF_BEFORE_THE_FIELD_IS_SEEN_AND_LATE_AGAIN {
+            @Override
+            void play(Field field) {
+                DriverStationSim.setFmsAttached(false);
+                DriverStationSim.setMatchNumber(0);
+                field.auto(5);
+                field.disabled(5);
+                field.auto(1);
+                field.expect(2, true, ""); // it starts over
+                DriverStationSim.setFmsAttached(true);
+                DriverStationSim.setMatchNumber(field.match);
+                field.auto(2);
+                field.disabled(2);
+                field.auto(2);
+                field.expect(2, false, AutoGuard.ALREADY_RAN); // but not once more
             }
         },
         REFUSED_BY_THE_SCHEDULER {
@@ -248,11 +268,12 @@ class AutoRunsOnceTest {
                 }
                 // With everything cancelled nothing refuses it, but it stops in the next loop.
                 field.auto(1);
+                int startsNow = field.robot.starts;
                 int stepsNow = field.robot.steps;
                 CommandScheduler.getInstance().cancelAll();
                 CommandScheduler.getInstance().schedule(auto);
                 field.auto(2);
-                field.expect(field.robot.starts, false, AutoGuard.ALREADY_RAN);
+                field.expect(startsNow + 1, false, AutoGuard.ALREADY_RAN); // a known limit: it begins
                 assertEquals(stepsNow, field.robot.steps, "not one step");
                 field.teleop(2);
                 CommandScheduler.getInstance().schedule(auto);
@@ -332,28 +353,42 @@ class AutoRunsOnceTest {
             @Override
             void play(Field field) {
                 field.robot.reuses = true;
-                int[] steps = {0};
-                Command auto =
-                        new Command() {
-                            @Override
-                            public void execute() {
-                                steps[0]++;
-                            }
+                Supplier<Set<Subsystem>> fixed = Set::of;
+                Supplier<Set<Subsystem>> copied = HashSet::new;
+                for (Supplier<Set<Subsystem>> requirements : List.of(fixed, copied)) {
+                    int[] starts = {0};
+                    int[] steps = {0};
+                    Command auto =
+                            new Command() {
+                                @Override
+                                public void initialize() {
+                                    starts[0]++;
+                                }
 
-                            @Override
-                            public Set<Subsystem> getRequirements() {
-                                return Set.of();
-                            }
-                        };
-                field.robot.kept = auto;
-                field.auto(5);
-                assertEquals(5, steps[0]);
-                field.disabled(1);
-                field.auto(2);
-                CommandScheduler.getInstance().schedule(auto);
-                field.auto(3);
-                field.expect(0, false, AutoGuard.ALREADY_RAN);
-                assertEquals(5, steps[0], "not one more step");
+                                @Override
+                                public void execute() {
+                                    steps[0]++;
+                                }
+
+                                @Override
+                                public Set<Subsystem> getRequirements() {
+                                    return requirements.get();
+                                }
+                            };
+                    field.robot.kept = auto;
+                    field.teleop(1);
+                    field.auto(5);
+                    assertEquals(5, steps[0]);
+                    field.disabled(1);
+                    field.auto(2);
+                    field.expect(0, false, AutoGuard.ALREADY_RAN);
+                    assertEquals(1, starts[0]);
+                    CommandScheduler.getInstance().schedule(auto);
+                    field.auto(3);
+                    field.expect(0, false, AutoGuard.ALREADY_RAN);
+                    assertEquals(2, starts[0], "a known limit: it begins");
+                    assertEquals(5, steps[0], "not one more step");
+                }
             }
         },
         FINISHED_AND_SCHEDULED_AGAIN {

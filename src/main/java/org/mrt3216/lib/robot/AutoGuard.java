@@ -22,7 +22,11 @@ import org.wpilib.driverstation.Alliance;
  * <p>Off a field an auto starts over every time, because someone is there to put the robot back. The Driver
  * Station can be late to say that the field is there, at the first enable or after a reconnect. So the field
  * counts from the start of an auto until {@link #FIELD_SECS} after it, and for as long after an auto on a
- * field a missing field does not count.
+ * field a missing field does not count. An enable in which auto stood still does not make that longer.
+ *
+ * <p>Known limit: an auto during which the field was never seen looks like practice. If the field is also
+ * late at the next enable, the auto starts over. Only an auto that waits for the field first could tell the
+ * two apart, and that would hold up every practice.
  *
  * <p>A new match is another match number, or any auto after teleop, as some fields send no number. The
  * numbers seen while the auto's command ran are its match; if there were none, the first one in the {@link

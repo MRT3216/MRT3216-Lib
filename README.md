@@ -84,11 +84,17 @@ When auto stands still, the alert and the log value `Robot/AutoHeld` say why. Th
   keeps its position and heading. A robot that wants otherwise overrides `repeatsAutoInMatch()` in its
   `RobotContainer`. Without the field, auto starts over each time. The Driver Station can be late to report
   the field, so it counts from the start of an auto until 30 seconds after it.
+  **Known limit:** if the Driver Station never reported the field during the first auto or while disabled after
+  it, and is late again at the next enable, that looks the same as practice and the auto starts over.
 - An auto ends when the robot is disabled, also one whose command may run while disabled.
 - Another match number, with the field connected, or teleop, allows the next auto. Only an auto that really started counts.
 - Auto does not start while the alliance is unknown, and stops if the alliance changes while it runs.
-- Only `MrtRobot` starts the command from `getAutonomousCommand()`: from the start of auto until teleop the
-  scheduler refuses it from anything else, and one that already runs when auto starts is started again.
+- Only `MrtRobot` starts the command from `getAutonomousCommand()`. One that already runs when auto starts is
+  started again. From the start of auto until teleop (or utility mode) the scheduler refuses it from other code.
+  **Known limit:** that does not work when other code cancels the running auto, or everything, and schedules the
+  auto again, or for a command class whose `getRequirements()` gives a fixed set or a copy (none in WPILib or
+  PathPlanner). The auto then begins again, which can set the position, and is stopped before it does more. So
+  don't start, restart or cancel the auto from other robot code.
 - Auto does not start when a running command that can't be interrupted holds a mechanism it needs.
 
 The sticks of the drive commands in `DriveCommands` do nothing during auto. `joystickDriveAtAngle` and
