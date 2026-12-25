@@ -22,6 +22,7 @@ import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
+import yams.core.motorcontrollers.remote.TalonFXWrapper;
 
 /**
  * {@link MechanismIO} backed by any YAMS mechanism (Arm, Elevator, FlyWheel, Pivot...).
@@ -56,7 +57,8 @@ public class MechanismIOYams implements MechanismIO {
      * {@link BenchMechanism#setHome} is never confirmed. Use the full constructor to supply them.
      *
      * <p>With an external CANcoder or CANdi the position is that sensor's, so it is new only while the
-     * sensor itself sends it.
+     * sensor itself sends it. A CANdi that still answers but whose own sensor is unplugged is not
+     * noticed here. With any other external encoder no position counts as new.
      *
      * @param mechanism the YAMS mechanism to drive; its motor controller is read for the logged inputs
      */
@@ -184,19 +186,32 @@ public class MechanismIOYams implements MechanismIO {
      */
     private static Optional<DoubleSupplier> externalEncoderTime(SmartMechanism mechanism) {
         var config = mechanism.getMotorController().getConfig();
-        if (!config.getUseExternalFeedback()) {
+        if (!config.getUseExternalFeedback() || config.getExternalEncoder().isEmpty()) {
             return Optional.empty();
         }
-        Object encoder = config.getExternalEncoder().orElse(null);
+        Optional<StatusSignal<Angle>> position =
+                externalPosition(mechanism.getMotorController(), config.getExternalEncoder().get());
+        return Optional.of(() -> timeOf(position));
+    }
+
+    /** NaN when it is not known which signal it is: that must not look new. */
+    static double timeOf(Optional<StatusSignal<Angle>> position) {
+        return position.map(MechanismIOYams::arrivalTime).orElse(Double.NaN);
+    }
+
+    /** A copy of the very signal that YAMS reads the external encoder's position from. */
+    static Optional<StatusSignal<Angle>> externalPosition(SmartMotorController motor, Object encoder) {
         if (encoder instanceof CANcoder cancoder) {
-            StatusSignal<Angle> position = cancoder.getPosition(false).clone();
-            return Optional.of(() -> arrivalTime(position));
+            return Optional.of(cancoder.getPosition(false).clone());
         }
-        if (encoder instanceof CANdi candi) {
-            // Which input is wired is the motor's setting. The CANdi sends both, so the newer one will do.
-            StatusSignal<Angle> first = candi.getPWM1Position(false).clone();
-            StatusSignal<Angle> second = candi.getPWM2Position(false).clone();
-            return Optional.of(() -> Math.max(arrivalTime(first), arrivalTime(second)));
+        if (encoder instanceof CANdi candi && motor instanceof TalonFXWrapper talon) {
+            // Only the input that is used: the other one must not vouch for it.
+            if (talon.useCANdiPWM1()) {
+                return Optional.of(candi.getPWM1Position(false).clone());
+            }
+            if (talon.useCANdiPWM2()) {
+                return Optional.of(candi.getPWM2Position(false).clone());
+            }
         }
         return Optional.empty();
     }

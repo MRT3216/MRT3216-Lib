@@ -11,9 +11,13 @@ import static org.wpilib.units.Units.RotationsPerSecond;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.hardware.CANcoder;
+import com.ctre.phoenix6.hardware.CANdi;
 import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import java.util.Arrays;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.command2.Command;
@@ -527,9 +531,15 @@ class MechanismIOYamsTest {
     }
 
     private static SmartMechanism mechanismWithEncoder(int canId, Object encoder, boolean used) {
+        return mechanismWithEncoder(canId, encoder, used, new TalonFXConfiguration());
+    }
+
+    private static SmartMechanism mechanismWithEncoder(
+            int canId, Object encoder, boolean used, TalonFXConfiguration talonConfig) {
         var config =
                 new SmartMotorControllerConfig(new SubsystemBase() {})
                         .withGearing(10.0)
+                        .withVendorConfig(talonConfig)
                         .withExternalEncoder(encoder)
                         .withUseExternalFeedbackEncoder(used);
         TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
@@ -563,6 +573,67 @@ class MechanismIOYamsTest {
             assertTrue(inputs.positionTimed);
             assertTrue(inputs.connected, "the motor itself still answers");
         }
+    }
+
+    /**
+     * A CANdi has two inputs. The one that is not used must not say how new the position is.
+     * Phoenix's simulated CANdi sends both in one message, so which one is timed is checked by name.
+     */
+    @Test
+    void aCANdiIsTimedByTheInputThePositionComesFrom() throws InterruptedException {
+        assertTrue(HAL.initialize());
+        for (int input : new int[] {1, 2}) {
+            int canId = 35 + input;
+            CANdi candi = new CANdi(canId, new CANBus(""));
+            var talonConfig = new TalonFXConfiguration();
+            talonConfig.Feedback.FeedbackSensorSource =
+                    input == 1
+                            ? FeedbackSensorSourceValue.FusedCANdiPWM1
+                            : FeedbackSensorSourceValue.FusedCANdiPWM2;
+            SmartMechanism mechanism = mechanismWithEncoder(canId, candi, true, talonConfig);
+            var timed = MechanismIOYams.externalPosition(mechanism.getMotorController(), candi);
+            assertEquals("PWM" + input + "Position", timed.orElseThrow().getName());
+
+            MechanismIOYams io = new MechanismIOYams(mechanism);
+            candi.getSimState().setPwm1Connected(true);
+            candi.getSimState().setPwm2Connected(true);
+            candi.getSimState().setPwm1Position(0.25);
+            candi.getSimState().setPwm2Position(0.125);
+            Thread.sleep(200);
+            MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+            io.updateInputs(inputs);
+            for (int i = 0; i < 3; i++) {
+                Thread.sleep(100);
+                io.updateInputs(inputs);
+                assertTrue(inputs.positionFresh, "input " + input + ", loop " + i);
+                assertEquals(input == 1 ? 0.25 : 0.125, inputs.positionRotations, 0.005);
+            }
+
+            SimulatedMotors.setRate(candi.getPWM1Position(), 0.0);
+            SimulatedMotors.setRate(candi.getPWM2Position(), 0.0);
+            Thread.sleep(200);
+            io.updateInputs(inputs); // what was still on its way
+            for (int i = 0; i < 3; i++) {
+                Thread.sleep(100);
+                io.updateInputs(inputs);
+                assertFalse(inputs.positionFresh, "input " + input + ", loop " + i);
+                assertTrue(inputs.positionTimed, "so the no-position alert can come on");
+            }
+        }
+    }
+
+    /** An encoder nobody can time must not borrow the motor's time. */
+    @Test
+    void anEncoderWithoutAKnownInputIsNotTimed() {
+        assertTrue(HAL.initialize());
+        SmartMechanism plain = mechanism(38);
+        CANdi candi = new CANdi(38, new CANBus(""));
+        assertTrue(
+                MechanismIOYams.externalPosition(plain.getMotorController(), candi).isEmpty(),
+                "no input is chosen");
+        assertTrue(
+                MechanismIOYams.externalPosition(plain.getMotorController(), new Object()).isEmpty());
+        assertTrue(Double.isNaN(MechanismIOYams.timeOf(Optional.empty())), "so it is never new");
     }
 
     /** A CANcoder that is there but not used for the position says nothing about how new that is. */
