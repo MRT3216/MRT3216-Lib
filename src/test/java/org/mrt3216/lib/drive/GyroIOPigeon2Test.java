@@ -70,6 +70,7 @@ class GyroIOPigeon2Test {
             awaitAnswer(pigeon);
             GyroIOPigeon2 io =
                     new GyroIOPigeon2(config(bus), pigeon, new PhoenixOdometryThread(), () -> reset[0]);
+            assertEquals(RATE_HZ, yawRateHz(pigeon), 1.0, "set at boot");
             GyroIOInputs inputs = new GyroIOInputs();
             setEnabled(false);
             forgetRates(pigeon);

@@ -115,6 +115,34 @@ class GyroHeadingTest {
         }
     }
 
+    /** The jump is taken back at once, also when the next samples come from the wheels. */
+    @Test
+    void aLateReportUndoesTheJumpWithoutWaitingForTheGyro() {
+        loop(90.0, 0.0);
+        gone(10.0);
+        loop(0.0, 0.0);
+        loop(0.0, 0.0);
+        assertHeading(0.0);
+        heading.startLoop(false, true);
+        heading.sample(null, Math.toRadians(3.0));
+        assertHeading(103.0);
+    }
+
+    /** A second reboot soon after is one of its own: the first jump is not taken back twice. */
+    @Test
+    void aSecondReportRightAfterALateOneDoesNotMoveIt() {
+        loop(90.0, 0.0);
+        gone(10.0);
+        loop(0.0, 0.0);
+        loop(0.0, 0.0);
+        loop(0.0, 0.0, true);
+        assertHeading(100.0);
+        loop(0.0, 0.0, true);
+        assertHeading(100.0);
+        loop(0.0, 0.0);
+        assertHeading(100.0);
+    }
+
     /** After half a second it is a new reboot: nothing is undone, and nothing jumps. */
     @Test
     void aRebootLongAfterAReturnIsItsOwn() {
