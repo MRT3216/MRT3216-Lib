@@ -552,6 +552,19 @@ class VisionRecoveryTest {
         assertEquals(0, headingTurns);
     }
 
+    /** Asked for in the middle of a match, the robot already enabled: that is no restart. */
+    @Test
+    void askingLateDoesNotLookLikeARestart() {
+        driverStation(true, false, false);
+        restarted("restart-asked-late", 90.0);
+        ticks(5, 0.0);
+        driverStation(true, true, false);
+        ticks(5, 0.0);
+        vision.correctHeadingAfterRestart();
+        ticks(100, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
     @Test
     void enabledAwayFromAFieldLeavesTheHeadingAlone() {
         driverStation(true, true, false);

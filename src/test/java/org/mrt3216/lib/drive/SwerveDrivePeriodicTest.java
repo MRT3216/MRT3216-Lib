@@ -16,6 +16,7 @@ import java.util.Queue;
 import java.util.Arrays;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogTable;
 import org.wpilib.simulation.AlertSim;
 import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.util.ImuMountCheck;
@@ -172,6 +173,21 @@ class SwerveDrivePeriodicTest {
         assertEquals(-70.0, drive.getRotation().getDegrees(), EPS, "and it stays");
         drive.setPose(Pose2d.ZERO);
         assertEquals(sets + 1, drive.headingSetCount());
+    }
+
+    /** A replay takes it from the log, whatever the Driver Station of that computer says. */
+    @Test
+    void whoSetTheHeadingIsLogged() {
+        for (boolean driver : new boolean[] {true, false}) {
+            HeadingSetInputs logged = new HeadingSetInputs();
+            logged.byDriver = driver;
+            LogTable table = new LogTable(0);
+            logged.toLog(table);
+            HeadingSetInputs replayed = new HeadingSetInputs();
+            replayed.byDriver = !driver;
+            replayed.fromLog(table);
+            assertEquals(driver, replayed.byDriver);
+        }
     }
 
     @Test

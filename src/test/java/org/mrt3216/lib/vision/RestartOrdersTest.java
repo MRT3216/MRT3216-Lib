@@ -64,15 +64,19 @@ class RestartOrdersTest {
             if (!restarted || driver || now - first.now() > 30.0) {
                 return false;
             }
-            double fresh = Double.NEGATIVE_INFINITY;
+            double fresh = first.now();
             for (Loop loop : loops) {
                 if (loop.setBy() != SetBy.NOBODY || loop.blocked()) {
-                    fresh = loop.now();
+                    fresh = Math.max(fresh, loop.now());
                 }
             }
             List<Double> taken = new ArrayList<>();
             for (Loop loop : loops.subList(contact, loops.size())) {
-                for (double picture : loop.pictures()) {
+                for (double stamp : loop.pictures()) {
+                    if (stamp > loop.now() + 0.02) {
+                        continue; // an error
+                    }
+                    double picture = Math.min(stamp, loop.now());
                     if (picture > fresh && now - picture <= 1.0) {
                         taken.add(picture);
                     }
@@ -97,6 +101,9 @@ class RestartOrdersTest {
         NO_VIEWS,
         /** The pictures of this phase arrive together in the next one that has views. */
         VIEWS_THAT_ARRIVE_LATE,
+        /** The camera's clock is ahead by less than it may, or by more. */
+        CLOCK_AHEAD,
+        CLOCK_FAR_AHEAD,
         DISABLED,
         STATION_LOST,
         BLOCKED,
@@ -125,7 +132,9 @@ class RestartOrdersTest {
             for (int order = 0; order < orders; order++) {
                 Player player = new Player(field, enabled);
                 if (stationLater) {
+                    // Enough views for a correction, all on their way until the first contact.
                     player.loop(false, setBy, false, true);
+                    player.playLate(14);
                     player.loop(true, SetBy.NOBODY, false, true);
                 } else {
                     player.loop(true, setBy, false, true);
@@ -156,10 +165,20 @@ class RestartOrdersTest {
         private final boolean field;
         private boolean enabled;
         private double now = 100.0;
+        /** When a picture says it was taken, against the loop in which it arrives. */
+        private double stampSecs = -0.01;
 
         Player(boolean field, boolean enabled) {
             this.field = field;
             this.enabled = enabled;
+        }
+
+        /** Loops without a station, whose pictures arrive later. */
+        void playLate(int loops) {
+            for (int i = 0; i < loops; i++) {
+                onTheirWay.add(now + TICK - 0.01);
+                loop(false, SetBy.NOBODY, false, false);
+            }
         }
 
         /** Returns whether the heading was corrected. */
@@ -179,6 +198,7 @@ class RestartOrdersTest {
                 if (phase == Phase.VIEWS_THAT_ARRIVE_LATE) {
                     onTheirWay.add(now + TICK - 0.01);
                 }
+                stampSecs = phase == Phase.CLOCK_AHEAD ? 0.015 : phase == Phase.CLOCK_FAR_AHEAD ? 0.03 : -0.01;
                 corrected |=
                         loop(
                                 phase != Phase.STATION_LOST,
@@ -193,7 +213,7 @@ class RestartOrdersTest {
             now += TICK;
             List<Double> pictures = new ArrayList<>();
             if (views) {
-                pictures.add(now - 0.01);
+                pictures.add(now + stampSecs);
                 pictures.addAll(onTheirWay);
                 onTheirWay.clear();
             }

@@ -21,7 +21,7 @@ import org.wpilib.math.util.MathUtil;
  * Several cameras seeing the same moment count once: a bad one is bad for all of them. It can come
  * until {@link #ALLOWED_SECS} after the restart, and never once the driver has set the heading. A
  * picture counts from when it was taken, however late it arrives: not when it is older than the
- * window, nor when something made the views start over since.
+ * window, nor when it was taken before the first contact or before the views last started over.
  *
  * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -36,6 +36,9 @@ final class RestartHeading {
     static final double SAME_MOMENT_SECS = 0.015;
     /** Farthest any solve may be from the middle one. */
     static final double MAX_SPREAD_RAD = Math.toRadians(2.0);
+
+    /** A camera clock may be ahead by this much; a picture from later than that is an error. */
+    static final double CLOCK_AHEAD_SECS = 0.02;
 
     enum State {
         /** No Driver Station yet. */
@@ -65,6 +68,7 @@ final class RestartHeading {
         if (state == State.BOOTING && dsAttached) {
             state = fmsAttached && enabled ? State.WATCHING : State.DONE;
             restartSecs = now;
+            startedOverSecs = now;
         }
         if (state == State.WATCHING && now - restartSecs > ALLOWED_SECS) {
             state = State.DONE;
@@ -92,8 +96,12 @@ final class RestartHeading {
 
     /** Takes the robot yaw from one solve of two or more tags, and the robot's heading back then. */
     void addSample(double timestamp, double visionYawRad, double robotYawRad) {
-        if (state == State.WATCHING && inWindow(timestamp) && timestamp > startedOverSecs) {
-            samples.add(new Sample(timestamp, MathUtil.angleModulus(visionYawRad - robotYawRad)));
+        double taken = Math.min(timestamp, now); // what is here was taken, whatever the camera's clock says
+        if (state == State.WATCHING
+                && inWindow(taken)
+                && taken > startedOverSecs
+                && timestamp - now <= CLOCK_AHEAD_SECS) {
+            samples.add(new Sample(taken, MathUtil.angleModulus(visionYawRad - robotYawRad)));
         }
     }
 

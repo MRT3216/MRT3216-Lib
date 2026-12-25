@@ -33,6 +33,13 @@ class RestartHeadingTest {
         }
     }
 
+    /** One solve, 0.5 rad off, in the loop in which it was taken. */
+    private void solveAt(double time) {
+        now = time;
+        restart.update(now, true, true, true);
+        restart.addSample(now, 0.5, 0.0);
+    }
+
     private void assertNone(String why) {
         assertTrue(restart.correction().isEmpty(), why);
     }
@@ -94,6 +101,14 @@ class RestartHeadingTest {
             restart.update(now, false, false, false);
             restart.addSample(now, 1.0, 0.0);
         }
+        // The same moments once more, with others, all late: they arrive in the loop of the first contact.
+        double contact = now + TICK;
+        loop();
+        for (int i = 0; i <= 15; i++) {
+            restart.addSample(contact - 0.05 * i, 1.0, 0.0);
+        }
+        restart.addSample(contact + 0.01, 1.0, 0.0); // from a clock that is ahead
+        assertNone("all taken before");
         solves(9, 30.0);
         assertNone("only nine since");
         solves(3, 30.0);
@@ -115,10 +130,10 @@ class RestartHeadingTest {
         loop();
         double start = now;
         for (int i = 0; i < 9; i++) {
-            restart.addSample(start + 0.07 * i, 0.5, 0.0);
+            solveAt(start + 0.01 + 0.07 * i);
             assertNone("solve " + i);
         }
-        restart.addSample(start + 0.65, 0.5, 0.0);
+        solveAt(start + 0.66);
         assertTurns(Math.toDegrees(0.5));
     }
 
@@ -130,8 +145,8 @@ class RestartHeadingTest {
             loop();
             double start = now;
             for (int moment = 0; moment < 5; moment++) {
-                restart.addSample(start + 0.13 * moment, 0.5, 0.0);
-                restart.addSample(start + 0.13 * moment + apart, 0.5, 0.0);
+                solveAt(start + 0.01 + 0.13 * moment);
+                solveAt(start + 0.01 + 0.13 * moment + apart);
             }
             assertEquals(apart > 0.015, restart.correction().isPresent(), apart + " s apart");
         }
@@ -141,11 +156,12 @@ class RestartHeadingTest {
     @Test
     void itTakesHalfASecond() {
         loop();
+        double first = now + 0.01;
         for (int i = 0; i < 20; i++) {
-            restart.addSample(now + 0.49 * i / 19, 0.5, 0.0);
+            solveAt(first + 0.49 * i / 19);
         }
         assertNone("0.49 s");
-        restart.addSample(now + 0.51, 0.5, 0.0);
+        solveAt(first + 0.51);
         assertTurns(Math.toDegrees(0.5));
     }
 
@@ -154,10 +170,10 @@ class RestartHeadingTest {
         for (double age : new double[] {0.99, 1.01}) {
             restart = new RestartHeading();
             loop();
-            double start = now;
-            restart.addSample(start, 0.5, 0.0);
+            double start = now + 0.01;
+            solveAt(start);
             for (int i = 0; i < 9; i++) {
-                restart.addSample(start + 0.2 + 0.08 * i, 0.5, 0.0);
+                solveAt(start + 0.2 + 0.08 * i);
             }
             restart.update(start + age, true, true, true);
             assertEquals(age < 1.0, restart.correction().isPresent(), "the tenth is " + age + " s old");
@@ -236,6 +252,9 @@ class RestartHeadingTest {
     void aPictureCountsByItsAgeWhenItArrives() {
         for (double age : new double[] {0.99, 1.01}) {
             restart = new RestartHeading();
+            for (int i = 0; i < 15; i++) {
+                loop();
+            }
             solves(9, 30.0); // over 0.4 s
             restart.addSample(now - age, Math.toRadians(30.0), 0.0);
             assertEquals(age < 1.0, restart.correction().isPresent(), age + " s old");
@@ -256,6 +275,26 @@ class RestartHeadingTest {
         assertNone("taken before");
         restart.addSample(fresh + 0.001, Math.toRadians(30.0), 0.0);
         assertTurns(30.0);
+    }
+
+    /** A camera clock that is ahead makes nothing count sooner, and one that is far ahead is wrong. */
+    @Test
+    void aPictureIsNeverFromLaterThanNow() {
+        for (double ahead : new double[] {0.019, 0.021}) {
+            restart = new RestartHeading();
+            loop();
+            double start = now;
+            for (int i = 0; i <= 10; i++) {
+                now = start + 0.01 + 0.049 * i; // over 0.49 s
+                restart.update(now, true, true, true);
+                restart.addSample(now + (i == 10 ? ahead : 0.0), 0.5, 0.0);
+            }
+            assertNone("0.49 s, whatever the camera says");
+            now += 0.02;
+            restart.update(now, true, true, true);
+            restart.addSample(now + ahead, 0.5, 0.0);
+            assertEquals(ahead < 0.02, restart.correction().isPresent(), ahead + " s ahead");
+        }
     }
 
     @Test

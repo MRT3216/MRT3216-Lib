@@ -340,7 +340,7 @@ public class Vision extends SubsystemBase {
 
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
-        headingControl.ifPresent(control -> updateRestart(now, control));
+        updateRestart(now);
         boolean headingTrusted = now - lastHeadingAgreement <= HEADING_TRUST_SECS;
         List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
@@ -496,13 +496,18 @@ public class Vision extends SubsystemBase {
     }
 
     /** Before this loop's frames: whether they may still be used to correct the heading. */
-    private void updateRestart(double now, VisionConsumer.HeadingControl control) {
+    private void updateRestart(double now) {
         restartInputs.dsAttached = RobotState.isDSAttached();
         restartInputs.fmsAttached = RobotState.isFMSAttached();
         restartInputs.enabled = RobotState.isEnabled();
         Logger.processInputs("Vision/RestartHeading/Inputs", restartInputs);
         restartHeading.update(
                 now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled);
+        // The first contact is noted also when the robot has not asked: it is then not taken for a later one.
+        headingControl.ifPresent(this::checkHeadingControl);
+    }
+
+    private void checkHeadingControl(VisionConsumer.HeadingControl control) {
         if (control.headingSetByDriverCount() != headingSetByDriverCount) {
             restartHeading.driverSetHeading();
         }

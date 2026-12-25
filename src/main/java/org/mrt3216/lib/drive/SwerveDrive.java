@@ -118,6 +118,7 @@ public class SwerveDrive extends SubsystemBase
     private final SwerveDriveKinematics kinematics;
     private int headingSetCount = 0;
     private int headingSetByDriverCount = 0;
+    private final HeadingSetInputs headingSet = new HeadingSetInputs();
     private final GyroHeading gyroHeading = new GyroHeading();
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
     private boolean yawFromWheelsThisLoop = false;
@@ -633,7 +634,9 @@ public class SwerveDrive extends SubsystemBase
      */
     public void setPose(Pose2d pose) {
         headingSetCount++;
-        if (RobotState.isDSAttached() && !RobotState.isAutonomousEnabled()) {
+        headingSet.byDriver = RobotState.isDSAttached() && !RobotState.isAutonomousEnabled();
+        Logger.processInputs("Drive/HeadingSet", headingSet); // so that a replay decides the same
+        if (headingSet.byDriver) {
             headingSetByDriverCount++;
         }
         resetEstimate(pose);
