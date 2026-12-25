@@ -81,7 +81,6 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final Queue<Double> timestampQueue;
     private final Queue<PhoenixOdometryThread.Arrival> odometryArrivalQueue;
     private final Queue<Boolean> odometryDriveIsNewQueue;
-    private final Queue<Boolean> odometryTurnIsNewQueue;
 
     // Inputs from drive motor
     private final StatusSignal<Angle> drivePosition;
@@ -243,7 +242,6 @@ public class ModuleIOTalonFX implements ModuleIO {
         odometryArrivalQueue =
                 odometryThread.makeArrivalQueue(odometryDrivePosition, odometryTurnPosition);
         odometryDriveIsNewQueue = odometryThread.makeIsNewQueue(odometryDrivePosition);
-        odometryTurnIsNewQueue = odometryThread.makeIsNewQueue(odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
@@ -381,7 +379,6 @@ public class ModuleIOTalonFX implements ModuleIO {
             inputs.odometryLate[i] = arrival == PhoenixOdometryThread.Arrival.LATE;
         }
         inputs.odometryDriveIsNew = takeAll(odometryDriveIsNewQueue);
-        inputs.odometryTurnIsNew = takeAll(odometryTurnIsNewQueue);
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();

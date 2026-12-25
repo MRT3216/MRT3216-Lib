@@ -245,11 +245,6 @@ public class Module {
         return sample >= inputs.odometryDriveIsNew.length || inputs.odometryDriveIsNew[sample];
     }
 
-    /** The same for the turn motor. */
-    boolean isOdometryTurnNew(int sample) {
-        return sample >= inputs.odometryTurnIsNew.length || inputs.odometryTurnIsNew[sample];
-    }
-
     /** Timestamps of the odometry samples received this cycle. */
     public double[] getOdometryTimestamps() {
         return inputs.odometryTimestamps;
