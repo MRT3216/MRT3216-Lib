@@ -645,9 +645,8 @@ class AutoFromHereTest {
         place(offStart(0.0, 1.5, 0.0));
         uncover(true);
         loops(150);
-        drive.runVelocity(new ChassisVelocities(1.0, 0.0, 0.0));
-        loops(1);
         enableAuto();
+        drive.runVelocity(new ChassisVelocities(1.0, 0.0, 0.0));
         loops(3);
         Pose2d there = truth();
         loops(50);
@@ -666,6 +665,24 @@ class AutoFromHereTest {
         loops(200);
         assertEquals(HeadingSource.CAMERAS, drive.headingSource());
         assertNear(truth(), drive.getPose(), 0.15, "right before teleop");
+    }
+
+    /** The driver's button is no guess. */
+    @Test
+    void afterTheDriversButtonTheCamerasDoNotTurnIt() {
+        drive.setPose(START); // disabled, so it counts as the driver's
+        loops(5);
+        assertEquals(HeadingSource.DRIVER, drive.headingSource());
+        place(offStart(0.0, 0.0, 45.0));
+        loops(100); // the gyro follows
+        enableAuto();
+        loops(5);
+        disable();
+        double before = drive.getRotation().getDegrees();
+        uncover(true);
+        loops(200);
+        assertEquals(before, drive.getRotation().getDegrees(), 1.0);
+        assertEquals("CHECK HEADING", startPosition.light().message());
     }
 
     @Test
