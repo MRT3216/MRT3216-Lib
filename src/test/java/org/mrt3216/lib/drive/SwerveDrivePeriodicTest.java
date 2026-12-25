@@ -393,6 +393,78 @@ class SwerveDrivePeriodicTest {
         drive.setPose(Pose2d.ZERO);
     }
 
+    /**
+     * Facing 90 degrees and driving at 1 m/s, so any wrong heading, even for one loop, also shows in
+     * the position. The gyro drops out for three loops each time.
+     */
+    @Test
+    void aGyroRebootWhileDrivingMovesNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(3, null);
+        driveLoops(20, 0.0); // it rebooted, and nobody has said so yet
+        reportReboot(0.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(69);
+    }
+
+    @Test
+    void aSeparateRebootSoonAfterADropoutMovesNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(3, null);
+        driveLoops(10, 95.0); // the gap healed; the gyro knows better, but is not trusted yet
+        reportReboot(95.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(59);
+    }
+
+    @Test
+    void twoDropoutsAndALateReportMoveNeitherHeadingNorPosition() {
+        startFacing90();
+        driveLoops(5, 90.0);
+        driveLoops(3, null);
+        driveLoops(8, 0.0);
+        driveLoops(3, null);
+        driveLoops(20, 0.0);
+        reportReboot(0.0);
+        driveLoops(40, 0.0);
+        assertDrovePerfectly(80);
+    }
+
+    private void startFacing90() {
+        flush();
+        gyroLoops(90.0, 1);
+        drive.setPose(new Pose2d(0.0, 0.0, Rotation2d.fromDegrees(90.0)));
+    }
+
+    /** Straight ahead, 2 cm per loop, checked in every loop; no yaw: the gyro does not answer. */
+    private void driveLoops(int loops, Double yawDegrees) {
+        for (int i = 0; i < loops; i++) {
+            for (FakeModuleIO m : modules) {
+                m.drive(base, 0.02, clock, clock + 0.01, Rotation2d.ZERO);
+            }
+            gyro.connected = yawDegrees != null;
+            Rotation2d yaw = Rotation2d.fromDegrees(yawDegrees != null ? yawDegrees : 0.0);
+            gyro.yawPositions = yawDegrees != null ? new Rotation2d[] {yaw, yaw} : new Rotation2d[] {};
+            drive.periodic();
+            base += 0.02;
+            clock += 0.02;
+            assertEquals(90.0, drive.getRotation().getDegrees(), EPS, "loop " + i);
+            assertEquals(0.0, drive.getPose().getX(), EPS, "loop " + i);
+        }
+    }
+
+    private void reportReboot(double yawDegrees) {
+        gyro.resetOccurred = true;
+        driveLoops(1, yawDegrees);
+        gyro.resetOccurred = false;
+    }
+
+    private void assertDrovePerfectly(int loops) {
+        assertEquals(loops * 0.02, drive.getPose().getY(), 1e-6);
+    }
+
     /** Loops at rest with the gyro reading {@code yawDegrees}. */
     private void gyroLoops(double yawDegrees, int loops) {
         for (int i = 0; i < loops; i++) {
