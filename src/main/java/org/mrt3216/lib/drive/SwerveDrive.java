@@ -130,6 +130,8 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
     private ChassisVelocities commandedRobotVelocities = null;
     /** Sim only (null on a real robot): where the simulated robot really is. */
     private final SimTruePose simTruePose;
+    /** Whether {@link #setSimTruePose} was called: then only that call moves the simulated robot. */
+    private boolean simPlaced = false;
 
     /** Builds a drive that does not log CAN bus status. */
     public SwerveDrive(
@@ -242,15 +244,17 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         double now = Timer.getTimestamp();
         double dt = now - lastImuCheckTime;
         lastImuCheckTime = now;
-        if (!gyroInputs.connected
+        Optional<ChassisVelocities> measured = measuredVelocities();
+        if (measured.isEmpty()
+                || !gyroInputs.connected
                 || !gyroInputs.yawVelocityValid
                 || !gyroInputs.diagnosticsConnected
                 || Double.isNaN(dt)) {
-            // Old or default yaw rate, pitch, roll and acceleration must not count as evidence.
+            // Old or default wheel speeds, yaw rate, pitch, roll and acceleration are no evidence.
             imuMountCheck.skipLoop();
             return;
         }
-        ChassisVelocities wheels = getChassisVelocities();
+        ChassisVelocities wheels = measured.get();
         imuMountCheck.update(
                 dt,
                 wheels.vx,
@@ -501,7 +505,7 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return !(speed < SYSID_MAX_SPEED_MPS && traveled + stopping < sysIdRoomMeters);
     }
 
-    /** Measured module velocities (angle and wheel speed). */
+    /** Module velocities (angle and wheel speed), as each last reported them. */
     public SwerveModuleVelocity[] getModuleVelocities() {
         SwerveModuleVelocity[] velocities = new SwerveModuleVelocity[4];
         for (int i = 0; i < 4; i++) {
@@ -519,9 +523,23 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return positions;
     }
 
-    /** Measured robot-relative chassis velocities. */
+    /**
+     * Measured robot-relative chassis velocities. A module that does not answer is left out, as in the
+     * pose. Zero if fewer than two answer: the pose holds then too.
+     */
     public ChassisVelocities getChassisVelocities() {
-        return kinematics.toChassisVelocities(getModuleVelocities());
+        return measuredVelocities().orElseGet(ChassisVelocities::new);
+    }
+
+    private Optional<ChassisVelocities> measuredVelocities() {
+        SwerveModuleVelocity[] measured = getModuleVelocities();
+        for (int i = 0; i < measured.length; i++) {
+            if (!modules[i].isVelocityValid()) {
+                measured[i] = null;
+            }
+        }
+        return OdometryGuard.velocities(moduleTranslations, measured)
+                .map(kinematics::toChassisVelocities);
     }
 
     /**
@@ -606,12 +624,15 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
         return gyroInputs.odometryYawPositions[i];
     }
 
-    /** Resets the estimated pose. */
+    /**
+     * Resets where the robot believes it is. In sim this also moves the simulated robot there, until
+     * {@link #setSimTruePose} was called once: from then on the simulated robot stays where it is.
+     */
     public void setPose(Pose2d pose) {
         gyroHeading.headingReset();
         poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
         visionCorrections.reset(Timer.getTimestamp());
-        if (simTruePose != null) {
+        if (simTruePose != null && !simPlaced) {
             simTruePose.reset(getModulePositions(), pose);
         }
     }
@@ -623,6 +644,20 @@ public class SwerveDrive extends SubsystemBase implements VisionConsumer {
      */
     public Pose2d getSimTruePose() {
         return simTruePose != null ? simTruePose.getPose() : getPose();
+    }
+
+    /**
+     * Sim only: picks the simulated robot up and puts it here. What the robot believes ({@link
+     * #getPose}) does not change. From the first call on, {@link #setPose} no longer moves the
+     * simulated robot, so a robot placed at the wrong spot or angle shows in sim, as it would for
+     * real. Without any call such a robot always looks right: tests of a start or a heading reset must
+     * use this. Does nothing on a real robot.
+     */
+    public void setSimTruePose(Pose2d pose) {
+        if (simTruePose != null) {
+            simPlaced = true;
+            simTruePose.reset(getModulePositions(), pose);
+        }
     }
 
     /**
