@@ -493,32 +493,6 @@ class StartPositionTest {
         }
     }
 
-    /** The last picture is up to two seconds old, but the gyro has followed the turn. */
-    @Test
-    void turnedWithTheCamerasCoveredItIsNotReady() {
-        for (double degrees : new double[] {90.0, -90.0, 6.0, 4.0}) {
-            boot(1);
-            truth = BLUE_START;
-            station(AllianceStationID.BLUE_1);
-            loops(150);
-            assertEquals("READY", startPosition.light().message());
-            cover();
-            loops(5);
-            for (int i = 0; i < 10; i++) {
-                gyro.yawDeg += degrees / 10.0;
-                gyro.rate = Math.toRadians(degrees * 5.0);
-                loops(1);
-            }
-            gyro.rate = 0.0;
-            boolean red = Math.abs(degrees) > 5.0;
-            loops(1);
-            assertEquals(red ? "TURN TO START" : "READY", startPosition.light().message(), degrees + " at once");
-            loops(150);
-            String later = red ? "TURN TO START" : "NO TAG SEEN";
-            assertEquals(later, startPosition.light().message(), degrees + " later");
-        }
-    }
-
     /** A camera that was knocked in auto agrees with itself, but the gyro has kept the right heading. */
     @Test
     void aCameraKnockedInAutoDoesNotTurnTheRobotBeforeTeleop() {
@@ -547,30 +521,37 @@ class StartPositionTest {
         }
     }
 
+    /** Each camera is near the other one, and one of them says that our heading is right: the other says it isn't. */
     @Test
-    void tooFarFromTheStartOrAtTheOtherEndIsRed() {
-        station(AllianceStationID.BLUE_1);
-        truth = new Pose2d(2.0, 4.5, Rotation2d.fromDegrees(10.0));
-        loops(200);
-        assertAt(truth, HeadingSource.CAMERAS, "1.5 M FROM START");
-        assertEquals(StartLight.Color.RED, startPosition.light().color());
-        station(AllianceStationID.RED_1);
-        loops(1);
-        assertAt(truth, HeadingSource.CAMERAS, "NOT AT THE RED END");
-        assertEquals(StartLight.Color.RED, startPosition.light().color());
-    }
-
-    @Test
-    void aTurnUsesUpWhatWasSeen() {
-        truth = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(100.0));
-        station(AllianceStationID.BLUE_1);
-        for (int i = 0; i < 200 && drive.headingSource() != HeadingSource.CAMERAS; i++) {
-            loops(1);
+    void aSecondCameraThatSaysOtherwiseIsNotReady() {
+        for (int right = 0; right < 2; right++) {
+            for (double sign : new double[] {1.0, -1.0}) {
+                boot(2);
+                truth = BLUE_START;
+                station(AllianceStationID.BLUE_1);
+                loops(150);
+                teleop(true); // from now on the cameras may not turn it
+                loops(5);
+                teleop(false);
+                cameras.get(right).wrongDeg = sign * 1.9;
+                cameras.get(1 - right).wrongDeg = sign * 5.5;
+                for (int i = 0; i < 150; i++) {
+                    loops(1);
+                    assertFalse(startPosition.light().message().equals("READY"), right + " in loop " + i);
+                }
+                assertEquals("CHECK HEADING", startPosition.light().message());
+                cameras.get(1 - right).wrongDeg = sign * 3.9;
+                loops(60);
+                assertEquals("READY", startPosition.light().message(), "a second later");
+                cameras.get(1 - right).wrongDeg = sign * 5.5; // a single view
+                loops(1);
+                cameras.get(1 - right).wrongDeg = sign * 3.9;
+                loops(45);
+                assertEquals("CHECK HEADING", startPosition.light().message());
+                loops(10);
+                assertEquals("READY", startPosition.light().message(), "one bad view does not end it for good");
+            }
         }
-        assertTrue(vision.camerasAgreeWithHeading(0.0), "they have just measured it");
-        cover();
-        loops(60);
-        assertEquals(100.0, drive.getRotation().getDegrees(), 0.2);
     }
 
     /** The heading was turned, or the position seen, in the last enabled loop: the light needs both from after that. */

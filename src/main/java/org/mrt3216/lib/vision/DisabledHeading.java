@@ -12,6 +12,7 @@ import org.wpilib.math.util.MathUtil;
  *
  * <p>One camera has to see enough steady views by itself ({@link AgreedHeading}), and not one view of any
  * other camera may be far from it. If cameras disagree, nobody can tell which is right, so nothing happens.
+ * Nor is a heading right while a view of the last second is far from it.
  * A heading that the driver set stays, whatever the cameras see; they can only confirm it. The same goes for
  * every heading but a guess once the robot was enabled: a camera can be knocked in a match, and then agrees
  * with itself, while the gyro has kept a heading that was right.
@@ -137,10 +138,13 @@ final class DisabledHeading {
 
     private State look(boolean stays) {
         correctionRad = Double.NaN;
+        boolean aViewIsFarOff = false;
+        double smallest = Double.NaN;
         if (!allowed) {
             return State.OFF;
         }
         for (AgreedHeading camera : cameras) {
+            aViewIsFarOff |= !camera.allWithin(0.0, MAX_CAMERA_DIFFERENCE_RAD);
             OptionalDouble agreed = camera.correction();
             if (agreed.isEmpty()) {
                 continue;
@@ -150,18 +154,25 @@ final class DisabledHeading {
                     return State.CAMERAS_DISAGREE;
                 }
             }
-            if (stays && Math.abs(agreed.getAsDouble()) > RIGHT_WITHIN_RAD) {
-                return State.CONTRADICTED;
+            // The smallest, so that the order of the cameras does not matter.
+            if (!(Math.abs(smallest) <= Math.abs(agreed.getAsDouble()))) {
+                smallest = agreed.getAsDouble();
             }
-            correctionRad = agreed.getAsDouble();
-            return State.AGREED;
         }
-        return State.WAITING;
+        if (Double.isNaN(smallest)) {
+            return State.WAITING;
+        }
+        boolean right = !aViewIsFarOff && Math.abs(smallest) <= RIGHT_WITHIN_RAD;
+        if (!right && stays) {
+            return State.CONTRADICTED;
+        }
+        correctionRad = right ? 0.0 : smallest;
+        return State.AGREED;
     }
 
     /** How far to turn the robot's heading, radians, in {@link State#AGREED}. Empty if it is right. */
     OptionalDouble correction() {
-        return Math.abs(correctionRad) > RIGHT_WITHIN_RAD
+        return Math.abs(correctionRad) > 0.0
                 ? OptionalDouble.of(correctionRad)
                 : OptionalDouble.empty();
     }

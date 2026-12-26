@@ -6,6 +6,9 @@ package org.mrt3216.lib.vision;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.vision.DisabledHeading.State;
 
@@ -53,29 +56,53 @@ class DisabledHeadingTest {
         }
     }
 
+    /**
+     * Up to three cameras in every order, each off by a steady angle, with only one view or with none, against
+     * the rule written a second time.
+     */
     @Test
-    void aHeadingWithinTwoDegreesIsRight() {
-        for (double degrees : new double[] {0.0, 1.9, -1.9}) {
-            heading = new DisabledHeading(2);
-            assertEquals(State.AGREED, sees(15, degrees, degrees));
-            assertTrue(heading.correction().isEmpty());
-        }
-    }
-
-    /** Also when the other one has only a single view, which is not enough to say anything by itself. */
-    @Test
-    void anotherCameraMayBeFourDegreesFromIt() {
-        for (int views : new int[] {1, 15}) {
-            for (double apart : new double[] {3.9, -3.9, 4.1, -4.1, 180.0}) {
-                heading = new DisabledHeading(2);
-                sees(15 - views, 179.0, Double.NaN);
-                State state = sees(views, 179.0, 179.0 + apart);
-                assertEquals(
-                        Math.abs(apart) < 4.0 ? State.AGREED : State.CAMERAS_DISAGREE,
-                        state,
-                        apart + " apart, " + views + " views");
-                assertEquals(Math.abs(apart) < 4.0, heading.correction().isPresent());
+    void severalCamerasInAnyOrderFollowTheRule() {
+        double[] offs = {0.0, 1.8, 2.1, 3.7, 4.1, 5.5, 179.0, -1.8, -2.1, -3.7, -5.5};
+        int choices = 2 * offs.length + 1; // steady, a single view, or none
+        int[] seen = new int[State.values().length];
+        for (int choice = 0; choice < choices * choices * choices; choice++) {
+            int[] picks = {choice % choices, choice / choices % choices, choice / choices / choices};
+            List<Double> steady = new ArrayList<>();
+            List<Double> all = new ArrayList<>();
+            heading = new DisabledHeading(3);
+            for (int i = 0; i < 15; i++) {
+                loop(0.0);
+                for (int camera = 0; camera < 3; camera++) {
+                    int pick = picks[camera];
+                    if (pick < offs.length || (pick < 2 * offs.length && i == 7)) {
+                        double off = offs[pick % offs.length];
+                        heading.addSample(camera, now, Math.toRadians(175.0 + off), Math.toRadians(175.0));
+                        if (i == 7) {
+                            all.add(off);
+                            if (pick < offs.length) {
+                                steady.add(off);
+                            }
+                        }
+                    }
+                }
             }
+            boolean apart = steady.stream().anyMatch(a -> all.stream().anyMatch(b -> Math.abs(a - b) > 4.0));
+            double closest = steady.stream().min(Comparator.comparingDouble(Math::abs)).orElse(Double.NaN);
+            boolean right = Math.abs(closest) <= 2.0 && all.stream().allMatch(off -> Math.abs(off) <= 4.0);
+            for (HeadingSource source : new HeadingSource[] {HeadingSource.GUESS, HeadingSource.DRIVER}) {
+                State wrong = source == HeadingSource.GUESS ? State.AGREED : State.CONTRADICTED;
+                State expected = apart ? State.CAMERAS_DISAGREE : right ? State.AGREED : wrong;
+                expected = steady.isEmpty() ? State.WAITING : expected;
+                String story = steady + " steady of " + all + " " + source;
+                assertEquals(expected, heading.decide(source, true), story);
+                double turn = Math.toDegrees(heading.correction().orElse(0.0));
+                double magnitude = expected == State.AGREED && !right ? Math.abs(closest) : 0.0;
+                assertEquals(magnitude, Math.abs(turn), 1e-6, story);
+                seen[expected.ordinal()]++;
+            }
+        }
+        for (State state : State.values()) {
+            assertTrue(state == State.OFF || seen[state.ordinal()] > 100, state + " " + seen[state.ordinal()]);
         }
     }
 

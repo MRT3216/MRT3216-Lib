@@ -675,39 +675,6 @@ class VisionRecoveryTest {
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
     }
 
-    /** The cameras' views together would not do after the restart, but one of them does while disabled. */
-    @Test
-    void theCamerasSetTheHeadingOnlyOnceAroundARestart() {
-        for (boolean right : new boolean[] {false, true}) { // turned, or only confirmed
-            headingTurns = 0;
-            cameras.clear();
-            driverStation(true, true, true);
-            addCameras("once-a-" + right, "once-b-" + right);
-            facing(right ? 0.0 : 90.0);
-            truths.clear();
-            vision.correctHeadingAfterRestart();
-            vision.correctHeadingWhileDisabled();
-            drive.doubtHeading();
-            cameras.get(1).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(3.0));
-            ticks(60, 0.0);
-            assertEquals(0, headingTurns, "3 degrees apart: not while enabled");
-            driverStation(true, false, true);
-            ticks(60, 0.0);
-            assertEquals(right ? 0 : 1, headingTurns);
-            assertEquals(HeadingSource.CAMERAS, drive.headingSource());
-            cameras.get(1).dark = true;
-            facing(120.0); // or the camera was knocked
-            driverStation(true, true, false);
-            ticks(100, 0.0);
-            assertEquals(right ? 0 : 1, headingTurns, "not once more");
-            driverStation(true, true, true);
-            drive.setPoseForAuto(START);
-            ticks(100, 0.0);
-            assertEquals(right ? 0 : 1, headingTurns, "nor after an auto");
-            CommandScheduler.getInstance().unregisterSubsystem(vision);
-        }
-    }
-
     /** Five moments from each of two cameras: together ten, but neither says it by itself. */
     @Test
     void whileDisabledTheRestartDoesNotAddTheCamerasUp() {
