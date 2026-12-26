@@ -58,18 +58,11 @@ public interface ModuleIO {
         public boolean[] odometryValid = new boolean[] {};
 
         /**
-         * For each sample that is not valid, whether a motor was only late: no position came in time,
-         * and the last true one is still recent. {@link OdometryGuard} then keeps what it knows about
-         * the module, and takes it on from there. False where there is no entry.
+         * For each sample that is not valid, whether its positions were only late: no message came in
+         * time, and the last one is still recent. {@link OdometryGuard} waits for the next one if it
+         * must. False where there is no entry.
          */
         public boolean[] odometryLate = new boolean[] {};
-
-        /**
-         * For each sample, whether a new position message of the drive motor came since the sample
-         * before. A motor at rest sends the same position again and again, so only this tells a wheel
-         * that stopped from a bus that paused. True where there is no entry.
-         */
-        public boolean[] odometryDriveIsNew = new boolean[] {};
 
         public double[] odometryTimestamps = new double[] {};
         public double[] odometryDrivePositionsRad = new double[] {};

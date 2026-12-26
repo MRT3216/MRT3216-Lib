@@ -64,16 +64,14 @@ public final class PhoenixOdometryThread extends Thread {
     private double frequencyHz = 250.0;
     private boolean canFd = true;
 
-    private final List<BaseStatusSignal[]> arrivalSignals = new ArrayList<>();
-    private final List<Queue<Arrival>> arrivalQueues = new ArrayList<>();
+    private final List<BaseStatusSignal[]> arrivingSignals = new ArrayList<>();
+    private final List<Queue<Boolean>> arrivingQueues = new ArrayList<>();
+
+    private final List<BaseStatusSignal[]> lateSignals = new ArrayList<>();
+    private final List<Queue<Boolean>> lateQueues = new ArrayList<>();
 
     private final List<BaseStatusSignal> frameTimeSignals = new ArrayList<>();
     private final List<Queue<Double>> frameTimeQueues = new ArrayList<>();
-
-    private final List<BaseStatusSignal> isNewSignals = new ArrayList<>();
-    private final List<Queue<Boolean>> isNewQueues = new ArrayList<>();
-    /** For each of those, the {@link #frameTime} in the last sample. */
-    private final List<Double> lastFrameTimes = new ArrayList<>();
 
     private static PhoenixOdometryThread instance = null;
 
@@ -161,15 +159,32 @@ public final class PhoenixOdometryThread extends Thread {
     }
 
     /**
-     * Returns a new queue that receives, for each sample, what these signals are worth. Pass the
-     * same objects given to {@link #registerSignal(StatusSignal)}: the thread refreshes those.
+     * Returns a new queue that receives, for each sample, whether all of these signals were still
+     * arriving. Pass the same objects given to {@link #registerSignal(StatusSignal)}: the thread
+     * refreshes those.
      */
-    Queue<Arrival> makeArrivalQueue(BaseStatusSignal... signals) {
-        Queue<Arrival> queue = new ArrayBlockingQueue<>(20);
+    public Queue<Boolean> makeArrivingQueue(BaseStatusSignal... signals) {
+        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
         ODOMETRY_LOCK.lock();
         try {
-            arrivalSignals.add(signals.clone());
-            arrivalQueues.add(queue);
+            arrivingSignals.add(signals.clone());
+            arrivingQueues.add(queue);
+        } finally {
+            ODOMETRY_LOCK.unlock();
+        }
+        return queue;
+    }
+
+    /**
+     * Returns a new queue that receives, for each sample, whether these signals were {@link #onlyLate}.
+     * Pass the same objects given to {@link #registerSignal(StatusSignal)}.
+     */
+    Queue<Boolean> makeLateQueue(BaseStatusSignal... signals) {
+        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
+        ODOMETRY_LOCK.lock();
+        try {
+            lateSignals.add(signals.clone());
+            lateQueues.add(queue);
         } finally {
             ODOMETRY_LOCK.unlock();
         }
@@ -186,24 +201,6 @@ public final class PhoenixOdometryThread extends Thread {
         try {
             frameTimeSignals.add(signal);
             frameTimeQueues.add(queue);
-        } finally {
-            ODOMETRY_LOCK.unlock();
-        }
-        return queue;
-    }
-
-    /**
-     * Returns a new queue that receives, for each sample, whether a new message of this signal came
-     * since the sample before, also one with the same value. Pass the same object given to {@link
-     * #registerSignal(StatusSignal)}.
-     */
-    Queue<Boolean> makeIsNewQueue(BaseStatusSignal signal) {
-        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
-        ODOMETRY_LOCK.lock();
-        try {
-            isNewSignals.add(signal);
-            isNewQueues.add(queue);
-            lastFrameTimes.add(Double.NaN);
         } finally {
             ODOMETRY_LOCK.unlock();
         }
@@ -231,34 +228,31 @@ public final class PhoenixOdometryThread extends Thread {
         return signal.getStatus().isOK() && signal.getTimestamp().getLatency() <= maxAgeSecs;
     }
 
-    /** What one sample of some signals is worth. */
-    enum Arrival {
-        /** All of them were arriving. */
-        GOOD,
-        /**
-         * For at least one no frame came in time, but none is older than {@link #MAX_POSITION_AGE_SECS}.
-         * The values are the last true ones. Phoenix calls a signal stale within two sample periods.
-         */
-        LATE,
-        /** At least one is too old, or its read failed for another reason. */
-        BAD
+    private static boolean allArriving(BaseStatusSignal[] signals) {
+        for (BaseStatusSignal signal : signals) {
+            if (!isArriving(signal)) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    static Arrival arrival(BaseStatusSignal... signals) {
-        Arrival worst = Arrival.GOOD;
+    /**
+     * Whether no message of at least one of these signals came in time, and all the last ones are still
+     * recent. Phoenix calls a signal stale within two sample periods. Never true when {@link
+     * #allArriving} is.
+     */
+    static boolean onlyLate(BaseStatusSignal... signals) {
+        boolean late = false;
         for (BaseStatusSignal signal : signals) {
-            if (isArriving(signal)) {
-                continue;
+            boolean stale = signal.getStatus() == StatusCode.CanMessageStale;
+            if (!stale && !signal.getStatus().isOK()
+                    || signal.getTimestamp().getLatency() > MAX_POSITION_AGE_SECS) {
+                return false;
             }
-            boolean justLate =
-                    signal.getStatus() == StatusCode.CanMessageStale
-                            && signal.getTimestamp().getLatency() <= MAX_POSITION_AGE_SECS;
-            if (!justLate) {
-                return Arrival.BAD;
-            }
-            worst = Arrival.LATE;
+            late |= stale;
         }
-        return worst;
+        return late;
     }
 
     /**
@@ -363,17 +357,17 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < genericValues.length; i++) {
                 genericValues[i] = genericSignals.get(i).getAsDouble();
             }
-            Arrival[] arrivals = new Arrival[arrivalSignals.size()];
-            for (int i = 0; i < arrivals.length; i++) {
-                arrivals[i] = arrival(arrivalSignals.get(i));
+            boolean[] arriving = new boolean[arrivingSignals.size()];
+            for (int i = 0; i < arriving.length; i++) {
+                arriving[i] = allArriving(arrivingSignals.get(i));
+            }
+            boolean[] late = new boolean[lateSignals.size()];
+            for (int i = 0; i < late.length; i++) {
+                late[i] = onlyLate(lateSignals.get(i));
             }
             double[] frameTimes = new double[frameTimeSignals.size()];
             for (int i = 0; i < frameTimes.length; i++) {
                 frameTimes[i] = frameTime(frameTimeSignals.get(i));
-            }
-            double[] isNewFrameTimes = new double[isNewSignals.size()];
-            for (int i = 0; i < isNewFrameTimes.length; i++) {
-                isNewFrameTimes[i] = frameTime(isNewSignals.get(i));
             }
 
             for (int i = 0; i < phoenixValues.length; i++) {
@@ -382,15 +376,14 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < genericValues.length; i++) {
                 genericQueues.get(i).offer(genericValues[i]);
             }
-            for (int i = 0; i < arrivals.length; i++) {
-                arrivalQueues.get(i).offer(arrivals[i]);
+            for (int i = 0; i < arriving.length; i++) {
+                arrivingQueues.get(i).offer(arriving[i]);
+            }
+            for (int i = 0; i < late.length; i++) {
+                lateQueues.get(i).offer(late[i]);
             }
             for (int i = 0; i < frameTimes.length; i++) {
                 frameTimeQueues.get(i).offer(frameTimes[i]);
-            }
-            for (int i = 0; i < isNewFrameTimes.length; i++) {
-                isNewQueues.get(i).offer(isNewFrameTimes[i] != lastFrameTimes.get(i));
-                lastFrameTimes.set(i, isNewFrameTimes[i]);
             }
             for (Queue<Double> timestampQueue : timestampQueues) {
                 timestampQueue.offer(timestamp);

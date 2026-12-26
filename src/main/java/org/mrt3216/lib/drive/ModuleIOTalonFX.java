@@ -79,8 +79,8 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     // Timestamp inputs from the odometry thread
     private final Queue<Double> timestampQueue;
-    private final Queue<PhoenixOdometryThread.Arrival> odometryArrivalQueue;
-    private final Queue<Boolean> odometryDriveIsNewQueue;
+    private final Queue<Boolean> odometryValidQueue;
+    private final Queue<Boolean> odometryLateQueue;
 
     // Inputs from drive motor
     private final StatusSignal<Angle> drivePosition;
@@ -239,9 +239,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnPosition = turnTalon.getPosition();
         StatusSignal<Angle> odometryTurnPosition = turnPosition.clone();
         turnPositionQueue = odometryThread.registerSignal(odometryTurnPosition);
-        odometryArrivalQueue =
-                odometryThread.makeArrivalQueue(odometryDrivePosition, odometryTurnPosition);
-        odometryDriveIsNewQueue = odometryThread.makeIsNewQueue(odometryDrivePosition);
+        odometryValidQueue =
+                odometryThread.makeArrivingQueue(odometryDrivePosition, odometryTurnPosition);
+        odometryLateQueue = odometryThread.makeLateQueue(odometryDrivePosition, odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
@@ -371,25 +371,15 @@ public class ModuleIOTalonFX implements ModuleIO {
                     Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
         }
-        inputs.odometryValid = new boolean[odometryArrivalQueue.size()];
+        inputs.odometryValid = new boolean[odometryValidQueue.size()];
         inputs.odometryLate = new boolean[inputs.odometryValid.length];
         for (int i = 0; i < inputs.odometryValid.length; i++) {
-            PhoenixOdometryThread.Arrival arrival = odometryArrivalQueue.remove();
-            inputs.odometryValid[i] = arrival == PhoenixOdometryThread.Arrival.GOOD;
-            inputs.odometryLate[i] = arrival == PhoenixOdometryThread.Arrival.LATE;
+            inputs.odometryValid[i] = odometryValidQueue.remove();
+            inputs.odometryLate[i] = odometryLateQueue.remove();
         }
-        inputs.odometryDriveIsNew = takeAll(odometryDriveIsNewQueue);
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();
-    }
-
-    private static boolean[] takeAll(Queue<Boolean> queue) {
-        boolean[] values = new boolean[queue.size()];
-        for (int i = 0; i < values.length; i++) {
-            values[i] = queue.remove();
-        }
-        return values;
     }
 
     /**

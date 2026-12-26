@@ -235,14 +235,9 @@ public class Module {
         return sample >= inputs.odometryValid.length || inputs.odometryValid[sample];
     }
 
-    /** Whether a position was only late in a sample that is not valid. */
+    /** Whether the positions of a sample that is not valid were only late. */
     boolean isOdometryLate(int sample) {
         return sample < inputs.odometryLate.length && inputs.odometryLate[sample];
-    }
-
-    /** Whether a new drive message had come for a sample. An IO that cannot tell says nothing: yes. */
-    boolean isOdometryDriveNew(int sample) {
-        return sample >= inputs.odometryDriveIsNew.length || inputs.odometryDriveIsNew[sample];
     }
 
     /** Timestamps of the odometry samples received this cycle. */
