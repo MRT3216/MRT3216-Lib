@@ -1,0 +1,470 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.robot;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.LogCapture;
+import org.mrt3216.lib.SeparateJvm;
+import org.mrt3216.lib.util.LoggedTunableNumber;
+import org.mrt3216.lib.util.MatchSummary;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.driverstation.Alliance;
+import org.wpilib.driverstation.MatchState;
+import org.wpilib.driverstation.MatchType;
+import org.wpilib.driverstation.RobotState;
+import org.wpilib.hardware.hal.AllianceStationID;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.hardware.hal.RobotMode;
+import org.wpilib.networktables.NetworkTableInstance;
+import org.wpilib.simulation.DriverStationSim;
+import org.wpilib.simulation.SystemcoreSim;
+import org.wpilib.simulation.SimHooks;
+
+/**
+ * What {@link MrtRobot} does in each loop and at each mode change, on a hand-stepped clock: it reads
+ * the battery and the driver station, runs the commands and the robot body, and feeds the log, the
+ * alerts and the match summary.
+ */
+class MrtRobotLoopTest {
+    /** Battery settings that differ from the defaults, so a default in their place is seen. */
+    private static final double LOW_VOLTS = 10.0;
+
+    private static final double HOLD_SECS = 3.0;
+    private static final double HYSTERESIS_VOLTS = 1.0;
+
+    private enum Scenario {
+        START_UP(MrtRobotLoopTest::startUp),
+        COMMANDS(MrtRobotLoopTest::commands),
+        MODES(MrtRobotLoopTest::modes),
+        LOW_BATTERY(MrtRobotLoopTest::lowBattery),
+        MATCH(MrtRobotLoopTest::match),
+        DRIVER_STATION(MrtRobotLoopTest::driverStation),
+        SYSTEM_LOAD(MrtRobotLoopTest::systemLoad);
+
+        private final SeparateJvm.Check check;
+
+        Scenario(SeparateJvm.Check check) {
+            this.check = check;
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Scenario.class)
+    void aSimulatedRobotDoesItsPartEveryLoop(Scenario scenario, @TempDir Path directory)
+            throws Exception {
+        SeparateJvm.assertPasses(ScenarioProcess.class, directory, Map.of(), scenario.name());
+    }
+
+    static final class ScenarioProcess {
+        private ScenarioProcess() {}
+
+        public static void main(String[] args) {
+            SeparateJvm.finish(Scenario.valueOf(args[0]).check);
+        }
+    }
+
+    /** A robot in simulation whose loops the test runs one by one. */
+    private static final class TestRobot extends MrtRobot {
+        /** Commands and calls in the order they ran, cleared by each {@link #loop}. */
+        static final List<String> calls = new ArrayList<>();
+
+        static Command auto = null;
+
+        /** How long the robot body's part of a loop takes. */
+        static double bodySecs = 0.0;
+
+        final LogCapture log;
+
+        private TestRobot(LogCapture log) {
+            super(
+                    new RobotSetup(
+                            "Bench",
+                            org.mrt3216.lib.robot.RobotMode.SIM,
+                            true,
+                            "", // not recorded, which a real robot warns about
+                            new BuildInfo("project", "built", "robot sha", "committed", "branch", 1),
+                            LOW_VOLTS,
+                            HOLD_SECS,
+                            HYSTERESIS_VOLTS));
+            this.log = log;
+        }
+
+        static TestRobot start() {
+            HAL.initialize();
+            SimHooks.pauseTiming();
+            // startCompetition does this; until then the mode reads as UNKNOWN.
+            RobotState.observeUserProgramStarting();
+            SystemcoreSim.setSerialNumber("OTHER");
+            SystemcoreSim.setVInVoltage(12.5);
+            DriverStationSim.setDsAttached(true);
+            DriverStationSim.notifyNewData();
+            LogCapture log = new LogCapture();
+            Logger.addDataReceiver(log);
+            return new TestRobot(log);
+        }
+
+        @Override
+        protected RobotBody createBody() {
+            return new RobotBody() {
+                @Override
+                public void periodic() {
+                    calls.add("body");
+                    SimHooks.stepTiming(bodySecs);
+                }
+
+                @Override
+                public Command getAutonomousCommand() {
+                    return auto;
+                }
+            };
+        }
+
+        void loop() {
+            loop(0.02);
+        }
+
+        void loop(double stepSecs) {
+            calls.clear();
+            SimHooks.stepTiming(stepSecs);
+            log.loop(this::loopFunc);
+        }
+
+        void loops(int count) {
+            for (int i = 0; i < count; i++) {
+                loop();
+            }
+        }
+    }
+
+    private static void mode(RobotMode mode, boolean enabled) {
+        DriverStationSim.setRobotMode(mode);
+        DriverStationSim.setEnabled(enabled);
+        DriverStationSim.notifyNewData();
+    }
+
+    private static Command idle(String name) {
+        return Command.noRequirements(co -> co.park()).named(name);
+    }
+
+    private static String summary() {
+        return MatchSummary.shared().toJson();
+    }
+
+    private static void assertSummary(String part) {
+        assertTrue(summary().contains(part), () -> "expected " + part + " in " + summary());
+    }
+
+    private static void startUp() {
+        TestRobot robot = TestRobot.start();
+        robot.loop();
+
+        // The log says which code ran.
+        String metadata = "RealMetadata/";
+        assertEquals("Bench", robot.log.text(metadata + "RobotName"));
+        assertEquals("project", robot.log.text(metadata + "ProjectName"));
+        assertEquals("built", robot.log.text(metadata + "BuildDate"));
+        assertEquals("robot sha", robot.log.text(metadata + "GitSHA"));
+        assertEquals("committed", robot.log.text(metadata + "GitDate"));
+        assertEquals("branch", robot.log.text(metadata + "GitBranch"));
+        assertEquals("Uncommitted changes", robot.log.text(metadata + "GitDirty"));
+        LibVersion lib = LibVersion.load();
+        assertEquals(lib.sha(), robot.log.text(metadata + "LibGitSHA"));
+        assertEquals(lib.date(), robot.log.text(metadata + "LibGitDate"));
+        assertEquals(lib.dirty(), robot.log.text(metadata + "LibGitDirty"));
+        assertEquals("true", robot.log.text(metadata + "TuningMode"));
+
+        assertTrue(LoggedTunableNumber.isTuningMode(), "the setup turned tuning on");
+        assertFalse(
+                LogCapture.alertOn("RobotIdentity/WrongRobot")
+                        || LogCapture.alertOn("RobotIdentity/SerialNotSet"),
+                "a simulator is no robot's controller");
+        assertFalse(
+                NetworkTableInstance.getDefault().getTopics("/AdvantageKit/").length == 0,
+                "a simulated robot publishes its log to NetworkTables");
+
+        // A new simulator has an alliance.
+        DriverStationSim.setAllianceStationId(AllianceStationID.UNKNOWN);
+        DriverStationSim.notifyNewData();
+        long[] newData = {0};
+        try (var callback =
+                DriverStationSim.registerAllianceStationIdCallback((name, value) -> newData[0]++, false)) {
+            robot.simulationStart();
+        }
+        assertEquals(1, newData[0]);
+        assertEquals(AllianceStationID.BLUE_1, DriverStationSim.getAllianceStationId());
+
+        robot.loop();
+        assertEquals(Alliance.BLUE, MatchState.getAlliance().orElseThrow());
+
+        // The stage times start over each loop, so a second between loops does not count.
+        TestRobot.bodySecs = 0.005;
+        robot.loop(1.0);
+        assertEquals(0.0, robot.log.number("RealOutputs/LoggedTracer/CommandsMS"), 1e-6);
+        assertEquals(5.0, robot.log.number("RealOutputs/LoggedTracer/RobotContainerMS"), 1e-3);
+    }
+
+    private static void commands() {
+        TestRobot robot = TestRobot.start();
+        Scheduler.getDefault().addPeriodic(() -> TestRobot.calls.add("subsystem"));
+        robot.loop();
+        assertEquals(List.of("subsystem", "body"), TestRobot.calls, "the body runs after the subsystems");
+
+        Command first = idle("Spin");
+        boolean[] done = {false};
+        Command second = Command.waitUntil(() -> done[0]).named("Spin");
+        String all = "RealOutputs/CommandsAll/Spin";
+        String firstKey = "RealOutputs/CommandsUnique/Spin_" + Integer.toHexString(first.hashCode());
+        String secondKey = "RealOutputs/CommandsUnique/Spin_" + Integer.toHexString(second.hashCode());
+
+        Scheduler.getDefault().schedule(first);
+        robot.loop();
+        assertTrue(robot.log.flag(all));
+        assertTrue(robot.log.flag(firstKey));
+
+        Scheduler.getDefault().schedule(second);
+        robot.loop();
+        assertTrue(robot.log.flag(secondKey));
+
+        done[0] = true;
+        robot.loop();
+        assertFalse(robot.log.flag(secondKey), "this one finished");
+        assertTrue(robot.log.flag(firstKey));
+        assertTrue(robot.log.flag(all), "the other command with that name still runs");
+
+        Scheduler.getDefault().cancel(first);
+        robot.loop();
+        assertFalse(robot.log.flag(firstKey), "this one was cancelled");
+        assertFalse(robot.log.flag(all));
+    }
+
+    private static void modes() {
+        TestRobot robot = TestRobot.start();
+        mode(RobotMode.AUTONOMOUS, false);
+        robot.loop();
+        // No auto chosen: auto and teleop still start.
+        mode(RobotMode.AUTONOMOUS, true);
+        robot.loop();
+        mode(RobotMode.TELEOPERATED, true);
+        robot.loop();
+        mode(RobotMode.AUTONOMOUS, false);
+        robot.loop();
+
+        Command auto = idle("Auto");
+        TestRobot.auto = auto;
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(auto));
+        mode(RobotMode.AUTONOMOUS, true);
+        robot.loop();
+        assertTrue(Scheduler.getDefault().isScheduledOrRunning(auto), "autonomous starts the chosen command");
+        mode(RobotMode.TELEOPERATED, true);
+        robot.loop();
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(auto), "teleop stops the auto");
+
+        Command teleop = idle("Teleop");
+        Scheduler.getDefault().schedule(teleop);
+        robot.loop();
+        assertTrue(Scheduler.getDefault().isScheduledOrRunning(teleop));
+        mode(RobotMode.UTILITY, true);
+        robot.loop();
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(teleop), "utility mode starts with nothing running");
+    }
+
+    private static void lowBattery() {
+        TestRobot robot = TestRobot.start();
+        String alert = "Robot/LowBattery";
+        String output = "RealOutputs/Battery/LowBatteryAlert";
+        mode(RobotMode.TELEOPERATED, true);
+        SystemcoreSim.setVInVoltage(10.5);
+        robot.loop();
+        assertEquals(10.5, robot.log.number("RealOutputs/Battery/Voltage"), 1e-9);
+
+        // Above this robot's 10 V, though under the default 11.8 V.
+        mode(RobotMode.TELEOPERATED, false);
+        robot.loop();
+        robot.loop(10.0);
+        assertFalse(LogCapture.alertOn(alert));
+
+        // The hold starts when the robot is disabled, and is this robot's 3 s.
+        SystemcoreSim.setVInVoltage(9.0);
+        mode(RobotMode.TELEOPERATED, true);
+        robot.loop(5.0);
+        assertFalse(LogCapture.alertOn(alert), "a sag while driving is not a low battery");
+        mode(RobotMode.TELEOPERATED, false);
+        robot.loop(2.9);
+        assertFalse(LogCapture.alertOn(alert));
+        assertFalse(robot.log.flag(output));
+        robot.loop(0.2);
+        assertTrue(LogCapture.alertOn(alert));
+        assertTrue(robot.log.flag(output));
+        assertSummary("\"minBatteryVolts\":9.0");
+        assertSummary("\"alertsRaised\":{\"Robot/LowBattery\":1}");
+
+        // It clears more than 1 V above the threshold.
+        SystemcoreSim.setVInVoltage(10.9);
+        robot.loop();
+        assertTrue(LogCapture.alertOn(alert));
+        SystemcoreSim.setVInVoltage(11.1);
+        robot.loop();
+        assertFalse(LogCapture.alertOn(alert));
+        assertFalse(robot.log.flag(output));
+    }
+
+    /** Files the match summary was asked to write, name then content. */
+    private static List<String[]> captureSummaries() {
+        List<String[]> files = new ArrayList<>();
+        MatchSummary.shared().setOutput((name, json) -> files.add(new String[] {name, json}), "none");
+        return files;
+    }
+
+    private static void match() {
+        TestRobot robot = TestRobot.start();
+        int[] accepted = {0};
+        Scheduler.getDefault()
+                .addPeriodic(() -> MatchSummary.shared().recordVision("front", accepted[0], 0));
+        robot.loop();
+        assertSummary("\"worstLoopSecs\":0.0"); // one loop has no period yet
+        robot.loop(0.02);
+        robot.loop(0.05);
+        robot.loop(0.04); // 1.5 loop periods is the limit
+        robot.loop(0.02);
+        assertEquals(0.05, worstLoopSecs(), 1e-6);
+        assertSummary("\"loopOverruns\":2");
+
+        // Practice keeps its totals while the match details change.
+        DriverStationSim.setMatchNumber(3);
+        DriverStationSim.setMatchType(MatchType.PRACTICE);
+        robot.loop();
+        assertSummary("\"loopOverruns\":2");
+
+        // A match starts clean, but the first loop's own reports count.
+        List<String[]> files = captureSummaries();
+        accepted[0] = 1;
+        DriverStationSim.setFmsAttached(true);
+        DriverStationSim.setEventName("EVENT");
+        DriverStationSim.setMatchType(MatchType.QUALIFICATION);
+        DriverStationSim.setMatchNumber(12);
+        DriverStationSim.setReplayNumber(1);
+        mode(RobotMode.AUTONOMOUS, true);
+        robot.loop();
+        assertSummary("\"loopOverruns\":0");
+        assertSummary("\"front\":{\"accepted\":1,");
+        assertEquals("EVENT_QUALIFICATION12_1", robot.log.text("Summary/Inputs/MatchKey"));
+        assertTrue(files.isEmpty());
+
+        mode(RobotMode.TELEOPERATED, true);
+        robot.loop();
+        assertEquals(1, files.size());
+        assertEquals("EVENT_QUALIFICATION12_1.summary.json", files.get(0)[0]);
+        assertTrue(files.get(0)[1].contains("\"writtenAt\":\"auto end\""), files.get(0)[1]);
+        assertSummary("\"front\":{\"accepted\":2,");
+
+        // No event name, as on a practice field.
+        DriverStationSim.setEventName("");
+        robot.loop();
+        assertEquals("match_QUALIFICATION12_1", robot.log.text("Summary/Inputs/MatchKey"));
+        assertSummary("\"front\":{\"accepted\":1,");
+        robot.loop(1.0);
+        assertTrue(robot.log.text("RealOutputs/Summary/Json").contains("\"front\""));
+    }
+
+    private static double worstLoopSecs() {
+        String json = summary();
+        String key = "\"worstLoopSecs\":";
+        int start = json.indexOf(key) + key.length();
+        return Double.parseDouble(json.substring(start, json.indexOf(',', start)));
+    }
+
+    private static void driverStation() {
+        TestRobot robot = TestRobot.start();
+        List<String[]> files = captureSummaries();
+        DriverStationSim.setFmsAttached(true);
+        mode(RobotMode.TELEOPERATED, true);
+        robot.loops(2);
+        String inputs = "Summary/Inputs/";
+        assertTrue(robot.log.flag(inputs + "FmsAttached"));
+        assertTrue(robot.log.flag(inputs + "DsAttached"));
+        assertTrue(robot.log.flag(inputs + "Enabled"));
+        assertFalse(robot.log.flag(inputs + "Autonomous"));
+        assertFalse(robot.log.flag(inputs + "EStopped"));
+        assertEquals(12.5, robot.log.number(inputs + "BatteryVolts"), 1e-9);
+
+        mode(RobotMode.TELEOPERATED, false);
+        robot.loop();
+        assertWritten(files, 1, "teleop end");
+
+        // Not followed by notifyNewData(): new data means the driver station is there.
+        DriverStationSim.setDsAttached(false);
+        robot.loop();
+        assertFalse(robot.log.flag(inputs + "DsAttached"));
+        assertWritten(files, 2, "DS disconnect");
+
+        DriverStationSim.setDsAttached(true);
+        DriverStationSim.notifyNewData();
+        robot.loop();
+        DriverStationSim.setEStop(true);
+        DriverStationSim.notifyNewData();
+        robot.loop();
+        assertWritten(files, 3, "E-stop");
+        robot.loops(3);
+        assertEquals(3, files.size(), "one write per event");
+
+        // Without the test's own writer, a simulated robot writes no files.
+        assertNull(
+                Thread.getAllStackTraces().keySet().stream()
+                        .filter(thread -> thread.getName().equals("MatchSummaryWriter"))
+                        .findAny()
+                        .orElse(null));
+    }
+
+    private static void assertWritten(List<String[]> files, int count, String reason) {
+        assertEquals(count, files.size(), reason);
+        String json = files.get(count - 1)[1];
+        assertTrue(json.contains("\"writtenAt\":\"" + reason + "\""), json);
+    }
+
+    /** This part runs on the real clock and judges once a second. */
+    private static void systemLoad() throws InterruptedException {
+        TestRobot robot = TestRobot.start();
+        String longest = "RealOutputs/SystemLoad/LongestLoopMS";
+        robot.loop();
+        Thread.sleep(150);
+        loopUntil(robot, () -> robot.log.has(longest));
+        assertTrue(robot.log.number(longest) >= 150.0);
+        assertFalse(LogCapture.alertOn("Robot/LoopStall"), "nobody drives a disabled robot");
+        if (Files.exists(Path.of("/proc/stat")) && Files.exists(Path.of("/proc/meminfo"))) {
+            double cpu = robot.log.number("RealOutputs/SystemLoad/CpuPercent");
+            assertTrue(cpu >= 0.0 && cpu <= 100.0, "CPU " + cpu + " %");
+            assertTrue(robot.log.number("RealOutputs/SystemLoad/AvailableMemoryMB") > 0.0);
+        }
+
+        mode(RobotMode.TELEOPERATED, true);
+        robot.loop();
+        Thread.sleep(150);
+        loopUntil(robot, () -> LogCapture.alertOn("Robot/LoopStall"));
+    }
+
+    private static void loopUntil(TestRobot robot, BooleanSupplier done) throws InterruptedException {
+        long deadline = System.nanoTime() + 60_000_000_000L;
+        while (!done.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "the load was not judged");
+            robot.loop();
+            Thread.sleep(5);
+        }
+    }
+}
