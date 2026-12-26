@@ -609,11 +609,12 @@ class OdometryGuardTest {
 
     /**
      * Every module good, late or dead in each of three samples, in every order, and every 37th order of
-     * four samples. Without skipping, a sample counts when two modules are good that were good in the one before, and else its time is lost. The
-     * guard never loses more than that, and nothing in a pause that begins and ends for all at once.
+     * four samples. Without looking back, a sample counts when two modules are good that were good in the
+     * one before, and else its time is lost. The guard never loses more than that, and nothing in a pause
+     * that begins and ends for all at once.
      */
     @Test
-    void whateverIsLateOrDiesNoMoreIsLostThanWithoutSkipping() {
+    void whateverIsLateOrDiesNoMoreIsLostThanWithoutLookingBack() {
         int better = 0;
         for (int order = 0; order < 81 * 81 * 81 * 81; order += order < 81 * 81 * 81 ? 1 : 37) {
             Rolling robot = new Rolling();
@@ -641,6 +642,8 @@ class OdometryGuardTest {
             double limit = allAlike ? 0.0 : lost * SAMPLE_SECS;
             assertTrue(robot.missingSecs() < limit + 1e-9, all + "lost " + robot.missingSecs());
             assertTrue(robot.missingSecs() > -1e-9, all + "counted twice");
+            double drivenSecs = robot.time - SAMPLE_SECS - robot.missingSecs();
+            assertEquals(Rolling.TURN * drivenSecs, robot.turned, 1e-9, all + "turn");
             better += robot.missingSecs() < lost * SAMPLE_SECS - 1e-9 ? 1 : 0;
         }
         assertTrue(better > 0);
@@ -700,21 +703,51 @@ class OdometryGuardTest {
         assertTrue(robot.guard.isHolding());
     }
 
-    /** One module was out when the pause began. It is back, one other is, and two have died. */
+    /** One module was out when the pause began. It and one other are back; two may be late or dead. */
     @Test
     void whenTwoAreBackNobodyWaitsForTheDead() {
-        Rolling robot = new Rolling();
-        robot.sample("gggg");
-        robot.sample("gggg");
-        robot.sample("lggg");
-        robot.sample("llll");
-        robot.sample("llll");
-        assertFalse(robot.guard.isHolding());
-        robot.sample("ggll"); // 2 and 3 may be dead: nobody can know yet
-        assertTrue(robot.guard.isHolding());
-        robot.sample("ggll");
-        assertFalse(robot.guard.isHolding(), "the two that are back go on alone");
-        assertEquals(3 * SAMPLE_SECS, robot.missingSecs(), 1e-9);
+        for (String then : new String[] {"ggdd", "ggll", "gggg"}) {
+            Rolling robot = new Rolling();
+            robot.sample("gggg");
+            robot.sample("gggg");
+            robot.sample("lggg");
+            robot.sample("llll");
+            robot.sample("llll");
+            robot.sample("ggll"); // module 0 was not good before the pause: it can only start anew
+            assertEquals(3 * SAMPLE_SECS, robot.missingSecs(), 1e-9);
+            robot.sample("ggll");
+            assertEquals(3 * SAMPLE_SECS, robot.missingSecs(), 1e-9, "the two that are back go on alone");
+            robot.sample(then);
+            // The others were only late: with them the whole pause is known after all
+            double lost = then.equals("gggg") ? 0.0 : 3 * SAMPLE_SECS;
+            assertEquals(lost, robot.missingSecs(), 1e-9, then);
+            assertFalse(robot.guard.isHolding(), then);
+            if (then.equals("gggg")) {
+                robot.assertNothingLost("the turn was not counted twice either");
+            }
+        }
+    }
+
+    /** Two are back, but one of them jumped. What the others counted in the pause stays. */
+    @Test
+    void aJumpAtTheEndOfAPauseKeepsWhatWasCountedInIt() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        boolean[] ab = {true, true, false, false};
+        boolean[] cd = {false, false, true, true};
+        guard.update(1.000, ab, cd, positions(0.500));
+        guard.update(1.004, ab, cd, positions(0.510));
+        guard.update(1.008, cd, ab, positions(0.520)); // the other two start here
+        guard.update(1.012, cd, ab, positions(0.530));
+        assertEquals(0.020, guard.positions()[0].distance, 1e-9);
+        SwerveModulePosition[] jumped = positions(0.540);
+        jumped[1] = new SwerveModulePosition(3.0, Rotation2d.ZERO);
+        guard.update(1.016, ab, cd, jumped);
+        assertEquals(Reject.JUMP, guard.reject(1));
+        assertTrue(guard.isHolding());
+        assertEquals(0.020, guard.positions()[0].distance, 1e-9);
+        guard.update(1.020, ab, cd, positions(0.550)); // module 1 jumps back
+        guard.update(1.024, ab, cd, positions(0.560));
+        assertEquals(0.030, guard.positions()[0].distance, 1e-9);
     }
 
     /** Two good modules show how the robot moves: nobody waits for the others. */

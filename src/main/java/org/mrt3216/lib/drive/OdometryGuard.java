@@ -29,20 +29,17 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * had. Two good modules are enough to know how the robot moved. With fewer, the position holds
  * (heading still follows the gyro, and vision still corrects).
  *
- * <p>When the whole bus pauses for a moment, all modules are late at once. While fewer than two are
- * good, samples are skipped if the late ones may still say how far they went: nothing moves and every
- * baseline stays, so the next good sample brings the whole distance. As soon as two are good nobody
- * waits, whether they have a baseline or not. So whatever dies or comes back in between, no distance is
- * lost that would not be lost without skipping.
+ * <p>When the whole bus pauses for a moment, all modules are late at once. The guard then remembers how
+ * things stood before the pause and goes on as always. If two modules that were good back then are good
+ * again in time, it takes one step from there, in place of what it counted since. So the whole distance is
+ * in, whatever came back first. If they are not, nothing changes: a module that dies in the pause costs no
+ * more than it would without this.
  *
  * <p>Known limit: a reading is late for 40 ms at most ({@link
  * PhoenixOdometryThread#MAX_POSITION_AGE_SECS}). A longer pause loses its distance and the position holds.
- * The same goes for a pause after which the first two good modules are not two that were good just before
- * it, and in part for modules that come back at different times.
  *
  * <p>Known limit: a module that is late while two others are good is left out for two samples, and that
- * costs a little distance each time. When many single messages go missing it adds up, without an alert
- * until fewer than two modules count.
+ * costs a little distance each time. When many single messages go missing it adds up, and nothing says so.
  *
  * <p>Known limit: a wheel's position that jumps during a pause counts if it stays within half of what
  * another wheel went, plus 2 cm. While a module is missing it may be as far as a wheel can go in that
@@ -57,7 +54,7 @@ final class OdometryGuard {
         NONE,
         /** A drive or turn motor was not answering. */
         NOT_ANSWERING,
-        /** It was late, and the sample was skipped. Not a bad reading. */
+        /** It was late in a pause that may still be made up for. Not a bad reading. */
         LATE,
         /** Its first reading, or the first after readings that did not count: a baseline only. */
         NEW_BASELINE,
@@ -80,8 +77,8 @@ final class OdometryGuard {
     private static final double MIN_DT_SECS = 0.02;
 
     /**
-     * Longest time to skip samples. A single pause is over sooner, see above; this ends the wait for two
-     * modules that are late in turns.
+     * How long after the last good sample a pause may still be made up for. A single pause is over sooner,
+     * see above; this ends the wait for two modules that are late in turns.
      */
     static final double MAX_PAUSE_SECS = 0.06;
 
@@ -91,6 +88,13 @@ final class OdometryGuard {
      */
     private static final double FASTER_THAN_ANOTHER = 1.5;
 
+    /** What a step over a whole pause starts from. */
+    private record BeforePause(
+            double timestamp,
+            boolean[] hasBaseline,
+            SwerveModulePosition[] lastRaw,
+            SwerveModulePosition[] fused) {}
+
     private final Translation2d[] modules;
     private final double maxSpeedMetersPerSec;
 
@@ -99,10 +103,12 @@ final class OdometryGuard {
     private final SwerveModulePosition[] fused;
     private final Reject[] rejects;
     private final long[] rejectCounts;
-    /** When the last sample that was not skipped was taken. */
+    /** When the last sample was taken. */
     private double lastTimestamp = Double.NaN;
-    /** Whether samples were skipped since then. */
-    private boolean skipped = false;
+    /** How things stood when a pause began, or null when there is none. */
+    private BeforePause beforePause = null;
+    /** How far the robot has turned since then by what was counted, radians. */
+    private double turnedInPauseRad = 0.0;
     private double headingChangeRad = 0.0;
     private int usedCount = 0;
 
@@ -136,13 +142,31 @@ final class OdometryGuard {
      */
     void update(
             double timestamp, boolean[] answering, boolean[] late, SwerveModulePosition[] raw) {
-        if (timestamp - lastTimestamp <= MAX_PAUSE_SECS && isWorthWaiting(answering, late, raw)) {
-            for (int i = 0; i < modules.length; i++) {
-                rejects[i] = late[i] ? Reject.LATE : Reject.NONE;
+        boolean[] good = new boolean[modules.length];
+        for (int i = 0; i < modules.length; i++) {
+            good[i] = answering[i] && isFinite(raw[i]);
+        }
+        if (beforePause == null && countBoth(hasBaseline, good) < MIN_MODULES) {
+            beforePause =
+                    new BeforePause(
+                            lastTimestamp, hasBaseline.clone(), lastRaw.clone(), fused.clone());
+            turnedInPauseRad = 0.0;
+        }
+        BeforePause resumed = null;
+        if (beforePause != null) {
+            int back = countBoth(beforePause.hasBaseline, good);
+            int mayComeBack = countBoth(beforePause.hasBaseline, late);
+            if (back >= MIN_MODULES) {
+                // Also in the first sample past the limit: a long step has its own travel limit below
+                resumed = beforePause;
+                beforePause = null;
+                lastTimestamp = resumed.timestamp;
+                System.arraycopy(resumed.hasBaseline, 0, hasBaseline, 0, modules.length);
+                System.arraycopy(resumed.lastRaw, 0, lastRaw, 0, modules.length);
+            } else if (back + mayComeBack < MIN_MODULES
+                    || !(timestamp - beforePause.timestamp <= MAX_PAUSE_SECS)) {
+                beforePause = null;
             }
-            headingChangeRad = 0.0;
-            skipped = true;
-            return;
         }
         double dt = timestamp - lastTimestamp;
         if (!(dt > MIN_DT_SECS)) { // also NaN: the first sample
@@ -150,9 +174,8 @@ final class OdometryGuard {
         }
         lastTimestamp = timestamp;
         double maxTravel = maxSpeedMetersPerSec * SPEED_MARGIN * dt + SLACK_METERS;
-        if (skipped) {
-            maxTravel = Math.min(maxTravel, maxTravelLikeTheOthers(answering, raw));
-            skipped = false;
+        if (resumed != null) {
+            maxTravel = Math.min(maxTravel, maxTravelLikeTheOthers(good, raw));
         }
 
         int n = modules.length;
@@ -161,7 +184,9 @@ final class OdometryGuard {
         for (int i = 0; i < n; i++) {
             double travel = raw[i].distance - lastRaw[i].distance;
             Reject reject;
-            if (!answering[i]) {
+            if (beforePause != null && late[i]) {
+                reject = Reject.LATE;
+            } else if (!answering[i]) {
                 reject = Reject.NOT_ANSWERING;
             } else if (!isFinite(raw[i])) {
                 reject = Reject.NOT_FINITE;
@@ -175,10 +200,10 @@ final class OdometryGuard {
                 usedCount++;
             }
             rejects[i] = reject;
-            if (reject != Reject.NONE && reject != Reject.NEW_BASELINE) {
+            if (reject != Reject.NONE && reject != Reject.NEW_BASELINE && reject != Reject.LATE) {
                 rejectCounts[i]++;
             }
-            hasBaseline[i] = reject != Reject.NOT_ANSWERING && reject != Reject.NOT_FINITE;
+            hasBaseline[i] = good[i];
             if (hasBaseline[i]) {
                 lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
             }
@@ -186,9 +211,16 @@ final class OdometryGuard {
 
         headingChangeRad = 0.0;
         if (usedCount < MIN_MODULES) {
+            // After a pause this keeps what was counted in it
             return; // hold: the fused positions stay where they are
         }
         headingChangeRad = fillFromTheOthers(modules, moved);
+        if (resumed != null) {
+            System.arraycopy(resumed.fused, 0, fused, 0, n);
+            headingChangeRad -= turnedInPauseRad;
+        } else {
+            turnedInPauseRad += headingChangeRad;
+        }
         for (int i = 0; i < n; i++) {
             if (rejects[i] == Reject.NONE) {
                 fused[i] =
@@ -205,16 +237,12 @@ final class OdometryGuard {
         }
     }
 
-    /** Whether too few modules are good to know how the robot moves, but the late ones may still say. */
-    private boolean isWorthWaiting(boolean[] answering, boolean[] late, SwerveModulePosition[] raw) {
-        int good = 0;
-        int mayStillSay = 0;
-        for (int i = 0; i < modules.length; i++) {
-            boolean isGood = answering[i] && isFinite(raw[i]);
-            good += isGood ? 1 : 0;
-            mayStillSay += hasBaseline[i] && (isGood || late[i]) ? 1 : 0;
+    private static int countBoth(boolean[] first, boolean[] second) {
+        int count = 0;
+        for (int i = 0; i < first.length; i++) {
+            count += first[i] && second[i] ? 1 : 0;
         }
-        return good < MIN_MODULES && mayStillSay >= MIN_MODULES;
+        return count;
     }
 
     /**
@@ -222,19 +250,18 @@ final class OdometryGuard {
      * the limit comes from the second longest travel. With a module missing that can be far shorter, when
      * the robot turns while it drives, so then there is no such limit.
      */
-    private double maxTravelLikeTheOthers(boolean[] answering, SwerveModulePosition[] raw) {
-        int count = 0;
+    private double maxTravelLikeTheOthers(boolean[] good, SwerveModulePosition[] raw) {
+        if (countBoth(hasBaseline, good) < modules.length) {
+            return Double.POSITIVE_INFINITY;
+        }
         double longest = 0.0;
         double second = 0.0;
         for (int i = 0; i < modules.length; i++) {
-            if (hasBaseline[i] && answering[i] && isFinite(raw[i])) {
-                double travel = Math.abs(raw[i].distance - lastRaw[i].distance);
-                second = Math.max(second, Math.min(longest, travel));
-                longest = Math.max(longest, travel);
-                count++;
-            }
+            double travel = Math.abs(raw[i].distance - lastRaw[i].distance);
+            second = Math.max(second, Math.min(longest, travel));
+            longest = Math.max(longest, travel);
         }
-        return count == modules.length ? FASTER_THAN_ANOTHER * second + SLACK_METERS : Double.POSITIVE_INFINITY;
+        return FASTER_THAN_ANOTHER * second + SLACK_METERS;
     }
 
     private static boolean isFinite(SwerveModulePosition reading) {
@@ -339,11 +366,11 @@ final class OdometryGuard {
     }
 
     /**
-     * Whether too few modules counted to know how the robot moved, in the last sample that was not
-     * skipped.
+     * Whether too few modules counted in the last sample to know how the robot moved, with no pause going
+     * on that may still be made up for.
      */
     boolean isHolding() {
-        return usedCount < MIN_MODULES;
+        return usedCount < MIN_MODULES && beforePause == null;
     }
 
     /** Why a module did not count in the last sample. */
