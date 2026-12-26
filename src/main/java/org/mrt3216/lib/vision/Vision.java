@@ -501,7 +501,10 @@ public class Vision extends SubsystemBase {
         for (Measurement measurement : toFuse) {
             consumer.addVisionMeasurement(
                     measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
-            newestFused.put(measurement.cameraIndex(), measurement);
+            newestFused.merge( // a picture can come after a newer one
+                    measurement.cameraIndex(),
+                    measurement,
+                    (kept, late) -> late.timestamp() < kept.timestamp() ? kept : late);
         }
 
         updateRestartHeading();

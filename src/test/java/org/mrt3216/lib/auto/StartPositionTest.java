@@ -109,6 +109,7 @@ class StartPositionTest {
         boolean oneTag = false;
         /** How far its mount is off. */
         double wrongDeg = 0.0;
+        double ageSecs = 0.001;
 
         Camera(Supplier<Pose2d> truth) {
             this.truth = truth;
@@ -128,7 +129,7 @@ class StartPositionTest {
             inputs.frames =
                     new FrameObservation[] {
                         new FrameObservation(
-                                Timer.getTimestamp() - 0.001,
+                                Timer.getTimestamp() - ageSecs,
                                 !oneTag,
                                 new Transform3d(camera.getTranslation(), camera.getRotation()),
                                 0.3)
@@ -541,6 +542,25 @@ class StartPositionTest {
             loops(4);
             assertEquals("READY", said(), "that was two seconds ago");
         }
+    }
+
+    /** Carried away without a turn, so the wheels don't know. */
+    @Test
+    void aPictureThatComesLateDoesNotReplaceANewerOne() {
+        placeTwoCameras();
+        cameras.get(1).covered = true;
+        loops(110);
+        assertEquals("READY", said());
+        truth = new Pose2d(2.0, 4.5, BLUE_START.getRotation());
+        loops(2);
+        assertEquals("1.5 M FROM START", said());
+        truth = BLUE_START;
+        cameras.get(0).ageSecs = 0.1;
+        loops(1);
+        assertEquals("1.5 M FROM START", said(), "taken before that one");
+        cameras.get(0).ageSecs = 0.001;
+        loops(1);
+        assertEquals("READY", said());
     }
 
     /** Each camera is near the other one, and one of them says that our heading is right: the other says it isn't. */
