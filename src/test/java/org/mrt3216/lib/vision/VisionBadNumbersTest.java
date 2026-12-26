@@ -112,6 +112,13 @@ class VisionBadNumbersTest {
         return inputs;
     }
 
+    private static VisionIOInputs multiTagAt(double distanceMeters) {
+        VisionIOInputs inputs = multiTag(ROBOT);
+        Transform3d seen = new Transform3d(new Translation3d(distanceMeters, 0.0, 0.0), Rotation3d.ZERO);
+        inputs.tags = new TagObservation[] {new TagObservation(0, 1, seen, seen, 0.1, true)};
+        return inputs;
+    }
+
     private static VisionIOInputs multiTag(Pose3d robot) {
         VisionIOInputs inputs = new VisionIOInputs();
         Transform3d solved = new Transform3d(robot.getTranslation(), robot.getRotation());
@@ -181,16 +188,23 @@ class VisionBadNumbersTest {
     void aStdDevThatIsNotAboveZeroRefusesTheMeasurement() {
         CameraConfig precise = CAMERA.withAllowConstrained(true);
         for (double bad : new double[] {NAN, 0.0, -0.02}) {
-            VisionParams params = trust(bad, bad, bad, bad, 0.0);
-            for (VisionIOInputs inputs : List.of(multiTag(ROBOT), singleTag(tag1(0.05)), megatag2())) {
-                for (boolean precision : new boolean[] {false, true}) {
-                    Result result = run(precise, inputs, STRAIGHT, params, precision);
-                    assertRefused(RejectReason.BAD_STD_DEV, result, "trust " + bad);
+            for (double min : new double[] {0.0, DEFAULTS.minStdDevMeters()}) {
+                VisionParams params = trust(bad, bad, bad, bad, min);
+                for (VisionIOInputs inputs : List.of(multiTag(ROBOT), singleTag(tag1(0.05)), megatag2())) {
+                    for (boolean precision : new boolean[] {false, true}) {
+                        Result result = run(precise, inputs, STRAIGHT, params, precision);
+                        assertRefused(RejectReason.BAD_STD_DEV, result, "trust " + bad + ", floor " + min);
+                    }
                 }
             }
         }
-        Result floor = run(CAMERA, multiTag(ROBOT), STRAIGHT, trust(0.02, 0.04, 0.01, 0.02, NAN), false);
-        assertRefused(RejectReason.BAD_STD_DEV, floor, "a NaN floor");
+        for (double min : new double[] {NAN, 0.0}) {
+            // On top of the tag: 0 m away gives a std dev of 0, which only the floor makes usable.
+            Result floor = run(CAMERA, multiTagAt(0.0), STRAIGHT, trust(0.02, 0.04, 0.01, 0.02, min), false);
+            assertRefused(RejectReason.BAD_STD_DEV, floor, "floor " + min);
+            assertEquals(0.3, floor.rejected().get(0).reprojectionError(), 1e-9, "still a multi-tag solve");
+        }
+        assertUsed(ROBOT, run(multiTagAt(0.0), STRAIGHT), "0 m away with the usual floor");
     }
 
     @Test

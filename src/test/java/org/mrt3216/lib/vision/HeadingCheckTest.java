@@ -85,6 +85,7 @@ class HeadingCheckTest {
             check.addSample(0.1, Math.toRadians(degrees), 0.0);
         }
         assertTrue(check.isMismatched(LIMIT));
+        assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(LIMIT));
     }
 
     /** An alert too many costs a look; a heading trusted by half of the solves can cost the position. */
@@ -92,7 +93,7 @@ class HeadingCheckTest {
     void whenHalfOfTheSolvesDisagreeItIsAMismatch() {
         HeadingCheck check = HeadingCheck.defaults();
         addSamples(check, 0.0, 1.0, 0.0, 3);
-        addSamples(check, 0.0, 90.0, 0.0, 3);
+        addSamples(check, 0.0, 6.0, 0.0, 3); // the average of 1 and 6 would be within the limit
         assertTrue(check.isMismatched(LIMIT));
         assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(LIMIT));
     }

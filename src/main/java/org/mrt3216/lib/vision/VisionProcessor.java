@@ -268,7 +268,12 @@ public final class VisionProcessor {
         for (Measurement bad : accepted.stream().filter(m -> !(m.stdDevXY() > 0.0)).toList()) {
             accepted.remove(bad);
             rejected.add(
-                    new Rejection(cameraIndex, bad.timestamp(), bad.pose(), RejectReason.BAD_STD_DEV));
+                    new Rejection(
+                            cameraIndex,
+                            bad.timestamp(),
+                            bad.pose(),
+                            RejectReason.BAD_STD_DEV,
+                            bad.reprojectionError()));
         }
         return new Result(accepted, rejected);
     }
@@ -515,13 +520,14 @@ public final class VisionProcessor {
 
     /**
      * Position std dev {@code k * d^2 / n}, scaled by the camera's factor, never below the floor in
-     * {@code params}.
+     * {@code params}. NaN when {@code k} is not above zero: someone who types 0 to switch a source off
+     * must not get the floor, which is the most trust there is.
      */
     static double stdDevXY(
             double k, double distanceMeters, int tagCount, CameraConfig camera, VisionParams params) {
         double raw =
                 k * distanceMeters * distanceMeters / Math.max(1, tagCount) * camera.stdDevFactor();
-        return Math.max(params.minStdDevMeters(), raw);
+        return k > 0.0 ? Math.max(params.minStdDevMeters(), raw) : Double.NaN;
     }
 
     /** Timing and motion checks that apply to a whole frame. */
