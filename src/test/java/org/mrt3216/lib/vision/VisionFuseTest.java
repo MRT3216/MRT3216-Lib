@@ -4,16 +4,21 @@
 package org.mrt3216.lib.vision;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
+import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
+import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -76,6 +81,18 @@ class VisionFuseTest {
                 2.0,
                 RobotPoseType.MEGATAG_2,
                 firstTagIndex);
+    }
+
+    /** The clock stands still: a busy computer would make the poses too old to use (0.3 s). */
+    @BeforeEach
+    void stopTheClock() {
+        assertTrue(HAL.initialize());
+        SimHooks.pauseTiming();
+    }
+
+    @AfterEach
+    void startTheClock() {
+        SimHooks.resumeTiming();
     }
 
     @Test

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.hardware.Pigeon2;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -89,7 +90,14 @@ class GyroReturnTest {
                 assertEquals(lastFrame, PhoenixOdometryThread.frameTime(yaw.refresh(false)));
                 assertEquals(lastFrame, PhoenixOdometryThread.frameTime(pigeon.getYaw()), "a second copy");
             }
-            assertEquals(silentSecs < 1.0, yaw.getStatus().isOK(), "a long silence is a failed read");
+            // Phoenix fails the read once the last frame is 0.3 s old (measured here). A busy computer can
+            // take that long to get here, so a short silence is only called one when it really was.
+            double silence = Utils.getCurrentTimeSeconds() - lastFrame;
+            if (silentSecs > 1.0) {
+                assertFalse(yaw.getStatus().isOK(), "a long silence is a failed read");
+            } else if (silence < 0.28) {
+                assertTrue(yaw.getStatus().isOK(), "a short silence is not");
+            }
             assertEquals(turnDegrees, drive.getRotation().getDegrees(), 0.01, "the wheels turned it");
 
             sample(2, 0.0, METERS_PER_SAMPLE);

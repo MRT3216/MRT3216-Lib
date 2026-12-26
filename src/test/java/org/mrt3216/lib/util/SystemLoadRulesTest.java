@@ -2,6 +2,7 @@
 
 package org.mrt3216.lib.util;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -123,5 +124,63 @@ class SystemLoadRulesTest {
         String text = "MemTotal:  4096000 kB\nMemAvailable:  204800 kB\n";
         assertEquals(200.0, SystemLoadMonitor.parseMemAvailableMb(text), 1e-9);
         assertTrue(Double.isNaN(SystemLoadMonitor.parseMemAvailableMb("MemTotal: 1 kB\n")));
+    }
+
+    @Test
+    void defaultsArePinned() {
+        assertEquals(
+                new SystemLoadRules.Config(85.0, 5.0, 0.2, 5.0, 100.0, 5.0, 100.0, 3.0, 100.0, 5.0),
+                SystemLoadRules.Config.defaults());
+    }
+
+    /** Different numbers for every threshold and hold time, so none can stand in for another. */
+    private static final SystemLoadRules.Config DISTINCT =
+            new SystemLoadRules.Config(50.0, 2.0, 0.5, 3.0, 40.0, 4.0, 30.0, 5.0, 20.0, 6.0);
+
+    /** The first whole second at which each alert is on when everything sits exactly at its limit. */
+    @Test
+    void theLimitsThemselvesCountAndEachAlertWaitsItsOwnHoldTime() {
+        SystemLoadRules atLimits = new SystemLoadRules(DISTINCT);
+        for (int t = 0; t <= 8; t++) {
+            SystemLoadRules.Status s = atLimits.update(t, true, 50.0, 0.5, 40.0, 30.0, 20.0);
+            assertEquals(t >= 2, s.highCpu(), "CPU at " + t + " s");
+            assertEquals(t >= 3, s.overruns(), "overruns at " + t + " s");
+            assertTrue(s.stall(), "stall at " + t + " s");
+            assertEquals(t >= 5, s.heavyGc(), "GC at " + t + " s");
+            assertEquals(t >= 6, s.lowMemory(), "memory at " + t + " s");
+        }
+    }
+
+    @Test
+    void aStallIsOverWhenItsLatchTimeIsUp() {
+        SystemLoadRules latch = new SystemLoadRules(DISTINCT);
+        assertTrue(latch.update(10, true, 0, 0, 40.0, 0, 500).stall());
+        assertTrue(latch.update(13.9, true, 0, 0, 0, 0, 500).stall());
+        assertFalse(latch.update(14, true, 0, 0, 0, 0, 500).stall());
+    }
+
+    @Test
+    void lowMemoryCountsWhileDisabledToo() {
+        rules.update(0, false, 40, 0, 0, 0, 50);
+        assertTrue(rules.update(5, false, 40, 0, 0, 0, 50).lowMemory());
+    }
+
+    @Test
+    void countsTheProcStatFieldsThatAreRealTime() {
+        // user nice system idle iowait irq softirq steal, then guest time that user already has.
+        assertArrayEquals(
+                new long[] {255, 24},
+                SystemLoadMonitor.parseCpuStat("cpu  1 2 4 8 16 32 64 128 256 512\n"));
+        // An old kernel stops at idle.
+        assertArrayEquals(new long[] {15, 8}, SystemLoadMonitor.parseCpuStat("cpu 1 2 4 8\n"));
+        assertNull(SystemLoadMonitor.parseCpuStat("cpu 1 2 4\n"), "no idle time");
+        assertNull(SystemLoadMonitor.parseCpuStat("cpu0 1 2 4 8 16\n"), "one core is not the total");
+    }
+
+    @Test
+    void cpuPercentIsUnknownWhenAReadingIsMissingOrTheCountersWentBack() {
+        assertTrue(Double.isNaN(SystemLoadMonitor.cpuPercent(new long[] {1, 1}, null)));
+        assertTrue(
+                Double.isNaN(SystemLoadMonitor.cpuPercent(new long[] {100, 50}, new long[] {10, 5})));
     }
 }

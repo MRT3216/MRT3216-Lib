@@ -71,4 +71,24 @@ class CameraTransformCheckTest {
         assertEquals(0.0, mean.getY(), 1e-9);
         assertEquals(0.0, mean.getRotation().getZ(), 1e-9);
     }
+
+    /** Around a tag that is not square to the camera, so the order of the turns matters. */
+    @Test
+    void theAverageLiesBetweenTheSamplesWhateverWayTheTagFaces() {
+        Rotation3d middle = new Rotation3d(0.4, -0.3, 2.5);
+        Rotation3d wobble = new Rotation3d(0.0, 0.1, 0.0);
+        Rotation3d back = new Rotation3d(0.0, -0.1, 0.0);
+        Transform3d a = new Transform3d(Translation3d.ZERO, middle.rotateBy(wobble));
+        Transform3d b = new Transform3d(Translation3d.ZERO, middle.rotateBy(back));
+        Transform3d mean = CameraTransformCheck.average(List.of(a, b));
+        assertEquals(
+                0.0,
+                CameraTransformCheck.rotationError(mean, new Transform3d(Translation3d.ZERO, middle)),
+                1e-9);
+    }
+
+    @Test
+    void theAverageOfNothingIsZero() {
+        assertEquals(Transform3d.ZERO, CameraTransformCheck.average(List.of()));
+    }
 }

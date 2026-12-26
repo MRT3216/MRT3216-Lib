@@ -4,8 +4,13 @@ package org.mrt3216.lib.robot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class LibVersionTest {
     @Test
@@ -34,5 +39,21 @@ class LibVersionTest {
     void loadNeverThrowsWithoutTheFile() {
         // Lib's own build has no generated file.
         LibVersion.load();
+    }
+
+    @Test
+    void loadReadsTheFileTheBuildPutsNextToTheClasses(@TempDir Path resources) throws Exception {
+        Files.writeString(
+                resources.resolve("mrtlib-version.properties"), "sha=abc123\ndate=2026-12-10\ndirty=0\n");
+        URL classes = LibVersion.class.getProtectionDomain().getCodeSource().getLocation();
+        URL[] robotJar = {resources.toUri().toURL(), classes};
+        try (URLClassLoader loader =
+                new URLClassLoader(robotJar, ClassLoader.getPlatformClassLoader())) {
+            Object version =
+                    loader.loadClass(LibVersion.class.getName()).getMethod("load").invoke(null);
+            assertEquals(
+                    new LibVersion("abc123", "2026-12-10", "All changes committed").toString(),
+                    version.toString());
+        }
     }
 }

@@ -10,6 +10,7 @@ import static org.mrt3216.lib.vision.TagTestFields.OFFICIAL_FIELD;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -250,5 +251,86 @@ class TagApproachTest {
         int afterTrip = driveTargets.size();
         scheduler.run();
         assertEquals(afterTrip, driveTargets.size());
+    }
+
+    @Test
+    void everySizeAndDistanceMustBeARealNumberInItsRange() {
+        Field field = field(new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)));
+        Pose2d robot = new Pose2d(9.0, 4.0, Rotation2d.ZERO);
+        double infinite = Double.POSITIVE_INFINITY;
+        double[][] good = {{4.0, 1.0, SIZE, SIZE}, {infinite, 1.0, SIZE, SIZE}, {4.0, 0.0, SIZE, SIZE}};
+        double[][] bad = {
+            {-1.0, 1.0, SIZE, SIZE},
+            {4.0, -0.5, SIZE, SIZE},
+            {4.0, infinite, SIZE, SIZE},
+            {4.0, 1.0, 0.0, SIZE},
+            {4.0, 1.0, -SIZE, SIZE},
+            {4.0, 1.0, infinite, SIZE},
+            {4.0, 1.0, Double.NaN, SIZE},
+            {4.0, 1.0, SIZE, 0.0},
+            {4.0, 1.0, SIZE, -SIZE},
+            {4.0, 1.0, SIZE, infinite}
+        };
+        for (double[] s : good) {
+            assertTrue(
+                    TagApproach.poseInFrontOfNearestTag(field, robot, s[0], s[1], s[2], s[3]).isPresent(),
+                    Arrays.toString(s));
+        }
+        for (double[] s : bad) {
+            assertTrue(
+                    TagApproach.poseInFrontOfNearestTag(field, robot, s[0], s[1], s[2], s[3]).isEmpty(),
+                    Arrays.toString(s));
+        }
+    }
+
+    @Test
+    void theRangeIncludesTheLimitAndMayBeZero() {
+        Field field = field(new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)));
+        assertTrue(target(field, new Pose2d(12.0, 4.0, Rotation2d.ZERO)).isPresent(), "4 m away");
+        assertTrue(target(field, new Pose2d(12.01, 4.0, Rotation2d.ZERO)).isEmpty());
+        Pose2d onTheTag = new Pose2d(8.0, 4.0, Rotation2d.ZERO);
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, onTheTag, 0.0, 1.0, SIZE, SIZE).isPresent());
+    }
+
+    @Test
+    void theNearestTagWinsWhereverItIsInTheListAndTheFirstOfTwoEquals() {
+        FieldTag near = new FieldTag(1, new Pose3d(6.0, 4.0, 0.5, Rotation3d.ZERO));
+        FieldTag far = new FieldTag(2, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO));
+        FieldTag opposite = new FieldTag(3, new Pose3d(4.0, 4.0, 0.5, Rotation3d.ZERO));
+        Pose2d robot = new Pose2d(5.0, 4.0, Rotation2d.ZERO);
+        for (Field field : List.of(field(near, far), field(far, near), field(near, opposite))) {
+            assertEquals(7.0, target(field, robot).orElseThrow().getX(), EPS);
+        }
+        // Level with the robot along the field, but across it.
+        FieldTag across = new FieldTag(4, new Pose3d(5.0, 1.0, 0.5, Rotation3d.ZERO));
+        assertEquals(7.0, target(field(across, near), robot).orElseThrow().getX(), EPS);
+    }
+
+    /** Straight out from the tag, with the length of the robot along that line. */
+    @Test
+    void theTargetIsInLineWithTheTagAndTheRobotsLengthPointsAtIt() {
+        // The tag looks along the side wall, 0.5 m from it: 1.2 m long fits there, 1.2 m wide does not.
+        Field field = field(new FieldTag(1, new Pose3d(8.0, 0.5, 0.5, Rotation3d.ZERO)));
+        Pose2d robot = new Pose2d(9.0, 1.0, Rotation2d.ZERO);
+        Optional<Pose2d> target =
+                TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 1.2, 0.8);
+        assertTrue(target.isPresent(), "0.8 m wide fits");
+        assertEquals(9.0, target.get().getX(), EPS);
+        assertEquals(0.5, target.get().getY(), EPS);
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 0.8, 1.2).isEmpty());
+    }
+
+    /** A 1 by 1 m robot against each wall of the 16 by 8 m field: touching is still inside. */
+    @Test
+    void theFootprintMayTouchEachWallButNotCrossIt() {
+        Field field = field();
+        double[][] touching = {{0.5, 4.0}, {15.5, 4.0}, {8.0, 0.5}, {8.0, 7.5}};
+        double[][] crossing = {{0.49, 4.0}, {15.51, 4.0}, {8.0, 0.49}, {8.0, 7.51}};
+        for (int wall = 0; wall < 4; wall++) {
+            Pose2d touches = new Pose2d(touching[wall][0], touching[wall][1], Rotation2d.ZERO);
+            Pose2d crosses = new Pose2d(crossing[wall][0], crossing[wall][1], Rotation2d.ZERO);
+            assertTrue(TagApproach.footprintInsideField(field, touches, 1.0, 1.0), "wall " + wall);
+            assertFalse(TagApproach.footprintInsideField(field, crosses, 1.0, 1.0), "wall " + wall);
+        }
     }
 }

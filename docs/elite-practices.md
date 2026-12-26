@@ -55,8 +55,10 @@ each item's status lives.
 | 6995 NOMAD | [Robot-2025](https://github.com/frc6995/Robot-2025) | Choreo, custom helpers | Light read only |
 | 971 Spartan Robotics | [971-Robot-Code](https://github.com/frc971/971-Robot-Code) | C++, Bazel | Ideas only; not portable |
 
-We could not find public 2026 code from 254, or public 2025 or 2026 code from 3005, 4414, 1690 and
-111. 6328's 2026 code runs Java on a Mac mini with the roboRIO as a thin C++ I/O layer ("Idun");
+As of Dec 25, 2026, searches found no public 2026 code from 254, 1690, 3005, 4414 or 4481. For the
+teams added since Dec 7, see "Re-check, Dec 25, 2026" below.
+
+6328's 2026 code runs Java on a Mac mini with the roboRIO as a thin C++ I/O layer ("Idun");
 their README says Systemcore makes that unnecessary in 2027, so we take their ideas, not that
 architecture.
 
@@ -64,6 +66,55 @@ Where we already match or lead: AdvantageKit IO pattern with a Phoenix odometry 
 reject reasons per camera, camera-transform check, heading check against multi-tag, std-dev floor,
 timestamp-sorted fusion, and unit tests on vision math. One difference to measure on Testy: 6328
 divides vision std dev by tag count squared (k·d²/n²); we divide by n.
+
+## Re-check, Dec 25, 2026
+
+Teams whose 2026 code was not read on Dec 7. The public repositories of 6328, 1678 and 2910 have not
+changed since then. This comes from reading code; nothing here has been tried on our robots.
+
+| Team | Repository | Stack | Worth taking |
+| --- | --- | --- | --- |
+| 3476 Code Orange (Dec 3) | [FRC-2026-Public](https://github.com/FRC3476/FRC-2026-Public), BSD | SystemCore, WPILib 2027 alpha 8, Commands v2, Phoenix 6, AdvantageKit | Logs kept on the SystemCore; a flywheel tuner that puts the old settings back when it ends |
+| 604 Quixilver (Sep 18) | [2026-public](https://github.com/frc604/2026-public), BSD | WPILib 2026, own swerve library, 13 unit test classes | Shots corrected for robot tilt; less drive current while shooting |
+| 6995 NOMAD (Nov 8) | [Offseasonbot-2026-public](https://github.com/frc6995/Offseasonbot-2026-public), no team license found: ideas only | WPILib 2026, Phoenix 6, BLine | Current limits set by rules; checks for a camera on a turret |
+| 581 Blazing Bulldogs (still active) | [offseason-2026](https://github.com/team581/offseason-2026), no license found: ideas only | WPILib 2026, Phoenix 6 | Not read in depth; the Dec 23 research covers 581 ([issue 162](https://github.com/MRT3216/MRT3216-Lib/issues/162)) |
+| 180 SPAM (Oct 15) | [2026-public](https://github.com/frc180/2026-public), no team license found | WPILib 2026, Phoenix 6, Choreo | Nothing new; its shot aiming credits 6328's |
+| 111 WildStang (Mar 5) | [2026_111_robot_software](https://github.com/wildstang/2026_111_robot_software) | WPILib 2026 | Nothing; an in-season snapshot |
+
+3476 [says](https://www.chiefdelphi.com/t/code-orange-3476-cad-and-code-release-2026/526692) its
+SystemCore code ran at two offseason events, so it is the closest public match to our 2027 move.
+
+**For any game:**
+
+1. **Keep a log when there is no USB stick.** 3476 logs to `/home/systemcore/logs` and deletes the
+   oldest logs when less than 1 GB is free
+   ([Robot.java](https://github.com/FRC3476/FRC-2026-Public/blob/main/Rebuilt-Systemcore/src/main/java/frc/robot/Robot.java)).
+   Our `MrtRobot` uses AdvantageKit's default, `/U/logs`. With no stick, AdvantageKit raises an alert
+   and saves nothing, and `MatchSummaryWriter` writes nothing either. Follow-up:
+   [issue 212](https://github.com/MRT3216/MRT3216-Lib/issues/212).
+2. **Lower current limits by robot state.** While shooting, 604 halves its drive supply limit from
+   40 A to 20 A, and 6995 cuts its own from 42 A to 10 A. 6995 lists each motor's normal limit and
+   the rules that lower it, and uses the lowest that applies. It sends a change at most every 0.1 s,
+   from a background thread, so the robot loop does not wait for the motor. This fits the
+   current-sharing idea in issue 162, which is not approved yet.
+
+**If 2027 is a shooting game:**
+
+1. **Correct the shot for tilt.** 604 turns the wanted launch velocity into the tilted robot's frame
+   using gyro roll and pitch, while the driver holds a button
+   ([LaunchCalculator.java](https://github.com/frc604/2026-public/blob/main/FRC-2026/src/main/java/frc/quixlib/math/LaunchCalculator.java)).
+   Our `ShotSolver` assumes a level robot.
+2. **Include acceleration in the latency step.** 604 predicts the pose 50 ms ahead from velocity and
+   acceleration, then solves 5 ms either side of that to get the aim's speed and acceleration.
+   `ShotSolver` uses velocity only.
+3. **Shoot only with a recent multi-tag fix.** 604 feeds only if a multi-tag solve arrived in the
+   last 0.5 s.
+4. **A camera on a turret.** 6995 rejects a frame if the turret was turning faster than 180 degrees
+   per second, or if the camera angle in use was more than 3 degrees off the turret's angle when the
+   frame was taken.
+5. **Tune the flywheel safely.** 3476's tuner waits for a steady speed, fits the gains, checks them
+   across the speed range and only reports them. It stops on stale data, low battery or overspeed
+   ([FlywheelAutoTuneCommand.java](https://github.com/FRC3476/FRC-2026-Public/blob/main/Rebuilt-Systemcore/src/main/java/frc/robot/commands/FlywheelAutoTuneCommand.java)).
 
 ## Vision pose fusion
 

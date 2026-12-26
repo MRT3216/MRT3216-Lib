@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.wpilib.simulation.AlertSim;
+import org.wpilib.util.Alert;
 
 class MotorResetMonitorTest {
     @Test
@@ -135,5 +137,32 @@ class MotorResetMonitorTest {
     @Test
     void motorInputsDefaultsToNoReset() {
         assertFalse(new MotorInputs().resetOccurred);
+    }
+
+    /** A reboot before homing loses nothing. One after homing must be seen, until it is homed again. */
+    @Test
+    void theAlertNamesTheMotorAndIsOnOnlyWhileAHomedPositionIsLost() {
+        MotorResetMonitor monitor = new MotorResetMonitor("Test/RebootAlert");
+        monitor.update(true);
+        assertEquals(0, rebootAlerts().size(), "never homed");
+        monitor.markHomed();
+        monitor.update(false);
+        assertEquals(0, rebootAlerts().size());
+
+        monitor.update(true);
+        assertEquals(1, rebootAlerts().size());
+        assertEquals(Alert.Level.HIGH, rebootAlerts().get(0).level);
+        monitor.update(false);
+        assertEquals(1, rebootAlerts().size(), "still lost on the next loop");
+        assertEquals(2, monitor.resetCount());
+
+        monitor.markHomed();
+        assertEquals(0, rebootAlerts().size());
+    }
+
+    private static List<AlertSim.AlertInfo> rebootAlerts() {
+        return Arrays.stream(AlertSim.getActive())
+                .filter(alert -> alert.text.contains("Test/RebootAlert"))
+                .toList();
     }
 }
