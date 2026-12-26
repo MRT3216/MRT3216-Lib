@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -31,15 +32,21 @@ public interface MatchSummaryWriter {
     void write(String fileName, String json);
 
     /**
-     * Writes into {@code directory} on a background thread: the content goes to a temporary file and
-     * is then renamed over the final name, so power cut mid-write leaves the older complete file, not
-     * half a file. Both steps are forced onto the disk, so a robot switched off after them keeps the
-     * file. Does nothing if the directory does not exist (no USB stick), and does not create it.
+     * Writes into {@code directory} on a background thread. Does nothing if the directory does not
+     * exist (no USB stick), and does not create it.
      *
-     * <p>A later write of the same name replaces this writer's own file, never one from before a
-     * restart: when {@code Q12.summary.json} is already there at the first write, this writer uses
-     * {@code Q12.boot2.summary.json} from then on. So make one writer when the robot code starts. A
-     * second file also shows that the code restarted during that match.
+     * <p>The content goes to a temporary file, is forced onto the disk, and is then renamed over the
+     * final name. Where the file system renames in one step, a power cut mid-write leaves the older
+     * complete file, not half a file. Where the folder can be forced onto the disk too, a robot
+     * switched off after that keeps the new file. The rest is best effort: without a one-step rename a
+     * power cut can lose both under the final name, and without a forced folder it can lose the
+     * latest. A FAT or exFAT stick may promise less than a Linux file system.
+     *
+     * <p>A write only replaces a file that still holds exactly what this writer last put there under
+     * that name. Any other file stays, from before a restart or on another USB stick: when {@code
+     * Q12.summary.json} is such a file, this writer uses the first free name of {@code
+     * Q12.boot2.summary.json}, {@code Q12.boot3.summary.json} and so on. So make one writer when the
+     * robot code starts. The number counts files, and does not prove a restart.
      *
      * @param directory the log folder, for example {@code /U/logs}
      * @return the writer
@@ -53,8 +60,9 @@ public interface MatchSummaryWriter {
                             thread.setDaemon(true);
                             return thread;
                         });
-        // Only used on that thread: the name on disk for each name asked for.
-        Map<String, String> namesThisBoot = new HashMap<>();
+        record Written(String name, String text) {}
+        // Only used on that thread: what was last written for each name asked for.
+        Map<String, Written> lastWritten = new HashMap<>();
         return (fileName, json) ->
                 executor.execute(
                         () -> {
@@ -62,9 +70,12 @@ public interface MatchSummaryWriter {
                                 if (!Files.isDirectory(directory)) {
                                     return;
                                 }
+                                Written last = lastWritten.get(fileName);
+                                // The stick may have been swapped since the last write.
                                 String name =
-                                        namesThisBoot.computeIfAbsent(
-                                                fileName, wanted -> freeName(directory, wanted));
+                                        last != null && holds(directory.resolve(last.name()), last.text())
+                                                ? last.name()
+                                                : freeName(directory, fileName);
                                 Path target = directory.resolve(name);
                                 Path temp = directory.resolve(name + ".tmp");
                                 writeToDisk(temp, json);
@@ -80,6 +91,7 @@ public interface MatchSummaryWriter {
                                             target,
                                             StandardCopyOption.REPLACE_EXISTING);
                                 }
+                                lastWritten.put(fileName, new Written(name, json));
                                 forceFolder(directory);
                             } catch (IOException | RuntimeException e) {
                                 // Best effort: the summary is also in the log under Summary/.
@@ -108,7 +120,16 @@ public interface MatchSummaryWriter {
         try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
             channel.force(true);
         } catch (IOException e) {
-            // The file is complete either way; only its new name may come later.
+            // Best effort: the file's content is on the disk, but a power cut may still undo its rename.
+        }
+    }
+
+    /** Whether the file is there with exactly this text. One that cannot be read is not. */
+    private static boolean holds(Path file, String text) {
+        try {
+            return Arrays.equals(Files.readAllBytes(file), text.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            return false;
         }
     }
 

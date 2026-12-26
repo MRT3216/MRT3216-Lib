@@ -10,17 +10,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * What a restart of the robot code leaves on disk. Each writer from {@code toDirectory} stands for one
+ * What a restart of the robot code, or another USB stick, leaves on disk. Each writer from {@code toDirectory} stands for one
  * boot, because the robot makes exactly one when its code starts.
  */
 class MatchSummaryRestartTest {
     private static final String KEY = "EV_QUALIFICATION12_0";
 
-    @TempDir Path directory;
+    @TempDir Path sticks;
+    /** Where the robot sees the stick that is plugged in. */
+    private Path directory;
+
+    @BeforeEach
+    void plugInAStick() throws Exception {
+        directory = Files.createDirectory(sticks.resolve("U"));
+    }
     private int fences = 0;
 
     /** Writes happen in order on one thread, so once a later file is there the earlier ones are over. */
@@ -76,6 +84,7 @@ class MatchSummaryRestartTest {
         assertEquals(before, read(KEY + ".summary.json"));
         String after = read(KEY + ".boot2.summary.json");
         assertTrue(after.contains("\"minBatteryVolts\":12.2"), after);
+        assertTrue(after.contains("\"brownouts\":0"), after);
         assertEquals(List.of(KEY + ".boot2.summary.json", KEY + ".summary.json"), summaries());
     }
 
@@ -110,6 +119,48 @@ class MatchSummaryRestartTest {
             finish(writer);
         }
         assertEquals(List.of("EV.1_Q12", "EV.1_Q12.boot2"), summaries());
+    }
+
+    /** The other stick was in the robot for this match too, in another boot. */
+    @Test
+    void aStickSwappedDuringTheMatchKeepsWhatItHolds() throws Exception {
+        MatchSummaryWriter writer = MatchSummaryWriter.toDirectory(directory);
+        writer.write("Q12.summary.json", "auto end");
+        finish(writer);
+
+        Path first = Files.move(directory, sticks.resolve("first"));
+        Files.createDirectory(directory);
+        Files.writeString(directory.resolve("Q12.summary.json"), "another boot's");
+        writer.write("Q12.summary.json", "DS disconnect");
+        writer.write("Q12.summary.json", "teleop end");
+        finish(writer);
+        assertEquals(List.of("Q12.boot2.summary.json", "Q12.summary.json"), summaries());
+        assertEquals("another boot's", read("Q12.summary.json"));
+        assertEquals("teleop end", read("Q12.boot2.summary.json"));
+
+        // Back to the first one: what it holds is older than the last write, so it stays as well.
+        Files.move(directory, sticks.resolve("second"));
+        Files.move(first, directory);
+        writer.write("Q12.summary.json", "E-stop");
+        finish(writer);
+        assertEquals("auto end", read("Q12.summary.json"));
+        assertEquals("E-stop", read("Q12.boot2.summary.json"));
+    }
+
+    @Test
+    void aStickPluggedInLateKeepsWhatItHolds() throws Exception {
+        Path late = Files.move(directory, sticks.resolve("late"));
+        Files.writeString(late.resolve("Q12.summary.json"), "another boot's");
+        MatchSummaryWriter writer = MatchSummaryWriter.toDirectory(directory);
+        writer.write("Q12.summary.json", "auto end"); // no stick
+        // The writer has no sign of a write it skipped, so give its thread the time for it.
+        Thread.sleep(200);
+        Files.move(late, directory);
+        writer.write("Q12.summary.json", "teleop end");
+        finish(writer);
+        assertEquals(List.of("Q12.boot2.summary.json", "Q12.summary.json"), summaries());
+        assertEquals("another boot's", read("Q12.summary.json"));
+        assertEquals("teleop end", read("Q12.boot2.summary.json"));
     }
 
     /** A temporary file is what a power cut in the middle of a write leaves: it is not a summary. */
