@@ -235,6 +235,11 @@ public class Module {
         return sample >= inputs.odometryValid.length || inputs.odometryValid[sample];
     }
 
+    /** Whether the positions of a sample that is not valid were only late. */
+    boolean isOdometryLate(int sample) {
+        return sample < inputs.odometryLate.length && inputs.odometryLate[sample];
+    }
+
     /** Timestamps of the odometry samples received this cycle. */
     public double[] getOdometryTimestamps() {
         return inputs.odometryTimestamps;

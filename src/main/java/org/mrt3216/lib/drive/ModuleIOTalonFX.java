@@ -80,6 +80,7 @@ public class ModuleIOTalonFX implements ModuleIO {
     // Timestamp inputs from the odometry thread
     private final Queue<Double> timestampQueue;
     private final Queue<Boolean> odometryValidQueue;
+    private final Queue<Boolean> odometryLateQueue;
 
     // Inputs from drive motor
     private final StatusSignal<Angle> drivePosition;
@@ -136,6 +137,15 @@ public class ModuleIOTalonFX implements ModuleIO {
             SwerveConfig config,
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
                     constants) {
+        this(config, constants, PhoenixOdometryThread.getInstance());
+    }
+
+    /** For tests, which read a thread of their own by hand. */
+    ModuleIOTalonFX(
+            SwerveConfig config,
+            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+                    constants,
+            PhoenixOdometryThread odometryThread) {
         this.constants = constants;
         this.odometryFrequencyHz = config.odometryFrequencyHz();
         this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
@@ -209,7 +219,6 @@ public class ModuleIOTalonFX implements ModuleIO {
                 () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
 
         // Register with the odometry thread
-        PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         timestampQueue = odometryThread.makeTimestampQueue();
 
@@ -232,6 +241,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnPositionQueue = odometryThread.registerSignal(odometryTurnPosition);
         odometryValidQueue =
                 odometryThread.makeArrivingQueue(odometryDrivePosition, odometryTurnPosition);
+        odometryLateQueue = odometryThread.makeLateQueue(odometryDrivePosition, odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();
         turnCurrent = turnTalon.getStatorCurrent();
@@ -362,8 +372,10 @@ public class ModuleIOTalonFX implements ModuleIO {
             inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
         }
         inputs.odometryValid = new boolean[odometryValidQueue.size()];
+        inputs.odometryLate = new boolean[inputs.odometryValid.length];
         for (int i = 0; i < inputs.odometryValid.length; i++) {
             inputs.odometryValid[i] = odometryValidQueue.remove();
+            inputs.odometryLate[i] = odometryLateQueue.remove();
         }
         timestampQueue.clear();
         drivePositionQueue.clear();

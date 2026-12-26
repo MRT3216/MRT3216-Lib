@@ -6,6 +6,7 @@
 package org.mrt3216.lib.drive;
 
 import com.ctre.phoenix6.BaseStatusSignal;
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,7 +41,8 @@ public final class PhoenixOdometryThread extends Thread {
 
     /**
      * A position older than this is too old for odometry. Looser than {@link #MAX_SIGNAL_AGE_SECS},
-     * so a short hiccup of the whole bus does not throw away the distance driven during it.
+     * so a short hiccup of the whole bus does not throw away the distance driven during it: see {@link
+     * OdometryGuard}.
      */
     static final double MAX_POSITION_AGE_SECS = 0.04;
 
@@ -64,6 +66,9 @@ public final class PhoenixOdometryThread extends Thread {
 
     private final List<BaseStatusSignal[]> arrivingSignals = new ArrayList<>();
     private final List<Queue<Boolean>> arrivingQueues = new ArrayList<>();
+
+    private final List<BaseStatusSignal[]> lateSignals = new ArrayList<>();
+    private final List<Queue<Boolean>> lateQueues = new ArrayList<>();
 
     private final List<BaseStatusSignal> frameTimeSignals = new ArrayList<>();
     private final List<Queue<Double>> frameTimeQueues = new ArrayList<>();
@@ -171,6 +176,22 @@ public final class PhoenixOdometryThread extends Thread {
     }
 
     /**
+     * Returns a new queue that receives, for each sample, whether these signals were {@link #onlyLate}.
+     * Pass the same objects given to {@link #registerSignal(StatusSignal)}.
+     */
+    Queue<Boolean> makeLateQueue(BaseStatusSignal... signals) {
+        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
+        ODOMETRY_LOCK.lock();
+        try {
+            lateSignals.add(signals.clone());
+            lateQueues.add(queue);
+        } finally {
+            ODOMETRY_LOCK.unlock();
+        }
+        return queue;
+    }
+
+    /**
      * Returns a new queue that receives, for each sample, the {@link #frameTime} of this signal. Pass
      * the same object given to {@link #registerSignal(StatusSignal)}.
      */
@@ -214,6 +235,24 @@ public final class PhoenixOdometryThread extends Thread {
             }
         }
         return true;
+    }
+
+    /**
+     * Whether no message of at least one of these signals came in time, and all the last ones are still
+     * recent. Phoenix calls a signal stale within two sample periods. Never true when {@link
+     * #allArriving} is.
+     */
+    static boolean onlyLate(BaseStatusSignal... signals) {
+        boolean late = false;
+        for (BaseStatusSignal signal : signals) {
+            boolean stale = signal.getStatus() == StatusCode.CanMessageStale;
+            if (!stale && !signal.getStatus().isOK()
+                    || signal.getTimestamp().getLatency() > MAX_POSITION_AGE_SECS) {
+                return false;
+            }
+            late |= stale;
+        }
+        return late;
     }
 
     /**
@@ -322,6 +361,10 @@ public final class PhoenixOdometryThread extends Thread {
             for (int i = 0; i < arriving.length; i++) {
                 arriving[i] = allArriving(arrivingSignals.get(i));
             }
+            boolean[] late = new boolean[lateSignals.size()];
+            for (int i = 0; i < late.length; i++) {
+                late[i] = onlyLate(lateSignals.get(i));
+            }
             double[] frameTimes = new double[frameTimeSignals.size()];
             for (int i = 0; i < frameTimes.length; i++) {
                 frameTimes[i] = frameTime(frameTimeSignals.get(i));
@@ -335,6 +378,9 @@ public final class PhoenixOdometryThread extends Thread {
             }
             for (int i = 0; i < arriving.length; i++) {
                 arrivingQueues.get(i).offer(arriving[i]);
+            }
+            for (int i = 0; i < late.length; i++) {
+                lateQueues.get(i).offer(late[i]);
             }
             for (int i = 0; i < frameTimes.length; i++) {
                 frameTimeQueues.get(i).offer(frameTimes[i]);

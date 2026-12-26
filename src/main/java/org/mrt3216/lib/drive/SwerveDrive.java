@@ -111,6 +111,12 @@ public class SwerveDrive extends SubsystemBase
                     "Too few swerve modules are answering to track the robot's position."
                             + " Only vision moves it now.",
                     Alert.Level.HIGH);
+    private static final Alert odometryLossyAlert =
+            new Alert(
+                    "Drive/OdometryLossy",
+                    "Swerve modules keep missing messages: the robot's position may be off."
+                            + " Check the drive's CAN bus.",
+                    Alert.Level.HIGH);
     private final ImuMountCheck imuMountCheck = new ImuMountCheck();
     private double lastImuCheckTime = Double.NaN;
 
@@ -317,6 +323,7 @@ public class SwerveDrive extends SubsystemBase
             sampleCount = Math.min(sampleCount, module.getOdometryPositions().length);
         }
         boolean[] modulesAnswering = new boolean[4];
+        boolean[] modulesLate = new boolean[4];
         String[] odometryRejects = new String[4];
         long[] odometryRejectCounts = new long[4];
         boolean odometryHeld = false;
@@ -328,9 +335,10 @@ public class SwerveDrive extends SubsystemBase
             for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
                 modulePositions[moduleIndex] = modules[moduleIndex].getOdometryPositions()[i];
                 modulesAnswering[moduleIndex] = modules[moduleIndex].isOdometryValid(i);
+                modulesLate[moduleIndex] = modules[moduleIndex].isOdometryLate(i);
             }
             // A module with bad readings must not move the pose: the others stand in for it.
-            odometryGuard.update(sampleTimestamps[i], modulesAnswering, modulePositions);
+            odometryGuard.update(sampleTimestamps[i], modulesAnswering, modulesLate, modulePositions);
             for (int moduleIndex = 0; moduleIndex < 4; moduleIndex++) {
                 if (odometryGuard.reject(moduleIndex) != OdometryGuard.Reject.NONE) {
                     odometryRejects[moduleIndex] = odometryGuard.reject(moduleIndex).name();
@@ -363,6 +371,7 @@ public class SwerveDrive extends SubsystemBase
         Logger.recordOutput("Drive/OdometryGuard/Held", odometryHeld);
         if (sampleCount > 0) {
             odometryHeldAlert.set(odometryHeld && odometryStarted);
+            odometryLossyAlert.set(odometryGuard.isLosingMessages());
             odometryStarted = true;
         }
 
@@ -639,6 +648,7 @@ public class SwerveDrive extends SubsystemBase
         if (headingSet.byDriver) {
             headingSetByDriverCount++;
         }
+        odometryGuard.forgetPause(); // the new pose already has what was driven until now
         resetEstimate(pose);
         if (simTruePose != null && !simPlaced) {
             simTruePose.reset(getModulePositions(), pose);

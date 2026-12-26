@@ -10,14 +10,20 @@ import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
+import org.mrt3216.lib.mechanisms.ProLicense;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.system.Timer;
 import org.wpilib.units.measure.Angle;
@@ -73,6 +79,154 @@ class PhoenixOdometryThreadTest {
                 if (talon != null) {
                     talon.close();
                 }
+            }
+        }
+    }
+
+    /**
+     * A motor goes silent: its samples, and those of a pair with it, are late until its last message is
+     * too old, and then bad. The motor that still sends is never late for that.
+     */
+    @Test
+    void aSilentMotorIsLateFirstAndThenBad() throws InterruptedException {
+        CANBus bus = new CANBus("");
+        try (TalonFX live = new TalonFX(52, bus);
+                TalonFX faulty = new TalonFX(53, bus)) {
+            StatusSignal<Angle> livePosition = SimulatedMotors.awaitAnswer(live).getPosition();
+            StatusSignal<Angle> faultyPosition = SimulatedMotors.awaitAnswer(faulty).getPosition();
+            SimulatedMotors.setRate(livePosition, RATE_HZ);
+            PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
+            thread.configure(RATE_HZ, true);
+            thread.registerSignal(livePosition);
+            thread.registerSignal(faultyPosition);
+            Queue<Boolean> good = thread.makeArrivingQueue(faultyPosition, livePosition);
+            Queue<Boolean> late = thread.makeLateQueue(faultyPosition, livePosition);
+            Queue<Boolean> faultyLate = thread.makeLateQueue(faultyPosition);
+            Queue<Boolean> liveLate = thread.makeLateQueue(livePosition);
+            int seenLate = 0;
+            // Again until it was seen: on a busy machine the first late sample can be too old already
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (seenLate < 5) {
+                assertTrue(System.nanoTime() < deadline, "seen late only " + seenLate + " times");
+                SimulatedMotors.setRate(faulty.getPosition(false), RATE_HZ);
+                sampleUntil(thread, good, true, late, faultyLate, liveLate);
+                SimulatedMotors.setRate(faulty.getPosition(false), 0.0);
+                double age;
+                do {
+                    double agedBefore = System.nanoTime() / 1e9;
+                    thread.sampleOnce();
+                    boolean isLate = faultyLate.remove();
+                    boolean pairIsGood = good.remove();
+                    boolean pairIsLate = late.remove();
+                    age = faultyPosition.getTimestamp().getLatency(); // only grew since the sample
+                    double ageAtLeast = age - (System.nanoTime() / 1e9 - agedBefore);
+                    boolean stale = faultyPosition.getStatus() == StatusCode.CanMessageStale;
+                    boolean liveIsStale = livePosition.getStatus() == StatusCode.CanMessageStale;
+                    assertFalse(pairIsGood && pairIsLate);
+                    if (age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                        assertEquals(stale, isLate, age + " s old");
+                    }
+                    if (ageAtLeast > PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                        assertFalse(isLate || pairIsLate, "too old to be only late, " + age);
+                    }
+                    if (livePosition.getStatus().isOK()) {
+                        assertFalse(liveLate.peek(), "the other motor's silence is not its own");
+                        double liveAge = livePosition.getTimestamp().getLatency();
+                        if (isLate && liveAge <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                            assertTrue(pairIsLate, "one late motor makes the pair late");
+                        }
+                    }
+                    liveLate.remove();
+                    seenLate += isLate && !liveIsStale ? 1 : 0;
+                } while (age < 0.1);
+                assertFalse(PhoenixOdometryThread.onlyLate(faultyPosition));
+            }
+        }
+    }
+
+    /** What a module's hardware code logs of a pause: good, late, bad. */
+    @Test
+    void theModuleLogsLateAndBadApart() throws Exception {
+        CANBus bus = new CANBus("");
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.WheelRadius = 0.05;
+        m.DriveMotorId = 19;
+        m.SteerMotorId = 20;
+        m.EncoderId = 19;
+        m.DriveMotorGearRatio = 6.0;
+        m.SteerMotorGearRatio = 12.8;
+        m.SlipCurrent = 60.0;
+        m.FeedbackSource = SwerveModuleConstants.SteerFeedbackType.FusedCANcoder;
+        m.DriveMotorInitialConfigs = new TalonFXConfiguration();
+        m.SteerMotorInitialConfigs = new TalonFXConfiguration();
+        m.EncoderInitialConfigs = new CANcoderConfiguration();
+        SwerveConfig config =
+                new SwerveConfig(
+                        bus, 0, null, m, m, m, m, 4.0, RATE_HZ, true, 50.0, 5.0, 1.5, null, null, null);
+        // A thread of its own: any other test in this JVM may have started the shared one
+        PhoenixOdometryThread thread = new PhoenixOdometryThread();
+        try (TalonFX drive = new TalonFX(19, bus);
+                TalonFX steer = new TalonFX(20, bus);
+                CANcoder cancoder = new CANcoder(19, bus)) {
+            SimulatedMotors.awaitAnswer(drive);
+            SimulatedMotors.awaitAnswer(steer);
+            cancoder.getSimState().setSupplyVoltage(12.0);
+            ModuleIO io = new ModuleIOTalonFX(config, m, thread);
+            // All of these are in one message with the position, sent as often as any of them asks for
+            for (TalonFX motor : List.of(drive, steer)) {
+                for (BaseStatusSignal signal :
+                        List.of(
+                                motor.getVelocity(false),
+                                motor.getMotorVoltage(false),
+                                motor.getStatorCurrent(false),
+                                motor.getSupplyCurrent(false),
+                                motor.getDeviceTemp(false),
+                                motor.getFaultField(false),
+                                new ProLicense(motor).signal())) {
+                    SimulatedMotors.setRate(signal, 0.0);
+                }
+                SimulatedMotors.setRate(motor.getPosition(false), RATE_HZ);
+            }
+            for (TalonFX silent : List.of(drive, steer)) {
+                StatusSignal<Angle> position = silent.getPosition(false);
+                StatusSignal<Angle> other = (silent == drive ? steer : drive).getPosition(false);
+                ModuleIO.ModuleIOInputs inputs = new ModuleIO.ModuleIOInputs();
+                int good = 0;
+                int late = 0;
+                int bad = 0;
+                long deadline = System.nanoTime() + 20_000_000_000L;
+                while (good < 20 || late < 5 || bad < 5) {
+                    assertTrue(
+                            System.nanoTime() < deadline, good + " good, " + late + " late, " + bad + " bad");
+                    SimulatedMotors.setRate(position, RATE_HZ);
+                    for (int i = 0; i < 40; i++) {
+                        if (i == 20) {
+                            SimulatedMotors.setRate(position, 0.0);
+                        }
+                        BaseStatusSignal.refreshAll(position, other);
+                        thread.sampleOnce();
+                        io.updateInputs(inputs);
+                        assertEquals(1, inputs.odometryValid.length);
+                        assertEquals(1, inputs.odometryLate.length);
+                        assertFalse(inputs.odometryValid[0] && inputs.odometryLate[0]);
+                        good += inputs.odometryValid[0] ? 1 : 0;
+                        late += inputs.odometryLate[0] ? 1 : 0;
+                        bad += !inputs.odometryValid[0] && !inputs.odometryLate[0] ? 1 : 0;
+                        // The sample saw these messages or newer ones, and they only got older since
+                        double age =
+                                Math.max(
+                                        position.getTimestamp().getLatency(),
+                                        other.getTimestamp().getLatency());
+                        if (i > 20 && age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
+                            assertTrue(
+                                    inputs.odometryValid[0] || inputs.odometryLate[0],
+                                    "not too old yet: " + age);
+                        }
+                    }
+                    assertFalse(inputs.odometryValid[0] || inputs.odometryLate[0], "silent for long");
+                }
+                SimulatedMotors.setRate(position, RATE_HZ);
             }
         }
     }

@@ -57,6 +57,13 @@ public interface ModuleIO {
          */
         public boolean[] odometryValid = new boolean[] {};
 
+        /**
+         * For each sample that is not valid, whether its positions were only late: no message came in
+         * time, and the last one is still recent. {@link OdometryGuard} waits for the next one if it
+         * must. False where there is no entry.
+         */
+        public boolean[] odometryLate = new boolean[] {};
+
         public double[] odometryTimestamps = new double[] {};
         public double[] odometryDrivePositionsRad = new double[] {};
         public Rotation2d[] odometryTurnPositions = new Rotation2d[] {};
