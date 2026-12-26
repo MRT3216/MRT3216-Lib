@@ -194,10 +194,18 @@ public abstract class MrtRobot extends LoggedRobot {
         LoggedTracer.record("RobotContainer");
         // The logged timestamp, not the wall clock, so a replay sees the same loop times and hold
         // times.
-        double nowSecs = Logger.getTimestampNanos() / 1e9;
+        double nowSecs = logTimestampSecs(Logger.getTimestampNanos());
         updateLowBattery(nowSecs);
         updateSummary(nowSecs);
         systemLoad.update();
+    }
+
+    /**
+     * Seconds from an AdvantageKit log timestamp. {@code Logger.getTimestamp()} is in nanoseconds
+     * since AdvantageKit 27 (it was microseconds before).
+     */
+    static double logTimestampSecs(long timestampNanos) {
+        return timestampNanos / 1e9;
     }
 
     /** Reads the robot-level values as logged inputs and starts a new match before anything reports. */
@@ -262,6 +270,11 @@ public abstract class MrtRobot extends LoggedRobot {
         double secondsDisabled = Math.max(0.0, nowSecs - since);
         boolean alertOn = monitor.update(inputs.enabled, inputs.batteryVolts, secondsDisabled);
         return new LowBatteryStep(alertOn, since);
+    }
+
+    /** Whether the low-battery alert is on, for tests. */
+    boolean lowBatteryAlertOn() {
+        return lowBattery.isOn();
     }
 
     private void updateLowBattery(double nowSecs) {

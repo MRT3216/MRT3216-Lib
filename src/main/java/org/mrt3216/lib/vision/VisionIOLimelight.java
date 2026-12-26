@@ -42,6 +42,7 @@ public class VisionIOLimelight implements VisionIO {
     private final DoubleArrayPublisher cameraPosePublisher;
     private final double[] cameraPose;
     private final DoubleSubscriber latencySubscriber;
+    private final DoubleSubscriber hasTargetSubscriber;
     private final DoubleSubscriber txSubscriber;
     private final DoubleSubscriber tySubscriber;
     private final DoubleArraySubscriber megatag1Subscriber;
@@ -54,6 +55,7 @@ public class VisionIOLimelight implements VisionIO {
         cameraPosePublisher = table.getDoubleArrayTopic("camerapose_robotspace_set").publish();
         cameraPose = limelightCameraPose(camera.robotToCamera());
         latencySubscriber = table.getDoubleTopic("tl").subscribe(0.0);
+        hasTargetSubscriber = table.getDoubleTopic("tv").subscribe(0.0);
         txSubscriber = table.getDoubleTopic("tx").subscribe(0.0);
         tySubscriber = table.getDoubleTopic("ty").subscribe(0.0);
         megatag1Subscriber = table.getDoubleArrayTopic("botpose").subscribe(new double[] {});
@@ -113,9 +115,14 @@ public class VisionIOLimelight implements VisionIO {
                 RobotController.getMonotonicTime() - latencySubscriber.getLastChange()
                         < CONNECTED_TIMEOUT_NANOS;
 
+        // NetworkTables keeps the last angle after the camera dies, so only believe a live camera.
+        inputs.hasTarget = inputs.connected && hasTargetSubscriber.get() > 0.5;
         inputs.latestTargetObservation =
-                new TargetObservation(
-                        Rotation2d.fromDegrees(txSubscriber.get()), Rotation2d.fromDegrees(tySubscriber.get()));
+                inputs.hasTarget
+                        ? new TargetObservation(
+                                Rotation2d.fromDegrees(txSubscriber.get()),
+                                Rotation2d.fromDegrees(tySubscriber.get()))
+                        : new TargetObservation(Rotation2d.ZERO, Rotation2d.ZERO);
 
         List<RobotPoseObservation> poses = new ArrayList<>();
         List<Integer> tagIds = new ArrayList<>();

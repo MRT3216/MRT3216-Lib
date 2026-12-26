@@ -103,8 +103,9 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
     }
 
     /**
-     * Wraps the drive so vision poses are dropped while {@code blocked} is true. Heading and turn
-     * rate still come from the drive, so vision's logging and checks keep running.
+     * Wraps the drive so vision poses and heading corrections are dropped while {@code blocked} is
+     * true. Heading and turn rate still come from the drive, so vision's logging and checks keep
+     * running.
      *
      * <p>{@code blocked} is also called every time vision reads the heading or turn rate, which
      * {@link Vision} does once per loop, so an interlock wired only through this wrapper still sees
@@ -165,6 +166,36 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
             forwardedThisLoop = 0;
             droppedThisLoop = 0;
             return drive.getRotation();
+        }
+
+        /** A wrong tag map gives a wrong heading too, so not while blocked. */
+        @Override
+        public Optional<HeadingControl> headingControl() {
+            return drive.headingControl().map(this::unlessBlocked);
+        }
+
+        private HeadingControl unlessBlocked(HeadingControl control) {
+            return new HeadingControl() {
+                @Override
+                public boolean turnHeading(Rotation2d by) {
+                    return !blocked.getAsBoolean() && control.turnHeading(by);
+                }
+
+                @Override
+                public boolean mayTurnHeading() {
+                    return !blocked.getAsBoolean() && control.mayTurnHeading();
+                }
+
+                @Override
+                public int headingSetCount() {
+                    return control.headingSetCount();
+                }
+
+                @Override
+                public int headingSetByDriverCount() {
+                    return control.headingSetByDriverCount();
+                }
+            };
         }
 
         @Override

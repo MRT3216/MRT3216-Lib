@@ -20,7 +20,7 @@ public final class AutoSetup {
     private AutoSetup() {}
 
     /**
-     * Builds the path follower factory for this drive and sends BLine's signals to the log. Call
+     * Builds the path follower for this drive and sends BLine's signals to the log. Call
      * once, after {@link AllianceFlipUtil#configure}, then {@code paths.build(BLinePaths.load("name"))}
      * for each {@code deploy/autos/paths} file.
      *
@@ -28,7 +28,7 @@ public final class AutoSetup {
      * @param rotationKp heading error (rad) to turn rate (rad/s)
      * @param crossTrackKp distance off the line (m) to speed back toward it (m/s)
      */
-    public static FollowPath.Builder configureBLine(
+    public static BLineFollower configureBLine(
             SwerveDrive drive, double translationKp, double rotationKp, double crossTrackKp) {
         configureFlipping();
         FollowPath.setPoseLoggingConsumer(
@@ -39,7 +39,8 @@ public final class AutoSetup {
                 signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
         FollowPath.setDoubleLoggingConsumer(
                 signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
-        return new FollowPath.Builder(
+        return new BLineFollower(
+                new FollowPath.Builder(
                         DriveType.SWERVE,
                         drive,
                         drive::getPose,
@@ -48,8 +49,7 @@ public final class AutoSetup {
                         drive::runVelocity,
                         new PIDController(translationKp, 0.0, 0.0),
                         new PIDController(rotationKp, 0.0, 0.0),
-                        new PIDController(crossTrackKp, 0.0, 0.0))
-                .withShouldFlip(AllianceFlipUtil::shouldFlip);
+                        new PIDController(crossTrackKp, 0.0, 0.0)));
     }
 
     /** Makes BLine flip paths to the red side in WPILib's field frame. */

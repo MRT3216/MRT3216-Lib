@@ -9,11 +9,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
 import org.littletonrobotics.junction.LogDataReceiver;
 import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.vision.CameraConfig;
+import org.mrt3216.lib.vision.Vision;
+import org.mrt3216.lib.vision.VisionIO;
+import org.mrt3216.lib.vision.VisionParams;
+import org.wpilib.fields.Field;
+import org.wpilib.math.geometry.Transform3d;
 
 /**
  * The drive's pose, module velocities and chassis velocities reach the log. These were written
@@ -32,6 +41,13 @@ class SwerveDriveLoggingTest {
         "/RealOutputs/Drive/OdometryGuard/Held"
     };
 
+    /** Here because AdvantageKit's logger can start only once in a test run. */
+    private static final String[] TAG_MAP_KEYS = {
+        "/RealOutputs/Vision/Camera0/TagMapCheck/Mismatched",
+        "/RealOutputs/Vision/Camera0/TagMapCheck/MedianErrorMeters",
+        "/RealOutputs/Vision/Camera0/TagMapCheck/Samples"
+    };
+
     /** Drive health inputs added for issue 34: supply current, temperature, faults, CAN bus. */
     private static final String[] HEALTH_KEYS = {
         "/Drive/Module0/DriveSupplyCurrentAmps",
@@ -47,6 +63,9 @@ class SwerveDriveLoggingTest {
         "/Drive/CanBus/Available",
         "/Drive/CanBus/StatusCode"
     };
+
+    /** Here because AdvantageKit's logger can start only once in a test run. */
+    private static final String MECHANISM_KEY = "/RealOutputs/Test/Logged/PositionLost";
 
     /** Keeps the newest table the logger sends out. */
     private static final class CaptureReceiver implements LogDataReceiver {
@@ -65,6 +84,7 @@ class SwerveDriveLoggingTest {
         Logger.addDataReceiver(receiver);
         Logger.start();
         try {
+            var mechanism = loggedMechanism();
             SwerveDrive drive =
                     new SwerveDrive(
                             config(),
@@ -74,8 +94,20 @@ class SwerveDriveLoggingTest {
                             new ModuleIO() {},
                             new ModuleIO() {});
 
+            Vision vision =
+                    new Vision(
+                            drive,
+                            new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", List.of()),
+                            Set.of(),
+                            VisionParams.defaults(),
+                            List.of(new CameraConfig("logged", Transform3d.ZERO)),
+                            new VisionIO() {});
+            TestScheduler.clear();
+
             Logger.AdvancedHooks.invokePeriodicBeforeUser();
+            vision.periodic();
             drive.periodic();
+            mechanism.periodic();
             Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
 
             long deadline = System.currentTimeMillis() + 4000;
@@ -93,14 +125,26 @@ class SwerveDriveLoggingTest {
             for (String key : REQUIRED_KEYS) {
                 assertTrue(values.containsKey(key), () -> "missing log key " + key + "; present:\n" + present);
             }
+            for (String key : TAG_MAP_KEYS) {
+                assertTrue(values.containsKey(key), () -> "missing tag map key " + key + "; present:\n" + present);
+            }
             for (String key : HEALTH_KEYS) {
                 assertTrue(
                         values.containsKey(key),
                         () -> "missing drive health key " + key + "; present:\n" + allKeys(values));
             }
+            assertTrue(values.containsKey(MECHANISM_KEY), () -> "missing " + MECHANISM_KEY + "; present:\n" + present);
         } finally {
             Logger.end();
         }
+    }
+
+    private static org.mrt3216.lib.mechanisms.BenchMechanism loggedMechanism() {
+        var mechanism =
+                new org.mrt3216.lib.mechanisms.BenchMechanism(
+                        "Test/Logged", owner -> new org.mrt3216.lib.mechanisms.MechanismIO() {}, 0.02);
+        TestScheduler.clear();
+        return mechanism;
     }
 
     private static String allKeys(Map<String, LogTable.LogValue> values) {

@@ -29,12 +29,13 @@ public class Module {
 
     /**
      * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
-     * can build more than one drive. [drive, turn, encoder, drive reset, turn reset][module index]
+     * can build more than one drive. [module index][drive, turn, encoder, drive reset,
+     * turn reset, drive license, turn license]
      */
     private static final Alert[][] alerts = makeAlerts();
 
     private static Alert[][] makeAlerts() {
-        Alert[][] a = new Alert[4][5];
+        Alert[][] a = new Alert[4][7];
         for (int i = 0; i < 4; i++) {
             a[i][0] =
                     new Alert(
@@ -44,7 +45,9 @@ public class Module {
             a[i][1] =
                     new Alert(
                             "Drive/Module" + i + "/TurnDisconnected",
-                            "Disconnected turn motor on module " + i + ".",
+                            "Disconnected turn motor on module "
+                                    + i
+                                    + ". Its wheel rolls freely until the motor answers.",
                             Alert.Level.HIGH);
             a[i][2] =
                     new Alert(
@@ -61,6 +64,22 @@ public class Module {
                             "Drive/Module" + i + "/TurnReset",
                             "Turn motor on module " + i + " rebooted.",
                             Alert.Level.HIGH);
+            a[i][5] =
+                    new Alert(
+                            "Drive/Module" + i + "/DriveProLicenseMissing",
+                            "Drive motor on module "
+                                    + i
+                                    + " has no Phoenix Pro license. Without it there is no FOC: the motor is"
+                                    + " weaker, or does not run in torque-current control.",
+                            Alert.Level.MEDIUM);
+            a[i][6] =
+                    new Alert(
+                            "Drive/Module" + i + "/TurnProLicenseMissing",
+                            "Turn motor on module "
+                                    + i
+                                    + " has no Phoenix Pro license. It steers without FOC and without a fused"
+                                    + " CANcoder, or not at all in torque-current control.",
+                            Alert.Level.MEDIUM);
         }
         return a;
     }
@@ -116,6 +135,8 @@ public class Module {
         turnReset.update(inputs.turnResetOccurred);
         alerts[index][3].set(driveReset.positionLost());
         alerts[index][4].set(turnReset.positionLost());
+        alerts[index][5].set(inputs.driveProLicenseMissing);
+        alerts[index][6].set(inputs.turnProLicenseMissing);
     }
 
     /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */
@@ -129,22 +150,32 @@ public class Module {
     }
 
     /**
-     * Runs the module at the given setpoint.
+     * Runs the module at the given setpoint. A module whose turn motor does not answer points
+     * wherever it was left, so driving its wheel would push the robot the wrong way: the wheel rolls
+     * freely instead, until the motor answers again.
      *
      * @return the optimized, cosine-scaled setpoint actually sent to the motors
      */
     public SwerveModuleVelocity runSetpoint(SwerveModuleVelocity setpoint) {
         SwerveModuleVelocity optimized =
                 setpoint.optimize(getAngle()).cosineScale(inputs.turnPosition);
-        io.setDriveVelocity(optimized.velocity / wheelRadiusMeters);
         io.setTurnPosition(optimized.angle);
+        if (!inputs.turnConnected) {
+            io.coastDrive();
+            return new SwerveModuleVelocity(0.0, optimized.angle);
+        }
+        io.setDriveVelocity(optimized.velocity / wheelRadiusMeters);
         return optimized;
     }
 
     /** Runs the drive motor open loop while holding the module at zero degrees. */
     public void runCharacterization(double output) {
-        io.setDriveOpenLoop(output);
         io.setTurnPosition(Rotation2d.ZERO);
+        if (!inputs.turnConnected) {
+            io.coastDrive();
+            return;
+        }
+        io.setDriveOpenLoop(output);
     }
 
     /** Disables all outputs to motors. */
@@ -176,6 +207,19 @@ public class Module {
     /** Module velocity (turn angle and drive velocity). */
     public SwerveModuleVelocity getVelocity() {
         return new SwerveModuleVelocity(getVelocityMetersPerSec(), getAngle());
+    }
+
+    /**
+     * Whether {@link #getVelocity} is what the module does now. A motor that stops answering keeps its
+     * last speed and angle for good.
+     */
+    boolean isVelocityValid() {
+        int samples = inputs.odometryValid.length;
+        return inputs.driveConnected
+                && inputs.turnConnected
+                && (samples == 0 || inputs.odometryValid[samples - 1]) // knows it before the debounce does
+                && Double.isFinite(inputs.driveVelocityRadPerSec)
+                && Double.isFinite(inputs.turnPosition.getRadians());
     }
 
     /** Module positions received this cycle, one per odometry sample. */

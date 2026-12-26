@@ -80,4 +80,21 @@ class HeadingCheckTest {
         check.update(2.2);
         assertEquals(1, check.sampleCount());
     }
+
+    @Test
+    void theNewestAgreementIsTheNewestSolveThatAgrees() {
+        double limit = Math.toRadians(5.0);
+        HeadingCheck check = new HeadingCheck(1.0, 5);
+        for (double t : new double[] {10.0, 10.3, 10.2, 10.1}) { // cameras report out of order
+            check.addSample(t, Math.toRadians(-4.0), 0.0);
+        }
+        assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(limit), "too few");
+        check.addSample(10.4, Math.toRadians(-90.0), 0.0);
+        check.addSample(10.5, Math.toRadians(90.0), 0.0);
+        assertEquals(10.3, check.newestAgreementSecs(limit), "two newer ones disagree");
+        for (int i = 0; i < 5; i++) {
+            check.addSample(10.6, Math.toRadians(-90.0), 0.0);
+        }
+        assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(limit), "most disagree");
+    }
 }
