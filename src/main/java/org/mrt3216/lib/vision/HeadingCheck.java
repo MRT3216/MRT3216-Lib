@@ -4,7 +4,6 @@
 package org.mrt3216.lib.vision;
 
 import java.util.ArrayDeque;
-import java.util.Arrays;
 import java.util.Deque;
 import org.wpilib.math.util.MathUtil;
 
@@ -18,7 +17,10 @@ import org.wpilib.math.util.MathUtil;
  *
  * <p>Keeps the yaw errors from the last {@link #windowSecs} seconds and reports a mismatch when at
  * least {@link #minSamples} of them have a median above the limit. The median ignores the odd bad
- * solve. Pure math with no clock, so it is unit tested and replays exactly.
+ * solve. With too few of them it keeps the last median: a wrong heading does not become right because
+ * no tags are in view. Only enough new solves or {@link #clear} end it.
+ *
+ * <p>Pure math with no clock, so it is unit tested and replays exactly.
  */
 public final class HeadingCheck {
     private record Sample(double timestamp, double errorRad) {}
@@ -26,6 +28,8 @@ public final class HeadingCheck {
     private final double windowSecs;
     private final int minSamples;
     private final Deque<Sample> samples = new ArrayDeque<>();
+    /** The median when there were last enough samples, NaN before that. */
+    private double lastMedianRad = Double.NaN;
 
     /**
      * @param windowSecs how far back to look, seconds
@@ -49,18 +53,26 @@ public final class HeadingCheck {
      * @param robotYawRad robot heading at that same time, from the pose estimator
      */
     public void addSample(double timestamp, double visionYawRad, double robotYawRad) {
-        samples.addLast(new Sample(timestamp, MathUtil.angleModulus(visionYawRad - robotYawRad)));
+        double errorRad = MathUtil.angleModulus(visionYawRad - robotYawRad);
+        if (Double.isFinite(errorRad)) {
+            samples.addLast(new Sample(timestamp, errorRad));
+        }
     }
 
     /** Drops samples older than the window. Call once per loop before reading. */
     public void update(double now) {
         // Cameras report in their own order, so samples are not sorted by time: check them all.
         samples.removeIf(sample -> now - sample.timestamp() > windowSecs);
+        lastMedianRad = medianErrorRad();
     }
 
-    /** Forgets every sample, when the robot's heading was changed: they say how far off it was. */
+    /**
+     * Forgets every sample and the last median, when the robot's heading was changed: they say how far
+     * off it was.
+     */
     public void clear() {
         samples.clear();
+        lastMedianRad = Double.NaN;
     }
 
     /** Number of samples in the window. */
@@ -69,17 +81,40 @@ public final class HeadingCheck {
     }
 
     /**
-     * Median signed yaw error (vision minus robot) over the window, radians, or NaN with too few
-     * samples.
+     * Median signed yaw error (vision minus robot) over the window, radians. With too few samples, the
+     * one from when there were last enough, or NaN if there never were since the last {@link #clear}.
      */
     public double medianErrorRad() {
+        double median = windowMedianRad();
+        return Double.isNaN(median) ? lastMedianRad : median;
+    }
+
+    /** NaN with too few samples. */
+    private double windowMedianRad() {
         if (samples.size() < minSamples) {
             return Double.NaN;
         }
-        double[] errors = samples.stream().mapToDouble(Sample::errorRad).toArray();
-        Arrays.sort(errors);
-        int middle = errors.length / 2;
-        return errors.length % 2 == 1 ? errors[middle] : (errors[middle - 1] + errors[middle]) / 2.0;
+        // Measured from their mean direction, or errors of 179 and -179 degrees would have a median of
+        // 0. Whatever more than half of them agree on is within a quarter turn of that direction, so bad
+        // solves cannot move the cut into it.
+        double x = 0.0;
+        double y = 0.0;
+        for (Sample sample : samples) {
+            x += Math.cos(sample.errorRad());
+            y += Math.sin(sample.errorRad());
+        }
+        double mean = Math.atan2(y, x);
+        double[] offsets =
+                samples.stream()
+                        .mapToDouble(sample -> MathUtil.angleModulus(sample.errorRad() - mean))
+                        .sorted()
+                        .toArray();
+        int middle = offsets.length / 2;
+        double median =
+                offsets.length % 2 == 1
+                        ? offsets[middle]
+                        : (offsets[middle - 1] + offsets[middle]) / 2.0;
+        return MathUtil.angleModulus(mean + median);
     }
 
     /**
@@ -87,7 +122,7 @@ public final class HeadingCheck {
      * when there are too few samples or their median is beyond it.
      */
     double newestAgreementSecs(double limitRad) {
-        if (!(Math.abs(medianErrorRad()) <= limitRad)) {
+        if (!(Math.abs(windowMedianRad()) <= limitRad)) {
             return Double.NEGATIVE_INFINITY;
         }
         return samples.stream()
@@ -97,7 +132,7 @@ public final class HeadingCheck {
                 .orElse(Double.NEGATIVE_INFINITY);
     }
 
-    /** True when there are enough samples and their median error is beyond the limit. */
+    /** True when {@link #medianErrorRad} is beyond the limit, also while there are too few samples. */
     public boolean isMismatched(double limitRad) {
         double median = medianErrorRad();
         return !Double.isNaN(median) && Math.abs(median) > limitRad;
