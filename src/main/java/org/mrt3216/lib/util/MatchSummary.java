@@ -31,7 +31,8 @@ import org.littletonrobotics.junction.Logger;
  * <p>{@link #periodic} logs it under {@code Summary/} once a second. In an FMS match, {@link
  * #updateDriverStation} also writes it as JSON through a {@link MatchSummaryWriter} at the end of
  * auto, on a driver station disconnect, on an E-stop and at the end of teleop: power is often cut
- * before the match ends, so each write replaces the last one.
+ * before the match ends, so each write replaces the last one. After a restart of the robot code the
+ * counts start again, in a second file: see {@link MatchSummaryWriter#toDirectory}.
  */
 public final class MatchSummary {
     private static final MatchSummary SHARED = new MatchSummary(0.03);
