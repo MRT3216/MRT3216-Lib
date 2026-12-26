@@ -266,6 +266,15 @@ public final class PhoenixOdometryThread extends Thread {
         return statusOk && latencySecs >= 0.0 && latencySecs <= MAX_SIGNAL_AGE_SECS;
     }
 
+    private static boolean noneFresh(BaseStatusSignal[] signals) {
+        for (BaseStatusSignal signal : signals) {
+            if (isArriving(signal, MAX_SIGNAL_AGE_SECS)) {
+                return false;
+            }
+        }
+        return signals.length > 0;
+    }
+
     @Override
     public void run() {
         while (true) {
@@ -305,6 +314,13 @@ public final class PhoenixOdometryThread extends Thread {
         // Save new data to queues
         ODOMETRY_LOCK.lock();
         try {
+            // This thread can stand still between the wait and here: Java stops every thread to clean up
+            // memory, or the main loop holds the lock. The values are then from before that, and the
+            // drive would throw them away with the distance driven since. Newer ones are waiting.
+            if (noneFresh(phoenixSignals)) {
+                BaseStatusSignal.refreshAll(phoenixSignals);
+            }
+
             // Sample time is now minus the average CAN latency. Phoenix timestamps use a
             // different clock from the robot's, so this is close but not exact.
             double timestamp = sampleTime(Timer.getMonotonicTimestamp(), phoenixSignals);
