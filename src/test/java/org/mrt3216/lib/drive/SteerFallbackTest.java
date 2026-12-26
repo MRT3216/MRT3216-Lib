@@ -113,6 +113,84 @@ class SteerFallbackTest {
         assertTrue(fallback.isOdometryTrusted());
     }
 
+    /** Near angle 0 the made-up 0 looks right, but the motor and the silent CANcoder both say it. */
+    @Test
+    void aCancoderThatIsSaidToBeDeadNearZeroStartsTheChangeToo() {
+        angle = position = target = 0.04;
+        quiet(0.5);
+        cancoderDies();
+        assertEquals(0.52, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
+        assertTrue(fallback.isSteeringLost());
+        assertFalse(fallback.mayAskToSteer());
+        assertFalse(fallback.isOdometryTrusted());
+    }
+
+    /** The half second is one of silence: an old fault and one missed reading do not start a change. */
+    @Test
+    void anOldFaultAndAShortSilenceStartNoChange() {
+        quiet(0.5);
+        fault = true;
+        quiet(1.0);
+        encoder = false;
+        quiet(0.4);
+        encoder = true;
+        quiet(LOOP);
+        encoder = false;
+        quiet(0.4);
+        assertFalse(fallback.isSteeringLost());
+    }
+
+    /** On its own encoder the angle stays right, but a motor that does not turn its wheel must not drive it. */
+    @Test
+    void onItsOwnEncoderAMotorThatDoesNothingFreesItsWheelUntilItSteers() {
+        onMotorEncoder();
+        quiet(0.5);
+        target = angle + 1.0 / 6.0;
+        volts = 0.0;
+        quiet(0.08);
+        assertFalse(fallback.isSteeringLost(), "it gets a moment to start");
+        quiet(0.06);
+        for (int i = 0; i < 100; i++) {
+            assertTrue(fallback.isSteeringLost());
+            assertTrue(fallback.mayAskToSteer(), "else it could never show that it works again");
+            assertTrue(fallback.isOdometryTrusted(), "its angle and distance are right");
+            loop();
+        }
+        volts = 3.0;
+        loop();
+        assertFalse(fallback.isSteeringLost());
+        volts = 0.0;
+        quiet(0.2);
+        assertTrue(fallback.isSteeringLost());
+        target = angle + 2.0; // where it points already
+        loop();
+        assertFalse(fallback.isSteeringLost());
+
+        // Not heard, so told nothing: that is no sign that it cannot steer
+        target = angle + 1.0 / 6.0;
+        quiet(0.04);
+        answering = false;
+        quiet(1.0);
+        answering = true;
+        quiet(0.3);
+        assertFalse(fallback.isSteeringLost());
+    }
+
+    /** During the change the motor is told nothing: after it, it gets a moment to start as well. */
+    @Test
+    void rightAfterTheChangeTheMotorGetsAMomentToStart() {
+        quiet(0.5);
+        target = angle + 1.0 / 6.0;
+        cancoderDies();
+        secondsUntil(Action.USE_MOTOR_ENCODER);
+        fallback.finished(now, true, now);
+        position = angle - OFFSET;
+        quiet(0.06);
+        assertTrue(fallback.isOnMotorEncoder());
+        quiet(0.08);
+        assertFalse(fallback.isSteeringLost());
+    }
+
     @Test
     void theMotorChangesEncoderHalfASecondAfterTheCancoderDied() {
         quiet(0.5);
@@ -149,14 +227,17 @@ class SteerFallbackTest {
         assertTrue(fallback.isOdometryTrusted());
     }
 
-    /** What a real motor on FusedCANcoder may do: say it lost the CANcoder, and steer on. */
+    /**
+     * What a real motor on FusedCANcoder may do: say it lost the CANcoder, and steer on. It keeps its wheel
+     * for a short dropout. After half a second it changes encoder, like any other.
+     */
     @Test
-    void aMotorThatSteersOnKeepsItsWheel() {
+    void aMotorThatSteersOnKeepsItsWheelUntilTheChange() {
         quiet(0.5);
         fault = true;
         encoder = false;
-        for (int i = 0; i < 200; i++) {
-            angle += 0.03; // 1.5 rotations per second, past several full turns
+        for (int i = 0; i < 23; i++) {
+            angle += 0.03; // 1.5 rotations per second
             position = angle;
             velocity = 1.5;
             target = angle + 0.1;
@@ -165,12 +246,8 @@ class SteerFallbackTest {
             assertFalse(fallback.isSteeringLost());
             assertTrue(fallback.isOdometryTrusted());
         }
-        // At rest on its target it does nothing, and that is right
-        velocity = 0.0;
-        volts = 0.0;
-        target = angle - 3.0; // the same angle, whole turns away
-        quiet(1.0);
-        assertFalse(fallback.isSteeringLost());
+        assertEquals(0.06, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
+        assertTrue(fallback.isSteeringLost());
     }
 
     /** Near angle 0 the made-up 0 looks right: only the motor that does nothing gives it away. */
@@ -179,13 +256,13 @@ class SteerFallbackTest {
         angle = position = target = 0.01;
         quiet(0.5);
         cancoderDies();
-        quiet(1.0);
+        quiet(0.2);
         assertFalse(fallback.isSteeringLost(), "it points where it should");
         target = 0.2;
         loop();
         assertFalse(fallback.isSteeringLost(), "the motor gets a moment to start");
-        assertEquals(0.1, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021);
-        assertTrue(fallback.isSteeringLost());
+        quiet(0.12);
+        assertTrue(fallback.isSteeringLost(), "before the half second is over");
     }
 
     @Test
@@ -193,7 +270,7 @@ class SteerFallbackTest {
         quiet(0.5);
         fault = true;
         encoder = false;
-        for (int i = 0; i < 50; i++) {
+        for (int i = 0; i < 24; i++) {
             target = i % 4 == 0 ? 0.7 : 0.4;
             volts = i % 4 == 0 ? 0.0 : 5.0;
             assertEquals(Action.NONE, loop());
@@ -210,7 +287,7 @@ class SteerFallbackTest {
         encoder = false;
         volts = 0.0;
         target = 0.7;
-        quiet(2.0);
+        quiet(0.48);
         assertFalse(fallback.isSteeringLost());
     }
 
@@ -221,7 +298,7 @@ class SteerFallbackTest {
         encoder = false;
         volts = 0.0;
         target = Double.NaN;
-        quiet(2.0);
+        quiet(0.48);
         assertFalse(fallback.isSteeringLost());
     }
 
@@ -789,10 +866,13 @@ class SteerFallbackTest {
     /** Missed readings stop the half second, they do not start it anew. */
     @Test
     void missedReadingsDoNotPutOffTheChangeForGood() {
-        for (boolean wholeMotor : new boolean[] {false, true}) {
+        for (int kind = 0; kind < 4; kind++) {
+            boolean wholeMotor = kind % 2 == 1;
+            boolean withFault = kind >= 2;
             SteerFallbackTest each = new SteerFallbackTest();
             each.quiet(0.5);
             each.cancoderDies();
+            each.fault = withFault;
             int heard = 0;
             for (int i = 0; ; i++) {
                 assertTrue(i < 200, "never changed");
@@ -807,7 +887,8 @@ class SteerFallbackTest {
                     break;
                 }
             }
-            assertEquals(26, heard, 1);
+            // With the fault it is half a second of silence, else half a second of wrong angles
+            assertEquals(withFault ? 18 : 26, heard, 1);
         }
     }
 

@@ -25,12 +25,13 @@ package org.mrt3216.lib.drive;
  * wrong zero that nothing can tell from a right one. Its own encoder keeps counting instead, through
  * the change too, and the difference is added on this side ({@link #motorShift()}).
  *
- * <p>The motor's fault alone is never enough. CTRE does not say what a real motor on FusedCANcoder
- * does: it may steer on with the fault set, and that wheel must not be given up. Steering counts as
- * lost when the reported angle left the motor's own encoder, fault or not (the fault can be a few
- * loops late), or when the motor does nothing for a moment while the wheel is well off its target. A new
- * or first difference is accepted only while a good CANcoder says the same angle as the motor: a made-up
- * angle can stay for long before the fault comes.
+ * <p>While the CANcoder is heard, the motor's fault alone is never enough. CTRE does not say what a real
+ * motor on FusedCANcoder does: it may steer on with the fault set, and a short dropout must not cost it its
+ * wheel. Steering counts as lost when the reported angle left the motor's own encoder, fault or not (the
+ * fault can be a few loops late), or when the motor does nothing for a moment while the wheel is well off
+ * its target. With the fault and a CANcoder that is silent for half a second, the motor changes to its own
+ * encoder in any case. A new or first difference is accepted only while a good CANcoder says the same angle
+ * as the motor: a made-up angle can stay for long before the fault comes.
  *
  * <p>The rule for every loop: a wheel is driven only while its steer motor is heard and something shows
  * that its angle is right. A silent motor may not have heard the last target either, so its wheel rolls
@@ -41,7 +42,8 @@ package org.mrt3216.lib.drive;
  * count from somewhere else, and the report of that can still be on its way.
  *
  * <p>Known limit: a made-up angle within 18 degrees of the real one is not seen by itself. The wheel
- * then steers that far off until the fault or the idle motor gives it away.
+ * then drives that far off for half a second with the motor's fault, and without it until the wheel should
+ * turn and the motor does nothing.
  *
  * <p>Known limit: a CANcoder that dies while its wheel is turning is noticed about 0.1 s later. Until then
  * the wheel still drives, and the reported angle falls behind the real one: by 19 to 22 degrees in
@@ -65,6 +67,11 @@ package org.mrt3216.lib.drive;
  *       limit near 8 A.
  *   <li>On its own encoder a wheel rolls freely for a quarter second after every robot loop over 0.1 s:
  *       with one such stall a second that is about a third of the time.
+ *   <li>A change starts whether or not the motor heard that it must stop steering. It is told again in every
+ *       loop until the change is over, so one lost message lasts about 20 ms.
+ *   <li>A way back to the CANcoder that fails leaves the wheel free, even if the motor still steers by its own
+ *       encoder: a reply can be lost too, so nobody knows by which one. It is only tried while disabled, and
+ *       again after each second in which the CANcoder is good; an alert shows it.
  * </ul>
  *
  * <p>Pure: no clock or hardware, so it is unit tested. {@link ModuleIOTalonFX} feeds it and does what
@@ -215,6 +222,7 @@ final class SteerFallback {
     private double deadSince = Double.NaN;
     private double idleSince = Double.NaN;
     private double goodSince = Double.NaN;
+    private double cancoderGoneSince = Double.NaN;
     private double settleBy = Double.NaN;
     private boolean resetWhileChanging = false;
     private double lastBeforeReset = Double.NaN; // the time of a message that can be from before a reboot
@@ -261,6 +269,12 @@ final class SteerFallback {
             goodSince = now;
         }
 
+        if (r.encoderGood()) {
+            cancoderGoneSince = Double.NaN;
+        } else if (Double.isNaN(cancoderGoneSince)) {
+            cancoderGoneSince = now;
+        }
+
         if (mode == Mode.TO_CANCODER && now >= settleBy && r.positionTime() > changedAt) {
             mode = Mode.CANCODER;
         }
@@ -279,6 +293,7 @@ final class SteerFallback {
                     }
                     if (confirmed >= CONFIRM_MESSAGES) {
                         mode = Mode.MOTOR;
+                        idleSince = Double.NaN; // it was told nothing until now
                     } else if (now > settleBy) {
                         mode = Mode.NO_ANGLE;
                         forgetOffset();
@@ -302,10 +317,33 @@ final class SteerFallback {
             // Every loop in which that is not heard starts the wait anew: a silent motor never gets to drive
             boolean heardForLongEnough = now - maybeRebootedAt >= REPORT_SECS;
             boolean angleIsRight = r.onOwnEncoder() && heardForLongEnough;
-            unchecked = !angleIsRight;
+            if (!angleIsRight) {
+                idleSince = Double.NaN; // it is told nothing, so it does nothing
+            }
+            // Its angle is right, so it may try, and its wheel drives again as soon as it does or need not
+            mayTry = angleIsRight && doesNothing(now, r, r.position() + offset);
+            unchecked = !angleIsRight || mayTry;
+            trusted = angleIsRight;
+            return Action.NONE;
         }
-        trusted = !lost && !unchecked;
+        trusted = !lost;
         return Action.NONE;
+    }
+
+    /** Whether the motor has applied nothing for a moment while its wheel is well off its target. */
+    private boolean doesNothing(double now, Reading r, double angle) {
+        double error = r.target() - angle; // NaN without a target: never off target
+        boolean idle =
+                !r.disabled()
+                        && !r.brownedOut()
+                        && Math.abs(r.volts()) < IDLE_VOLTS
+                        && Math.abs(error - Math.rint(error)) > TOLERANCE;
+        if (!idle) {
+            idleSince = Double.NaN;
+        } else if (Double.isNaN(idleSince)) {
+            idleSince = now;
+        }
+        return now - idleSince >= IDLE_SECS;
     }
 
     private Action onCancoder(double now, double dt, Reading r) {
@@ -346,18 +384,7 @@ final class SteerFallback {
         }
 
         double angle = known ? r.rotor() + offset : r.position();
-        double error = r.target() - angle; // NaN without a target: never off target
-        boolean idle =
-                !r.disabled()
-                        && !r.brownedOut()
-                        && Math.abs(r.volts()) < IDLE_VOLTS
-                        && Math.abs(error - Math.rint(error)) > TOLERANCE;
-        if (!idle) {
-            idleSince = Double.NaN;
-        } else if (Double.isNaN(idleSince)) {
-            idleSince = now;
-        }
-        boolean doesNothing = now - idleSince >= IDLE_SECS;
+        boolean doesNothing = doesNothing(now, r, angle);
 
         // Without a known difference only the CANcoder can tell
         boolean wrong = known ? left : !r.encoderAgrees(TOLERANCE);
@@ -382,10 +409,15 @@ final class SteerFallback {
         } else if (Double.isNaN(deadSince)) {
             deadSince = now;
         }
-        if (lost && known && !encoderGood && now - deadSince >= SWITCH_AFTER_SECS) {
+        // The motor says it too, and near angle 0 nothing else would show it until the wheel should turn.
+        // A motor that could steer on without its CANcoder loses its wheel for the change, once
+        boolean saidToBeGone = r.sensorFault() && now - cancoderGoneSince >= SWITCH_AFTER_SECS;
+        boolean lostForLong = lost && !encoderGood && now - deadSince >= SWITCH_AFTER_SECS;
+        if (known && (lostForLong || saidToBeGone)) {
             mode = Mode.TO_MOTOR;
             settleBy = Double.NaN;
             resetWhileChanging = false;
+            lost = true;
             trusted = false;
             return Action.USE_MOTOR_ENCODER;
         }
