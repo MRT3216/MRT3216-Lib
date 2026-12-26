@@ -12,9 +12,10 @@ import org.wpilib.math.util.MathUtil;
  *
  * <p>One camera has to see enough steady views by itself ({@link AgreedHeading}), and not one view of any
  * other camera may be far from it. If cameras disagree, nobody can tell which is right, so nothing happens.
- * Nor does one say that a heading is right while a view of the last second is far from it. A turn throws
- * away every view from before its end, however late it arrives: only half a second of new steady views makes
- * a heading right again, and a far view from during the turn, or older than those, does not hold them back.
+ * Nor does one say that a heading is right while a view of the last second is far from it. A turn that
+ * the gyro notices throws away every view from before its end, however late it arrives: half a second of new
+ * steady views makes a heading right again. All of those are newer than a far view from during the turn, so
+ * that one does not hold them back.
  * A heading that the driver set stays, whatever the cameras see; they can only confirm it. The same goes for
  * every heading but a guess once the robot was enabled: a camera can be knocked in a match, and then agrees
  * with itself, while the gyro has kept a heading that was right.
@@ -167,6 +168,7 @@ final class DisabledHeading {
         if (Double.isNaN(smallest)) {
             return State.WAITING;
         }
+        // With a correction of zero there is no far view here: it ended above, in CAMERAS_DISAGREE.
         boolean right = !aViewIsFarOff && Math.abs(smallest) <= RIGHT_WITHIN_RAD;
         if (!right && stays) {
             return State.CONTRADICTED;

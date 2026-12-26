@@ -43,11 +43,11 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
 
 - `GUESS`: the start of the chosen auto or, without one, facing away from our drivers. Made again when the auto or
   the alliance changes, until the robot is first enabled.
-- `CAMERAS`: about a second of steady views of two or more tags, from one camera and with no other camera against it.
-  Once the robot was enabled they replace only a guess, as a camera can be knocked in a match. After a
-  restart of the code while the robot is enabled, this waits for the next disable. To correct the heading before
-  that, the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras
-  set the heading once after such a restart, by one of the two.
+- `CAMERAS`: at least half a second of steady views of two or more tags, from one camera and with no other camera
+  against it. Once the robot was enabled they replace only a guess, as a camera can be knocked in a match. After a
+  restart of the code while the robot is enabled, this waits for the next disable. To correct the heading before that,
+  the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras set the
+  heading once after such a restart, by one of the two.
 - `DRIVER`: the heading button (`drive.setPose`), also when it is pressed during auto. The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
   can be green then, but they still can't turn it. If the robot is turned afterwards without the gyro noticing, the
   light says `CHECK HEADING`: press the button again.
@@ -72,11 +72,12 @@ driver has to press the heading button.
   whose picture is used, within 1 m and 5 degrees of its start, and by its wheels and gyro it is still there. Turned
   with the cameras covered and without the gyro noticing, it can stay green for up to 2 seconds. No view since then is
   more than 4 degrees from our heading; after one that is, of any camera, it takes a second of good ones to be green
-  again, or half a second after a turn. One camera that is steadily wrong is believed. A second one that sees two tags
-  less than about twice a second can say so too late: green comes first then.
-- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet
-  (`CHECKING HEADING`, about a second after the robot was turned), or the auto is no PathPlanner auto with a start
-  (`START NOT KNOWN`).
+  again. If our heading was set or corrected after it, or the gyro noticed a turn, half a second is enough. One camera
+  that is steadily wrong is believed. A second one that sees two tags less than about twice a second can say so too
+  late: green comes first then.
+- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet (`CHECKING HEADING`, for
+  half a second after our heading was set, and for up to 1.5 seconds after a turn that the gyro missed), or the auto is
+  no PathPlanner auto with a start (`START NOT KNOWN`).
 - Red, `TURN TO START`: turned more than 5 degrees from its start. An auto that sets the pose to its start keeps
   that whole angle, and so does teleop. Turn the robot.
 - Red, `CHECK HEADING`: the cameras see another heading than ours and may not change it, or ours was set for the other
