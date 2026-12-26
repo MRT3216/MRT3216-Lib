@@ -10,6 +10,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
+import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
+import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
 import org.mrt3216.lib.vision.VisionProcessor.RejectReason;
@@ -22,8 +24,9 @@ import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation3d;
 
-/** An ambiguity that is not a usable number never reaches the pose estimator. */
+/** An ambiguity or a trust value that is not a usable number never reaches the pose estimator. */
 class VisionBadNumbersTest {
     private static final double NOW = 10.0;
     private static final double FRAME_TIME = NOW - 0.05;
@@ -75,6 +78,23 @@ class VisionBadNumbersTest {
     private static final RobotHistory NO_HEADING = heading(null);
     private static final RobotHistory STRAIGHT = heading(Rotation2d.ZERO);
 
+    private static VisionParams trust(
+            double kMultiTag, double kSingleTag, double kPrecise, double kMegatag2, double minStdDev) {
+        return new VisionParams(
+                kMultiTag,
+                kSingleTag,
+                kPrecise,
+                kMegatag2,
+                DEFAULTS.maxHeadingErrorRad(),
+                DEFAULTS.fieldMarginMeters(),
+                DEFAULTS.maxZMeters(),
+                DEFAULTS.maxRollPitchRad(),
+                DEFAULTS.maxAgeSecs(),
+                DEFAULTS.maxYawRateRadPerSec(),
+                DEFAULTS.maxAmbiguityWithoutHeading(),
+                minStdDev);
+    }
+
     private static TagObservation tag1(double ambiguity) {
         Transform3d seen = new Transform3d(ROBOT, TAG_1);
         return new TagObservation(0, 1, seen, seen, ambiguity, false);
@@ -90,6 +110,25 @@ class VisionBadNumbersTest {
         inputs.frames =
                 new FrameObservation[] {new FrameObservation(FRAME_TIME, false, Transform3d.ZERO, 0.0)};
         inputs.tags = tags;
+        return inputs;
+    }
+
+    private static VisionIOInputs multiTag(Pose3d robot) {
+        VisionIOInputs inputs = new VisionIOInputs();
+        Transform3d solved = new Transform3d(robot.getTranslation(), robot.getRotation());
+        inputs.frames = new FrameObservation[] {new FrameObservation(FRAME_TIME, true, solved, 0.3)};
+        Transform3d seen = new Transform3d(new Translation3d(2.0, 0.0, 0.0), Rotation3d.ZERO);
+        inputs.tags = new TagObservation[] {new TagObservation(0, 1, seen, seen, 0.1, true)};
+        return inputs;
+    }
+
+    private static VisionIOInputs megatag2() {
+        VisionIOInputs inputs = new VisionIOInputs();
+        inputs.robotPoses =
+                new RobotPoseObservation[] {
+                    new RobotPoseObservation(FRAME_TIME, ROBOT, 1, 2.0, RobotPoseType.MEGATAG_2, 0)
+                };
+        inputs.robotPoseTagIds = new int[] {1};
         return inputs;
     }
 
@@ -131,5 +170,60 @@ class VisionBadNumbersTest {
                 assertUsed(ELSEWHERE, run(singleTag(tag2(0.05), tag1(bad)), robot), bad + " last");
             }
         }
+    }
+
+    /** A measurement with a NaN std dev makes the pose NaN, and only a pose reset ends that. */
+    @Test
+    void aTrustValueThatIsNoNumberRefusesTheMeasurement() {
+        CameraConfig precise = CAMERA.withAllowConstrained(true);
+        for (double bad : new double[] {NAN, INFINITE}) {
+            String what = "trust " + bad;
+            VisionParams multi = trust(bad, 0.04, 0.01, 0.02, 0.03);
+            VisionParams single = trust(0.02, bad, 0.01, 0.02, 0.03);
+            VisionParams precision = trust(0.02, 0.04, bad, 0.02, 0.03);
+            VisionParams megatag = trust(0.02, 0.04, 0.01, bad, 0.03);
+            RejectReason reason = RejectReason.BAD_STD_DEV;
+            assertRefused(reason, run(CAMERA, multiTag(ROBOT), STRAIGHT, multi, false), what);
+            assertRefused(reason, run(CAMERA, singleTag(tag1(0.05)), STRAIGHT, single, false), what);
+            assertRefused(reason, run(precise, singleTag(tag1(0.05)), STRAIGHT, precision, true), what);
+            assertRefused(reason, run(CAMERA, megatag2(), STRAIGHT, megatag, false), what);
+            // The other three do not use it.
+            assertUsed(ROBOT, run(CAMERA, multiTag(ROBOT), STRAIGHT, single, false), what);
+            assertUsed(ROBOT, run(CAMERA, singleTag(tag1(0.05)), STRAIGHT, multi, false), what);
+            assertUsed(ROBOT, run(CAMERA, megatag2(), STRAIGHT, precision, false), what);
+        }
+    }
+
+    /** The floor is a tunable number too. Zero and below would claim a perfect measurement. */
+    @Test
+    void aStdDevThatIsNotAboveZeroRefusesTheMeasurement() {
+        for (double floor : new double[] {NAN, INFINITE}) {
+            VisionParams params = trust(0.02, 0.04, 0.01, 0.02, floor);
+            Result result = run(CAMERA, multiTag(ROBOT), STRAIGHT, params, false);
+            assertRefused(RejectReason.BAD_STD_DEV, result, "floor " + floor);
+        }
+        for (double k : new double[] {0.0, -0.02}) {
+            VisionParams noFloor = trust(k, k, k, k, -1.0);
+            for (VisionIOInputs inputs : List.of(multiTag(ROBOT), singleTag(tag1(0.05)), megatag2())) {
+                Result result = run(CAMERA, inputs, STRAIGHT, noFloor, false);
+                assertRefused(RejectReason.BAD_STD_DEV, result, "trust " + k);
+            }
+            // With the floor in place these are as good as the floor.
+            assertUsed(
+                    ROBOT, run(CAMERA, multiTag(ROBOT), STRAIGHT, trust(k, k, k, k, 0.03), false), "trust " + k);
+        }
+    }
+
+    /**
+     * {@link HeadingCheck} counts solves refused for their heading, but none refused for something else.
+     * A bad trust value must not leave it with only the solves that disagree.
+     */
+    @Test
+    void aSolveWithABadTrustValueIsNoEvidenceAboutTheHeading() {
+        Pose3d turned = at(6.0, 90.0);
+        assertRefused(RejectReason.HEADING_MISMATCH, run(multiTag(turned), STRAIGHT), "good trust");
+        VisionParams bad = trust(NAN, 0.04, 0.01, 0.02, 0.03);
+        assertRefused(
+                RejectReason.BAD_STD_DEV, run(CAMERA, multiTag(turned), STRAIGHT, bad, false), "bad trust");
     }
 }
