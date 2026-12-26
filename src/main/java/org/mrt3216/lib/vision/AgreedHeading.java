@@ -61,6 +61,11 @@ final class AgreedHeading {
         }
     }
 
+    /** When the newest picture that counts was taken. */
+    double newestSecs() {
+        return samples.stream().mapToDouble(Sample::timestamp).max().orElse(Double.NaN);
+    }
+
     private int moments() {
         int moments = 0;
         double last = Double.NEGATIVE_INFINITY;
@@ -87,8 +92,7 @@ final class AgreedHeading {
             return OptionalDouble.empty();
         }
         double first = samples.stream().mapToDouble(Sample::timestamp).min().orElseThrow();
-        double last = samples.stream().mapToDouble(Sample::timestamp).max().orElseThrow();
-        if (last - first < MIN_SPAN_SECS) {
+        if (newestSecs() - first < MIN_SPAN_SECS) {
             return OptionalDouble.empty();
         }
         // Measured from one of them, so that errors around 180 degrees do not split into two groups.

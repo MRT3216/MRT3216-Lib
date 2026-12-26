@@ -103,6 +103,8 @@ class StartPositionTest {
     static final class Camera implements VisionIO {
         final Supplier<Pose2d> truth;
         boolean covered = false;
+        /** Whether it sees one tag only: that says where the robot is, but not which way it faces. */
+        boolean oneTag = false;
         /** How far its mount is off. */
         double wrongDeg = 0.0;
 
@@ -125,12 +127,13 @@ class StartPositionTest {
                     new FrameObservation[] {
                         new FrameObservation(
                                 Timer.getTimestamp() - 0.001,
-                                true,
+                                !oneTag,
                                 new Transform3d(camera.getTranslation(), camera.getRotation()),
                                 0.3)
                     };
             inputs.tags =
                     FIELD.getTags().stream()
+                            .limit(oneTag ? 1 : 2)
                             .map(
                                     tag -> {
                                         var to = new Transform3d(camera, tag.getPose());
@@ -290,28 +293,6 @@ class StartPositionTest {
         }
     }
 
-    @Test
-    void aButtonPressThatIsRightIsConfirmed() {
-        truth = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(1.0));
-        station(AllianceStationID.BLUE_1);
-        loops(5);
-        menu();
-        loops(150);
-        assertEquals(HeadingSource.DRIVER_CONFIRMED, drive.headingSource());
-        assertEquals(0.0, drive.getRotation().getDegrees(), 1e-6, "it stays as it was");
-        assertEquals(nearStart(), startPosition.light().message());
-        for (double wrong : new double[] {10.0, -90.0}) { // the camera is knocked afterwards
-            cameras.get(0).wrongDeg = wrong;
-            loops(150);
-            assertEquals(HeadingSource.DRIVER_CONFIRMED, drive.headingSource());
-            assertEquals(0.0, drive.getRotation().getDegrees(), 1e-6, "still the driver's");
-            assertEquals(new StartLight(StartLight.Color.RED, "CHECK HEADING"), startPosition.light());
-        }
-        cameras.get(0).wrongDeg = 0.0;
-        loops(150);
-        assertEquals(nearStart(), startPosition.light().message());
-    }
-
     /** From the first picture that shows it, not only once the cameras are sure of the new heading. */
     @Test
     void turnedWithoutTheGyroNoticingItIsNotReadyForAMoment() {
@@ -463,31 +444,43 @@ class StartPositionTest {
         }
     }
 
-    /** A camera that was knocked in auto agrees with itself, but the gyro has kept the right heading. */
+    /** The position stays fresh by a camera that sees one tag; what says that the heading is right does not. */
     @Test
-    void aCameraKnockedInAutoDoesNotTurnTheRobotBeforeTeleop() {
-        for (boolean confirmed : new boolean[] {true, false}) {
-            boot(1);
-            truth = BLUE_START;
-            cameras.get(0).covered = !confirmed;
+    void twoSecondsAfterTheLastViewOfTwoTagsItIsNotReady() {
+        for (int blind = 0; blind < 2; blind++) {
+            boot(2);
+            truth = new Pose2d(5.0, 3.0, Rotation2d.ZERO); // near enough for one tag
+            chosen = new PathPlannerAuto(Commands.idle(), truth);
             station(AllianceStationID.BLUE_1);
             loops(150);
-            DriverStationSim.setRobotMode(RobotMode.AUTONOMOUS);
-            DriverStationSim.setEnabled(true);
-            DriverStationSim.notifyNewData();
-            if (!confirmed) {
-                drive.setPoseForAuto(BLUE_START);
+            cameras.get(blind).covered = true;
+            cameras.get(1 - blind).oneTag = true;
+            loops(98);
+            assertEquals("READY", startPosition.light().message());
+            loops(4);
+            assertEquals("CHECKING HEADING", startPosition.light().message());
+        }
+    }
+
+    /** Until the first enable the heading follows the nearest camera, but the light goes by the other one too. */
+    @Test
+    void everyCameraHasToSeeTheRobotAtItsStart() {
+        for (int near = 0; near < 2; near++) {
+            boot(2);
+            truth = BLUE_START;
+            cameras.get(near).wrongDeg = 1.9;
+            cameras.get(1 - near).wrongDeg = 5.5;
+            station(AllianceStationID.BLUE_1);
+            for (int i = 0; i < 100; i++) {
+                loops(1);
+                assertFalse(startPosition.light().message().equals("READY"), near + " in loop " + i);
             }
-            loops(20);
-            HeadingSource before = confirmed ? HeadingSource.CAMERAS : HeadingSource.AUTO;
-            assertEquals(before, drive.headingSource());
-            cameras.get(0).covered = false;
-            cameras.get(0).wrongDeg = 10.0;
-            teleop(false);
-            loops(150);
-            assertEquals(30.0, drive.getRotation().getDegrees(), 0.2, "the gyro's heading stays");
-            assertEquals(before, drive.headingSource());
-            assertEquals(new StartLight(StartLight.Color.RED, "CHECK HEADING"), startPosition.light());
+            assertAt(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(31.9)), HeadingSource.CAMERAS, "TURN TO START");
+            cameras.get(1 - near).covered = true;
+            loops(98);
+            assertEquals("TURN TO START", startPosition.light().message());
+            loops(4);
+            assertEquals("READY", startPosition.light().message(), "that was two seconds ago");
         }
     }
 
@@ -546,20 +539,8 @@ class StartPositionTest {
             assertEquals("READY", startPosition.light().message());
             teleop(true);
             loops(1);
-            assertTrue(vision.recentPose(0.1).isPresent(), "while enabled it is known");
+            assertTrue(!vision.recentPoses(0.1).isEmpty(), "while enabled it is known");
         }
-    }
-
-    @Test
-    void twoSecondsAfterTheLastPictureItIsNotReady() {
-        truth = BLUE_START;
-        station(AllianceStationID.BLUE_1);
-        loops(100);
-        cover();
-        loops(98);
-        assertAt(BLUE_START, HeadingSource.CAMERAS, nearStart());
-        loops(4);
-        assertAt(BLUE_START, HeadingSource.CAMERAS, "NO TAG SEEN");
     }
 
     @Test

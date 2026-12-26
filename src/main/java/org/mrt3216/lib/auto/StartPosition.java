@@ -98,7 +98,7 @@ public final class StartPosition {
                                     start,
                                     drive.headingSource(),
                                     drive.getPose(),
-                                    vision.recentPose(SEEN_SECS),
+                                    vision.recentPoses(SEEN_SECS),
                                     vision.camerasAgreeWithHeading(SEEN_SECS),
                                     vision.camerasDisagree(),
                                     vision.camerasContradictHeading() || isForAnother(alliance)));

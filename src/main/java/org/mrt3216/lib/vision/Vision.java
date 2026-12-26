@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.LoggedTracer;
@@ -130,8 +131,8 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
-    /** The last measurement that went to the drive, or null. */
-    private Measurement newestFused;
+    /** The last measurement of each camera that went to the drive, by its index. */
+    private final Map<Integer, Measurement> newestFused = new TreeMap<>();
     /** When the robot was last seen enabled, seconds. */
     private double enabledSecs = Double.NEGATIVE_INFINITY;
     /** Capture time of the newest multi-tag solve that agreed with the robot's heading, seconds. */
@@ -255,17 +256,16 @@ public class Vision extends SubsystemBase {
     }
 
     /**
-     * Where the cameras last saw the robot, if that was used for its position, the picture is at most this
+     * Where each camera last saw the robot, if that was used for its position, the picture is at most this
      * old, and no camera turned the heading since. While disabled, the picture has to be from after the
      * last enable: the robot may have been carried away since then.
      */
-    public Optional<Pose2d> recentPose(double maxAgeSecs) {
-        if (newestFused == null
-                || Timer.getTimestamp() - newestFused.timestamp() > maxAgeSecs
-                || (!restartInputs.enabled && newestFused.timestamp() <= enabledSecs)) {
-            return Optional.empty();
-        }
-        return Optional.of(newestFused.pose().toPose2d());
+    public List<Pose2d> recentPoses(double maxAgeSecs) {
+        return newestFused.values().stream()
+                .filter(seen -> Timer.getTimestamp() - seen.timestamp() <= maxAgeSecs)
+                .filter(seen -> restartInputs.enabled || seen.timestamp() > enabledSecs)
+                .map(seen -> seen.pose().toPose2d())
+                .toList();
     }
 
     /**
@@ -501,7 +501,7 @@ public class Vision extends SubsystemBase {
         for (Measurement measurement : toFuse) {
             consumer.addVisionMeasurement(
                     measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
-            newestFused = measurement;
+            newestFused.put(measurement.cameraIndex(), measurement);
         }
 
         updateRestartHeading();
@@ -631,7 +631,7 @@ public class Vision extends SubsystemBase {
         restartHeading.camerasSetHeading();
         restartHeading.startOver();
         disabledHeading.headingSet();
-        newestFused = null;
+        newestFused.clear();
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */

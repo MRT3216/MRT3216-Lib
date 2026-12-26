@@ -3,8 +3,10 @@
 
 package org.mrt3216.lib.auto;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.vision.HeadingSource;
@@ -42,7 +44,7 @@ record StartLight(Color color, String message) {
      * @param start where that auto starts for our alliance, if it has such a place
      * @param source where the heading comes from
      * @param pose where we take the robot to be, which follows it also when it is turned by hand
-     * @param seen where the cameras see the robot now, if they do
+     * @param seen where each camera that sees the robot now sees it
      * @param headingSure whether steady views said lately that our heading is right, and no view since that it
      *     is wrong
      * @param camerasDisagree whether two cameras say different headings
@@ -56,7 +58,7 @@ record StartLight(Color color, String message) {
             Optional<Pose2d> start,
             HeadingSource source,
             Pose2d pose,
-            Optional<Pose2d> seen,
+            List<Pose2d> seen,
             boolean headingSure,
             boolean camerasDisagree,
             boolean headingInDoubt) {}
@@ -65,8 +67,8 @@ record StartLight(Color color, String message) {
         if (known.alliance().isEmpty()) {
             return new StartLight(Color.RED, "NO ALLIANCE");
         }
-        boolean checked = known.source().isSeen() && known.seen().isPresent();
-        if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
+        boolean checked = known.source().isSeen() && !known.seen().isEmpty();
+        if (checked && known.seen().stream().anyMatch(seen -> atOtherEnd(seen, known.alliance().get()))) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
         }
         if (known.headingInDoubt()) {
@@ -89,14 +91,14 @@ record StartLight(Color color, String message) {
         if (known.start().isEmpty()) {
             return new StartLight(Color.YELLOW, "START NOT KNOWN");
         }
-        // The last picture may be a little old, and the robot moved since: both have to be right.
-        Pose2d seen = known.seen().get();
-        double meters = Math.max(fromStart(known, seen), fromStart(known, known.pose()));
+        // Cameras can differ, and the robot may have moved since the last pictures: all of it has to be right.
+        List<Pose2d> poses = Stream.concat(known.seen().stream(), Stream.of(known.pose())).toList();
+        double meters = poses.stream().mapToDouble(pose -> fromStart(known, pose)).max().orElseThrow();
         // Written so that a distance that is not a real number is too far.
         if (!(meters <= MAX_FROM_START_METERS)) {
             return new StartLight(Color.RED, String.format(Locale.ROOT, "%.1f M FROM START", meters));
         }
-        if (isTurned(known, seen) || isTurned(known, known.pose())) {
+        if (poses.stream().anyMatch(pose -> isTurned(known, pose))) {
             return new StartLight(Color.RED, "TURN TO START");
         }
         if (!known.headingSure()) {
