@@ -37,7 +37,8 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
      */
     interface HeadingControl {
         /**
-         * Turns the robot's heading by this much and keeps its position. Vision asks for it only when
+         * Turns the robot's heading by this much and keeps its position. By nothing when the cameras
+         * agree with a guess, which is from the cameras then. Vision asks for it only when
          * {@link Vision#correctHeadingAfterRestart} or {@link
          * Vision#correctHeadingWhileDisabled} allows it.
          *
@@ -50,9 +51,6 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
          * kept for later either.
          */
         boolean mayTurnHeading();
-
-        /** The cameras agree with the robot's heading as it is. */
-        void confirmHeading();
 
         /** Where the robot's heading comes from. */
         HeadingSource headingSource();

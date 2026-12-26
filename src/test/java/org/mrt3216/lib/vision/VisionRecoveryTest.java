@@ -174,11 +174,6 @@ class VisionRecoveryTest {
         }
 
         @Override
-        public void confirmHeading() {
-            drive.confirmHeading();
-        }
-
-        @Override
         public HeadingSource headingSource() {
             return drive.headingSource();
         }
@@ -627,9 +622,6 @@ class VisionRecoveryTest {
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         VisionConsumer.HeadingControl control = consumer.headingControl().orElseThrow();
         assertFalse(control.turnHeading(Rotation2d.fromDegrees(10.0)), "nor when it is just asked");
-        HeadingSource source = drive.headingSource();
-        control.confirmHeading();
-        assertEquals(source, drive.headingSource(), "nor may it confirm the heading");
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         gateBlocked = false;
         mayTurn = false;
@@ -869,19 +861,20 @@ class VisionRecoveryTest {
             boolean right = Math.abs(Math.IEEEremainder(seen - headingDeg, 360.0)) <= 2.0;
             boolean may =
                     enabled
-                            ? owed && !source.isSeen()
+                            ? owed && source != HeadingSource.CAMERAS
                             : source == HeadingSource.GUESS
                                     || right
-                                    || (!source.isDrivers() && !wasEnabled);
+                                    || (source != HeadingSource.DRIVER && !wasEnabled);
             if (may) {
                 did.add(enabled ? "enabled" : right ? "confirmed" : "disabled");
                 boolean turned = enabled || !right;
                 headingDeg = turned ? seen : headingDeg;
-                boolean drivers = source == HeadingSource.DRIVER || source == HeadingSource.DRIVER_CONFIRMED;
-                source = drivers ? HeadingSource.DRIVER_CONFIRMED : HeadingSource.CAMERAS;
                 owed = false;
-                freshEnabled = turned ? now : freshEnabled;
-                freshDisabled = turned ? now : freshDisabled;
+                if (turned || source == HeadingSource.GUESS) {
+                    source = HeadingSource.CAMERAS;
+                    freshEnabled = now;
+                    freshDisabled = now;
+                }
             }
         }
 

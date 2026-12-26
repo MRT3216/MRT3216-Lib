@@ -49,14 +49,13 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
   the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras set the
   heading once after such a restart, by one of the two.
 - `DRIVER`: the heading button, or any other `drive.setPose` with a Driver Station connected, also while the robot
-  boots (use `drive.guessPose` for that). The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
-  can be green then, but they still can't turn it. If the robot is turned afterwards without the gyro noticing, the
-  light says `CHECK HEADING`: press the button again.
+  boots (use `drive.guessPose` for that). The cameras can't turn it. If the robot is turned afterwards without the
+  gyro noticing, press the button again.
 - `AUTO`: any `drive.setPose` while auto is enabled, as PathPlanner's autos do at their start.
 
 `GUESS`, `DRIVER` and `AUTO` are meant for one alliance. If ours turns out to be the other one, such a heading no
 longer counts and becomes a new guess, but only until the robot is first enabled. After that no start is assumed until
-the code restarts: the heading stays and the light is red. In a match the robot is not at its start any more, also not
+the code restarts: the heading stays. In a match the robot is not at its start any more, also not
 after a restart of the code while enabled, and a Driver Station that restarts can say the wrong alliance for a while.
 
 So restart the code before each match, as a battery swap does. Without a restart, the heading of the last match stays
@@ -67,27 +66,11 @@ If the code restarts while the robot is disabled in the middle of a match, that 
 is taken to be at its auto's start. The cameras can correct the heading only while it is still disabled. In teleop the
 driver has to press the heading button.
 
-`Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there:
+One camera whose mount is off is believed when no other camera sees two tags: the heading is then off by as much, until
+the driver or an auto sets it. A second camera that sees two tags at least twice a second prevents that. So before a
+match, check that every camera sees tags, and check the mounts after a hard hit.
 
-- Green, `READY`: the cameras say right now that our heading is right, by steady views of at least half a second, with
-  the robot disabled and standing still. Each camera whose picture was used in the last 2 seconds saw the robot within
-  1 m and 5 degrees of its start, and by its wheels and gyro it is still there. With the cameras covered it is green for
-  another half a second at most. One camera that is steadily wrong is believed. A second one that sees two tags less
-  than about twice a second can say so too late: green comes first then.
-  Before you trust green, check that every camera sees tags: if the good one is covered, a knocked one has nothing
-  against it.
-- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure now (`CHECKING HEADING`:
-  after anything that turned the robot or its heading, for up to 1.5 seconds if the gyro missed it, and when someone
-  stands in front of the cameras), or the auto is no PathPlanner auto with a start (`START NOT KNOWN`).
-- Red, `TURN TO START`: turned more than 5 degrees from its start. An auto that sets the pose to its start keeps
-  that whole angle, and so does teleop. Turn the robot.
-- Red, `CHECK HEADING`: the cameras see another heading than ours and may not change it, or ours was set for the other
-  alliance. Place the robot facing away from our drivers and press the heading button. If that does not help, a
-  camera's mount is off.
-- Also red: no alliance, no auto chosen on a field, too far from the start (also when the
-  cameras disagree), or at the other end of the field.
-
-Nothing of this changes what an auto does.
+Nothing of this changes what an auto does: one that sets the pose to its start still does, wherever the robot stands.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

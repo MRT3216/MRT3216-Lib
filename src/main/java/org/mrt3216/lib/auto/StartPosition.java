@@ -5,51 +5,37 @@ package org.mrt3216.lib.auto;
 
 import java.util.Optional;
 import java.util.function.Supplier;
-import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.util.FieldFrame;
-import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.vision.HeadingSource;
-import org.mrt3216.lib.vision.Vision;
 import org.wpilib.command2.Command;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.geometry.Pose2d;
-import org.wpilib.util.Alert;
 
 /**
- * Before a match: assumes where the robot stands until something better is known, and tells the drive team
- * whether auto can start from there.
+ * Before a match: assumes where the robot stands until something better is known.
  *
  * <p>The assumption is the start of the chosen auto, or without one that the robot faces away from our
  * drivers. It is made again when another auto is chosen or the alliance changes. It never replaces a heading
- * from the cameras or the driver, and is not made again once the robot has been enabled.
+ * from the cameras or the driver, and is not made again once the robot has been enabled: in a match the robot
+ * is somewhere else than at its start, and a Driver Station that restarts can say another alliance until the
+ * field is back.
  *
  * <p>A heading that anyone but the cameras set is meant for the alliance of that moment, so if that turns
- * out to be another one, it no longer counts. Until the robot is first enabled, a new guess replaces it. After
- * that it stays, and the light is red, until the code restarts: in a match the robot is somewhere else than at
- * its start, and a Driver Station that restarts can say another alliance until the field is back.
+ * out to be another one before the first enable, it no longer counts and a new guess replaces it.
  *
  * <p>Call {@link #periodic} every loop, from the robot's own {@code periodic()}. It reads only what is
- * logged, so a replay does the same. Logged and shown on the dashboard: {@code Dashboard/Start/Color}, {@code
- * Dashboard/Start/Message} and {@code Dashboard/Heading/Source}.
+ * logged, so a replay does the same. The drive logs {@code Drive/HeadingSource}.
  */
 public final class StartPosition {
-    /** A picture may be this old: people walk through the view of the cameras. */
-    static final double SEEN_SECS = 2.0;
-
-    /** Static because an alert name can be used once per program, and tests build several of these. */
-    private static final Alert NOT_READY_ALERT = new Alert("Start/NotReady", "", Alert.Level.HIGH);
-
     /** What a guess is made from. */
     private record Basis(Alliance alliance, Optional<Pose2d> start) {}
 
     private final SwerveDrive drive;
-    private final Vision vision;
     private final Supplier<Command> chosenAuto;
-    private StartLight light = new StartLight(StartLight.Color.RED, "");
     private boolean wasEnabled = false;
     private Optional<Basis> guessedFrom = Optional.empty();
     /** How often the heading had been set when last looked at, and for which alliance. */
@@ -57,13 +43,11 @@ public final class StartPosition {
     private Optional<Alliance> setFor = Optional.empty();
 
     /**
-     * @param drive the drive, with {@link Vision#correctHeadingWhileDisabled} called on the vision
-     * @param vision the cameras
+     * @param drive the drive
      * @param chosenAuto the chosen auto, as {@code chooser::get}, which gives null for none
      */
-    public StartPosition(SwerveDrive drive, Vision vision, Supplier<Command> chosenAuto) {
+    public StartPosition(SwerveDrive drive, Supplier<Command> chosenAuto) {
         this.drive = drive;
-        this.vision = vision;
         this.chosenAuto = chosenAuto;
         // One that is more than a guess was set for the alliance of the first loop: counted as set then.
         headingSetCount = drive.headingSource() == HeadingSource.GUESS ? drive.headingSetCount() : -1;
@@ -85,44 +69,7 @@ public final class StartPosition {
         wasEnabled |= RobotState.isEnabled();
         if (!wasEnabled && alliance.isPresent()) {
             guess(new Basis(alliance.get(), start));
-        } else if (wasEnabled && setFor.isEmpty()) {
-            setFor = alliance; // the code restarted: what it booted with is no better for either
         }
-        Logger.recordOutput("Dashboard/Heading/Source", drive.headingSource());
-        if (RobotState.isDisabled()) {
-            light =
-                    StartLight.of(
-                            new StartLight.Known(
-                                    alliance,
-                                    RobotState.isFMSAttached(),
-                                    AutoSetup.isAuto(auto),
-                                    start,
-                                    drive.headingSource(),
-                                    drive.getPose(),
-                                    vision.recentPoses(SEEN_SECS),
-                                    vision.camerasAgreeWithHeading(),
-                                    vision.camerasDisagree(),
-                                    vision.camerasContradictHeading() || isForAnother(alliance)));
-            Logger.recordOutput("Dashboard/Start/Color", light.color());
-            Logger.recordOutput("Dashboard/Start/Message", light.message());
-        }
-        boolean notReady =
-                RobotState.isDisabled()
-                        && RobotState.isDSAttached()
-                        && light.color() == StartLight.Color.RED;
-        NOT_READY_ALERT.setText("Auto is not ready: " + light.message());
-        NOT_READY_ALERT.set(notReady);
-        MatchSummary.shared().recordAlert("Start/NotReady", notReady);
-    }
-
-    /** Whether the alert is on, for tests. */
-    boolean alerts() {
-        return NOT_READY_ALERT.get();
-    }
-
-    /** What the drive team was last told, for tests. */
-    StartLight light() {
-        return light;
     }
 
     /** Whether our heading was set for the other alliance. The cameras' own is the same for both. */
@@ -130,7 +77,7 @@ public final class StartPosition {
         return alliance.isPresent()
                 && setFor.isPresent()
                 && alliance.get() != setFor.get()
-                && !drive.headingSource().isSeen();
+                && drive.headingSource() != HeadingSource.CAMERAS;
     }
 
     private void guess(Basis basis) {

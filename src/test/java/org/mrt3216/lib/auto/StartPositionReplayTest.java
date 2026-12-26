@@ -42,14 +42,11 @@ import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 
-/** A replay of a robot's log finds the same pose, heading source and start light in every loop. */
+/** A replay of a robot's log finds the same pose and heading source in every loop. */
 class StartPositionReplayTest {
     private static final int LOOPS = 6000;
     private static final String[] COMPARED = {
         "Drive/HeadingSource",
-        "Dashboard/Heading/Source",
-        "Dashboard/Start/Color",
-        "Dashboard/Start/Message",
         "Vision/DisabledHeading/State",
         "Test/Pose"
     };
@@ -100,7 +97,7 @@ class StartPositionReplayTest {
                             camera);
             vision.correctHeadingWhileDisabled();
             vision.correctHeadingAfterRestart();
-            start = new StartPosition(drive, vision, () -> auto);
+            start = new StartPosition(drive, () -> auto);
             // As LoggedRobot does: the first table of a log is that of the constructor.
             Logger.AdvancedHooks.invokePeriodicAfterUser(0, 0);
         }

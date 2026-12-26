@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.LoggedTracer;
@@ -131,10 +130,6 @@ public class Vision extends SubsystemBase {
     private final LoggedTunableNumber maxMultiTagReprojectionError;
 
     private boolean precisionMode = false;
-    /** The last measurement of each camera that went to the drive, by its index. */
-    private final Map<Integer, Measurement> newestFused = new TreeMap<>();
-    /** When the robot was last seen enabled, seconds. */
-    private double enabledSecs = Double.NEGATIVE_INFINITY;
     /** Capture time of the newest multi-tag solve that agreed with the robot's heading, seconds. */
     private double lastHeadingAgreement = Double.NEGATIVE_INFINITY;
 
@@ -253,40 +248,6 @@ public class Vision extends SubsystemBase {
      */
     public Rotation2d getTargetX(int cameraIndex) {
         return inputs[cameraIndex].latestTargetObservation.tx();
-    }
-
-    /**
-     * Where each camera last saw the robot, if that was used for its position, the picture is at most this
-     * old, and no camera turned the heading since. While disabled, the picture has to be from after the
-     * last enable: the robot may have been carried away since then.
-     */
-    public List<Pose2d> recentPoses(double maxAgeSecs) {
-        return newestFused.values().stream()
-                .filter(seen -> Timer.getTimestamp() - seen.timestamp() <= maxAgeSecs)
-                .filter(seen -> restartInputs.enabled || seen.timestamp() > enabledSecs)
-                .map(seen -> seen.pose().toPose2d())
-                .toList();
-    }
-
-    /**
-     * Whether steady views of the last second say that our heading is right, and not one view that it is
-     * wrong, while the robot is disabled and stands still.
-     */
-    public boolean camerasAgreeWithHeading() {
-        return disabledHeading.isHeadingRight();
-    }
-
-    /** Whether steady views of two cameras say different headings, while the robot is disabled. */
-    public boolean camerasDisagree() {
-        return disabledHeading.state() == DisabledHeading.State.CAMERAS_DISAGREE;
-    }
-
-    /**
-     * Whether steady views say another heading than ours, while the robot is disabled, and may not change it:
-     * the driver set it, or the robot was enabled since.
-     */
-    public boolean camerasContradictHeading() {
-        return disabledHeading.state() == DisabledHeading.State.CONTRADICTED;
     }
 
     /** The dashboard text for a camera that cannot be read, or empty when it can. */
@@ -501,10 +462,6 @@ public class Vision extends SubsystemBase {
         for (Measurement measurement : toFuse) {
             consumer.addVisionMeasurement(
                     measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
-            newestFused.merge( // a picture can come after a newer one
-                    measurement.cameraIndex(),
-                    measurement,
-                    (kept, late) -> late.timestamp() < kept.timestamp() ? kept : late);
         }
 
         updateRestartHeading();
@@ -572,7 +529,6 @@ public class Vision extends SubsystemBase {
         restartInputs.enabled = RobotState.isEnabled();
         Logger.processInputs("Vision/RestartHeading/Inputs", restartInputs);
         wasEnabled |= restartInputs.enabled;
-        enabledSecs = restartInputs.enabled ? now : enabledSecs;
         restartHeading.update(
                 now, restartInputs.dsAttached, restartInputs.fmsAttached, restartInputs.enabled,
                 correctsWhileDisabled);
@@ -596,7 +552,7 @@ public class Vision extends SubsystemBase {
     private void updateRestartHeading() {
         // From the cameras already: they were as right before the first contact as they are now.
         boolean mayCorrect =
-                correctsAfterRestart && !headingControl.get().headingSource().isSeen();
+                correctsAfterRestart && headingControl.get().headingSource() != HeadingSource.CAMERAS;
         OptionalDouble correction = mayCorrect ? restartHeading.correction() : OptionalDouble.empty();
         if (correction.isPresent()
                 && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
@@ -614,15 +570,12 @@ public class Vision extends SubsystemBase {
         VisionConsumer.HeadingControl control = headingControl.get();
         if (disabledHeading.decide(control.headingSource(), wasEnabled) == DisabledHeading.State.AGREED) {
             OptionalDouble correction = disabledHeading.correction();
-            if (correction.isEmpty()) {
-                control.confirmHeading();
+            if (correction.isEmpty() && control.headingSource() != HeadingSource.GUESS) {
                 restartHeading.camerasSetHeading();
-            } else if (control.turnHeading(new Rotation2d(correction.getAsDouble()))) {
-                // Not confirmed yet: another camera may say otherwise in its next picture. New steady views take
-                // half a second, so one that sees two tags less often than that can still come too late.
+            } else if (control.turnHeading(new Rotation2d(correction.orElse(0.0)))) {
                 headingTurned();
                 Logger.recordOutput(
-                        "Vision/DisabledHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
+                        "Vision/DisabledHeading/CorrectionDeg", Math.toDegrees(correction.orElse(0.0)));
             }
         }
         Logger.recordOutput("Vision/DisabledHeading/State", disabledHeading.state().name());
@@ -634,7 +587,6 @@ public class Vision extends SubsystemBase {
         restartHeading.camerasSetHeading();
         restartHeading.startOver();
         disabledHeading.startOver();
-        newestFused.clear();
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */

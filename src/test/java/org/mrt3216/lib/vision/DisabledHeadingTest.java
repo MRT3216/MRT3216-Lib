@@ -38,6 +38,10 @@ class DisabledHeadingTest {
         return heading.decide(HeadingSource.GUESS, true);
     }
 
+    private boolean isRight() {
+        return heading.state() == State.AGREED && heading.correction().isEmpty();
+    }
+
     private void assertTurns(double degrees) {
         assertEquals(State.AGREED, heading.state());
         assertEquals(degrees, Math.toDegrees(heading.correction().orElseThrow()), 1e-6);
@@ -130,30 +134,30 @@ class DisabledHeadingTest {
                 for (HeadingSource source : HeadingSource.values()) {
                     heading = new DisabledHeading(2);
                     sees(9, 0.0, 0.0);
-                    assertTrue(!heading.isHeadingRight(), "too few");
+                    assertTrue(!isRight(), "too few");
                     sees(6, 0.0, 0.0);
-                    assertTrue(heading.isHeadingRight());
+                    assertTrue(isRight());
                     loop(0.0);
                     heading.addSample(camera, now, Math.toRadians(175.0 + off), Math.toRadians(175.0));
                     heading.decide(source, true);
-                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(), source + " " + off);
+                    assertEquals(Math.abs(off) < 4.0, isRight(), source + " " + off);
                 }
             }
         }
         sees(20, 90.0, Double.NaN);
         assertTurns(90.0);
-        assertTrue(!heading.isHeadingRight(), "it has to be turned first");
+        assertTrue(!isRight(), "it has to be turned first");
         sees(20, 0.0, Double.NaN);
-        assertTrue(heading.isHeadingRight());
+        assertTrue(isRight());
         heading.startOver();
         heading.addSample(0, now, 0.0, 0.0); // taken before
         heading.decide(HeadingSource.CAMERAS, false);
-        assertTrue(!heading.isHeadingRight(), "another heading");
+        assertTrue(!isRight(), "another heading");
         sees(15, 0.0, Double.NaN);
-        assertTrue(heading.isHeadingRight());
+        assertTrue(isRight());
         loop(1.0);
         heading.decide(HeadingSource.CAMERAS, false);
-        assertTrue(!heading.isHeadingRight(), "being turned");
+        assertTrue(!isRight(), "being turned");
     }
 
     /** After a view that is off, it takes new views to be right again. */
@@ -166,17 +170,16 @@ class DisabledHeadingTest {
                 for (int i = 0; i < loops + 60; i++) {
                     sees(1, i < loops ? off : Double.NaN, Double.NaN);
                     heading.decide(HeadingSource.DRIVER, true);
-                    assertTrue(!heading.isHeadingRight(), off + " for " + loops + ", loop " + i);
+                    assertTrue(!isRight(), off + " for " + loops + ", loop " + i);
                 }
             }
         }
     }
 
     @Test
-    void theDriversHeadingIsOnlyEverConfirmed() {
+    void theDriversHeadingIsNeverTurned() {
         sees(15, 90.0, Double.NaN);
         assertEquals(State.CONTRADICTED, heading.decide(HeadingSource.DRIVER, false));
-        assertEquals(State.CONTRADICTED, heading.decide(HeadingSource.DRIVER_CONFIRMED, false));
         assertTrue(heading.correction().isEmpty());
         heading = new DisabledHeading(2);
         sees(15, 1.0, Double.NaN);

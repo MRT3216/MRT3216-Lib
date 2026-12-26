@@ -15,9 +15,14 @@ import java.util.OptionalDouble;
  * the gyro notices throws away every view from before its end, however late it arrives: half a second of new
  * steady views makes a heading right again. All of those are newer than a far view from during the turn, so
  * that one does not hold them back.
- * A heading that the driver set stays, whatever the cameras see; they can only confirm it. The same goes for
+ * A heading that the driver set stays, whatever the cameras see. The same goes for
  * every heading but a guess once the robot was enabled: a camera can be knocked in a match, and then agrees
  * with itself, while the gyro has kept a heading that was right.
+ *
+ * <p>What this can't notice: one camera whose mount is off, with no other camera that sees two tags. Its
+ * views are as steady as those of a good one, and a robot placed as crooked looks the same to it. The heading
+ * is then off by as much as the mount, until the driver or an auto sets it. Nothing on a robot that stands
+ * still could tell: its gyro does not know where it was put.
  *
  * <p>Pure: fed logged values, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -69,11 +74,6 @@ final class DisabledHeading {
         }
     }
 
-    /** Whether steady views say now that the heading is right, and not one view that it is wrong. */
-    boolean isHeadingRight() {
-        return state == State.AGREED && correction().isEmpty();
-    }
-
     /** The robot's heading was set or turned: views from before say nothing about it. Call after {@link #update}. */
     void startOver() {
         for (AgreedHeading camera : cameras) {
@@ -94,7 +94,7 @@ final class DisabledHeading {
      */
     State decide(HeadingSource source, boolean wasEnabled) {
         boolean stays =
-                source.isDrivers() || (wasEnabled && source != HeadingSource.GUESS);
+                source == HeadingSource.DRIVER || (wasEnabled && source != HeadingSource.GUESS);
         state = look(stays);
         return state;
     }
