@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.drive;
 
+import java.util.Arrays;
 import java.util.Optional;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -39,7 +40,8 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * that far in it, at most 0.395 m at a top speed of 5 m/s. It is one module of four.
  *
  * <p>Known limit: a module that is late now and then is left out for two samples each time, as it always
- * was. That costs a little distance while the robot turns or speeds up.
+ * was, and each time a little distance is lost. In simulation with 250 messages a second, 10% of them
+ * lost cost 8 cm in 5 s of driving, and 30% cost 56 cm. {@link #isLosingDistance} says so.
  *
  * <p>Pure: fed logged inputs, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -78,6 +80,15 @@ final class OdometryGuard {
      */
     static final double MAX_PAUSE_SECS = 0.06;
 
+    /**
+     * Modules left out this often within {@link #LEFT_OUT_WINDOW_SECS} lose too much distance together.
+     * In simulation with 250 messages a second, three short pauses of the bus in that time stay below
+     * this, and drives with 15% of the messages lost all reach it.
+     */
+    static final int MANY_LEFT_OUT = 12;
+
+    static final double LEFT_OUT_WINDOW_SECS = 1.0;
+
     private final Translation2d[] modules;
     private final double maxSpeedMetersPerSec;
 
@@ -88,6 +99,10 @@ final class OdometryGuard {
     private final long[] rejectCounts;
     /** When the last sample that was not skipped was taken. */
     private double lastTimestamp = Double.NaN;
+    /** When a module that counted until then was left out: the newest ones, round and round. */
+    private final double[] leftOutTimes = new double[MANY_LEFT_OUT];
+    /** Where the next one goes, so also where the oldest is. */
+    private int oldestLeftOut = 0;
     private double headingChangeRad = 0.0;
     private int usedCount = 0;
 
@@ -109,6 +124,7 @@ final class OdometryGuard {
             fused[i] = new SwerveModulePosition();
             rejects[i] = Reject.NONE;
         }
+        Arrays.fill(leftOutTimes, Double.NaN);
     }
 
     /**
@@ -143,6 +159,10 @@ final class OdometryGuard {
             Reject reject;
             if (!answering[i]) {
                 reject = Reject.NOT_ANSWERING;
+                if (hasBaseline[i]) {
+                    leftOutTimes[oldestLeftOut] = timestamp;
+                    oldestLeftOut = (oldestLeftOut + 1) % MANY_LEFT_OUT;
+                }
             } else if (!isFinite(raw[i])) {
                 reject = Reject.NOT_FINITE;
             } else if (!hasBaseline[i]) {
@@ -306,6 +326,14 @@ final class OdometryGuard {
      */
     boolean isHolding() {
         return usedCount < MIN_MODULES;
+    }
+
+    /**
+     * Whether modules keep dropping out and coming back, so often that the position is likely off though
+     * it never holds. A module that stays silent drops out only once.
+     */
+    boolean isLosingDistance() {
+        return lastTimestamp - leftOutTimes[oldestLeftOut] <= LEFT_OUT_WINDOW_SECS; // NaN: false
     }
 
     /** Why a module did not count in the last sample. */

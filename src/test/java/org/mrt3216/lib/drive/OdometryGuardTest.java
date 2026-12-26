@@ -304,8 +304,33 @@ class OdometryGuardTest {
     }
 
     private static boolean isHeldAlertOn() {
-        return Arrays.stream(AlertSim.getActive())
-                .anyMatch(alert -> alert.text.startsWith("Too few swerve modules"));
+        return isAlertOn("Too few swerve modules");
+    }
+
+    private static boolean isLossyAlertOn() {
+        return isAlertOn("Swerve modules keep missing messages");
+    }
+
+    private static boolean isAlertOn(String start) {
+        return Arrays.stream(AlertSim.getActive()).anyMatch(alert -> alert.text.startsWith(start));
+    }
+
+    /** One module drops out in every loop: the others stand in, but a little is lost each time. */
+    @Test
+    void modulesThatKeepMissingMessagesRaiseAnAlert() {
+        start();
+        roll(2.0, 0.2);
+        assertFalse(isLossyAlertOn());
+        io[2].late = true;
+        io[2].firstGoodSample = 2;
+        roll(2.0, 0.22);
+        assertFalse(isLossyAlertOn(), "eleven times");
+        roll(2.0, 0.02);
+        assertTrue(isLossyAlertOn(), "twelve times");
+        assertFalse(isHeldAlertOn(), "the position still moves");
+        io[2].firstGoodSample = 0;
+        roll(2.0, 1.2);
+        assertFalse(isLossyAlertOn(), "goes out by itself");
     }
 
     @Test
@@ -699,6 +724,57 @@ class OdometryGuardTest {
         }
         assertEquals(Reject.NOT_ANSWERING, robot.guard.reject(1));
         assertEquals(40, robot.guard.rejectCount(1));
+    }
+
+    /** Twelve times in a second, whichever modules it is, and only while that is a second ago at most. */
+    @Test
+    void modulesThatDropOutTooOftenLoseDistance() {
+        for (double sampleSecs : new double[] {0.004, 0.015, 0.045, 0.047}) {
+            Rolling robot = new Rolling();
+            robot.sampleSecs = sampleSecs;
+            robot.sample("gggg");
+            assertFalse(robot.guard.isLosingDistance());
+            for (int i = 1; i <= 40; i++) {
+                robot.sample(new String[] {"lggg", "gdgg", "ggdg"}[i % 3]);
+                assertFalse(robot.guard.isHolding());
+                // The twelfth last one was eleven dropouts of two samples ago
+                boolean often = i >= 12 && 11 * 2 * sampleSecs <= 1.0;
+                assertEquals(often, robot.guard.isLosingDistance(), i + " times, " + sampleSecs);
+                robot.sample("gggg");
+            }
+            for (int i = 1; i * sampleSecs < 1.0; i++) {
+                robot.sample("gggg");
+            }
+            assertFalse(robot.guard.isLosingDistance(), "over");
+        }
+    }
+
+    /** What stays silent, or is only skipped, is no reason for that alert. */
+    @Test
+    void aDeadModuleOrAShortPauseDoesNotCountAsDroppingOutOften() {
+        Rolling robot = new Rolling();
+        robot.sample("gggg");
+        for (int i = 0; i < 300; i++) {
+            robot.sample(i % 2 == 0 ? "gldg" : "gddg");
+            assertFalse(robot.guard.isLosingDistance());
+        }
+        robot = new Rolling();
+        robot.sample("gggg");
+        for (int pause = 0; pause < 3; pause++) {
+            // Modules go silent one after the other, and come back in turns
+            for (String now : "glgg gllg gllg llll llll llll llll gllg gggl gggg gggg".split(" ")) {
+                robot.sample(now);
+                assertFalse(robot.guard.isLosingDistance(), "pause " + pause);
+            }
+        }
+        robot = new Rolling();
+        robot.sample("gggg");
+        for (int i = 0; i < 100; i++) {
+            robot.sample("llll");
+            robot.sample("gggg");
+            assertFalse(robot.guard.isLosingDistance(), "skipped, so nothing is lost");
+        }
+        robot.assertNothingLost("skipped every second sample");
     }
 
     /** After a pause a wheel may have gone as far as in its whole time, and no farther. */

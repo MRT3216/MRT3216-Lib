@@ -111,6 +111,12 @@ public class SwerveDrive extends SubsystemBase
                     "Too few swerve modules are answering to track the robot's position."
                             + " Only vision moves it now.",
                     Alert.Level.HIGH);
+    private static final Alert odometryLossyAlert =
+            new Alert(
+                    "Drive/OdometryLossy",
+                    "Swerve modules keep missing messages: the robot's position is likely off."
+                            + " Check the drive's CAN bus.",
+                    Alert.Level.HIGH);
     private final ImuMountCheck imuMountCheck = new ImuMountCheck();
     private double lastImuCheckTime = Double.NaN;
 
@@ -365,6 +371,7 @@ public class SwerveDrive extends SubsystemBase
         Logger.recordOutput("Drive/OdometryGuard/Held", odometryHeld);
         if (sampleCount > 0) {
             odometryHeldAlert.set(odometryHeld && odometryStarted);
+            odometryLossyAlert.set(odometryGuard.isLosingDistance());
             odometryStarted = true;
         }
 
