@@ -394,6 +394,25 @@ class OdometryGuardTest {
         }
     }
 
+    /** What was driven before the reset is already in the new pose. */
+    @Test
+    void aPoseResetInAPauseBringsNothingFromBeforeIt() {
+        start();
+        roll(2.0, 0.2);
+        for (FakeModuleIO module : io) {
+            module.answering = false;
+            module.late = true;
+        }
+        roll(2.0, 0.02);
+        drive.setPose(Pose2d.ZERO);
+        for (FakeModuleIO module : io) {
+            module.answering = true;
+        }
+        roll(2.0, 0.1);
+        // The first sample only starts anew
+        assertEquals(2.0 * (0.1 - SAMPLE_SECS), drive.getPose().getX(), 1e-3);
+    }
+
     // --- The guard alone ----------------------------------------------------------------------
 
     private static SwerveModulePosition[] positions(double meters) {

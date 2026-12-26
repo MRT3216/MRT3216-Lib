@@ -641,6 +641,7 @@ public class SwerveDrive extends SubsystemBase
         if (headingSet.byDriver) {
             headingSetByDriverCount++;
         }
+        odometryGuard.forgetPause(); // the new pose already has what was driven until now
         resetEstimate(pose);
         if (simTruePose != null && !simPlaced) {
             simTruePose.reset(getModulePositions(), pose);

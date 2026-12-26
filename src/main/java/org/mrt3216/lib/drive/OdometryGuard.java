@@ -237,6 +237,11 @@ final class OdometryGuard {
         }
     }
 
+    /** A pause going on is not made up for: what was driven before now is no longer wanted. */
+    void forgetPause() {
+        beforePause = null;
+    }
+
     private static int countBoth(boolean[] first, boolean[] second) {
         int count = 0;
         for (int i = 0; i < first.length; i++) {
