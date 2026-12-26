@@ -47,9 +47,11 @@ class SilentSteerMotorTest {
     private static final double STOP_LIMIT_SECS = 0.2;
     private static final double CALL_TIMEOUT_SECS = 2.0;
     private static final double RETRY_LIMIT_SECS = 10.0;
-    private static final int DRIVE_ID = 50;
-    private static final int STEER_ID = 51;
-    private static final int ENCODER_ID = 52;
+    // A simulated device keeps its message rates for the next test in the JVM, and this test stops the
+    // steer motor's and the CANcoder's: no other test may use that number.
+    private static final int DRIVE_ID = 8;
+    private static final int STEER_ID = 9;
+    private static final int ENCODER_ID = 9;
 
     private TalonFX drive; // the module's own handles
     private TalonFX steer;
