@@ -4,6 +4,8 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -51,5 +53,21 @@ class ModuleIOTalonFXTest {
         // With no steering, nothing changes.
         assertEquals(3.0, ModuleIOTalonFX.coupledDriveSetpoint(3.0, 0.0, RATIO), EPS);
         assertEquals(3.0, ModuleIOTalonFX.uncoupledDriveVelocity(3.0, 0.0, RATIO), EPS);
+    }
+
+    @Test
+    void anglesAgreeWithinEighteenDegreesWholeTurnsAside() {
+        for (double turns : new double[] {-3.0, 0.0, 2.0}) {
+            for (double sign : new double[] {-1.0, 1.0}) {
+                assertTrue(ModuleIOTalonFX.anglesAgree(0.98 + turns, 0.98 + sign * 0.049, 0.0));
+                assertFalse(ModuleIOTalonFX.anglesAgree(0.98 + turns, 0.98 + sign * 0.051, 0.0));
+                assertFalse(ModuleIOTalonFX.anglesAgree(0.98 + turns, 0.98 + sign * 0.5, 0.0));
+                // At 2 rotations per second in either direction, 40 ms are 0.08 more
+                assertTrue(ModuleIOTalonFX.anglesAgree(turns, sign * 0.129, sign * 2.0));
+                assertFalse(ModuleIOTalonFX.anglesAgree(turns, sign * 0.131, sign * 2.0));
+                assertFalse(ModuleIOTalonFX.anglesAgree(turns, sign * 0.131, sign * -2.0));
+            }
+        }
+        assertFalse(ModuleIOTalonFX.anglesAgree(Double.NaN, 0.0, 0.0));
     }
 }

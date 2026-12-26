@@ -4,6 +4,7 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.CANBus;
@@ -13,11 +14,13 @@ import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.ControlModeValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.ctre.phoenix6.unmanaged.Unmanaged;
+import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.util.Alert;
 
 /** A module whose turn motor stops answering must not drive its wheel; it rolls freely. */
 class DeadSteeringTest {
@@ -25,6 +28,8 @@ class DeadSteeringTest {
 
     private static final class FakeModuleIO implements ModuleIO {
         boolean turnConnected = true;
+        boolean steeringLost = false;
+        double turnOutput = Double.NaN;
         String drive = "";
         double driveOutput = Double.NaN;
         double turnRotations = Double.NaN;
@@ -35,6 +40,7 @@ class DeadSteeringTest {
             inputs.driveConnected = true;
             inputs.turnConnected = turnConnected;
             inputs.turnEncoderConnected = true;
+            inputs.turnSteeringLost = steeringLost;
             inputs.turnPosition = turnPosition;
         }
 
@@ -59,6 +65,11 @@ class DeadSteeringTest {
         @Override
         public void setTurnPosition(Rotation2d rotation) {
             turnRotations = rotation.getRotations();
+        }
+
+        @Override
+        public void setTurnOpenLoop(double output) {
+            turnOutput = output;
         }
     }
 
@@ -85,6 +96,35 @@ class DeadSteeringTest {
         io.turnConnected = true;
         run();
         assertEquals("velocity", io.drive);
+    }
+
+    /** The motor may go by a wrong angle then, so it gets no target: it could turn round and round. */
+    @Test
+    void aWheelWhoseAngleIsNotKnownIsNeitherDrivenNorSteered() throws Exception {
+        Field alerts = Module.class.getDeclaredField("alerts");
+        alerts.setAccessible(true);
+        Alert alert = ((Alert[][]) alerts.get(null))[0][7];
+        io.steeringLost = true;
+        for (boolean characterizing : new boolean[] {false, true}) {
+            io.drive = "";
+            io.turnOutput = Double.NaN;
+            if (characterizing) {
+                module.periodic();
+                module.runCharacterization(6.0);
+            } else {
+                assertEquals(0.0, run().velocity, "the logged setpoint must say the wheel is not driven");
+            }
+            assertTrue(alert.get());
+            assertEquals("coast", io.drive);
+            assertEquals(0.0, io.turnOutput);
+            assertTrue(Double.isNaN(io.turnRotations));
+        }
+
+        io.steeringLost = false;
+        assertEquals(2.0, run().velocity, 1e-9);
+        assertFalse(alert.get());
+        assertEquals("velocity", io.drive);
+        assertEquals(0.0, io.turnRotations, 1e-9);
     }
 
     /**

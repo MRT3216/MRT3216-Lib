@@ -46,14 +46,19 @@ public interface ModuleIO {
         public int turnFaultField = 0;
         /** True for the loop in which the turn motor reported a reboot. */
         public boolean turnResetOccurred = false;
+        /**
+         * Nothing shows where the wheel points: its turn motor or its turn encoder is silent, or they
+         * disagree. The wheel must not be driven. False from an IO that cannot tell.
+         */
+        public boolean turnSteeringLost = false;
         /** The same as {@link #driveProLicenseMissing}, for the turn motor (FOC and fused CANcoder). */
         public boolean turnProLicenseMissing = false;
 
         /**
          * For each odometry sample, whether both motors' positions were arriving when it was taken,
-         * with no debounce. {@link OdometryGuard} leaves the module out of the samples that are
-         * false. A sample with no entry counts as good: an IO that cannot tell, or a log from before
-         * this field existed.
+         * with no debounce, and steering was not lost. {@link OdometryGuard} leaves the module out of the
+         * samples that are false. A sample with no entry counts as good: an IO that cannot tell, or a log
+         * from before this field existed.
          */
         public boolean[] odometryValid = new boolean[] {};
 

@@ -22,6 +22,7 @@ import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.ctre.phoenix6.signals.InvertedValue;
+import com.ctre.phoenix6.signals.MagnetHealthValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.ctre.phoenix6.signals.SensorDirectionValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
@@ -101,6 +102,7 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final StatusSignal<Current> turnSupplyCurrent;
     private final StatusSignal<Temperature> turnTemperature;
     private final StatusSignal<Integer> turnFaultField;
+    private final StatusSignal<MagnetHealthValue> turnMagnetHealth;
 
     // Every request above asks for FOC (Phoenix 6 turns it on unless told not to), so both motors
     // always use Phoenix Pro.
@@ -129,6 +131,21 @@ public class ModuleIOTalonFX implements ModuleIO {
     private double couplingStartTurnRotations = Double.NaN;
 
     /**
+     * An angle older than this is not known any more. Five messages: a lost one or two must not stop a
+     * wheel.
+     */
+    private static final double MAX_ANGLE_AGE_SECS = 0.1;
+
+    /** The motor and the CANcoder agree within this, rotations (18 degrees). Well above gear play. */
+    private static final double ANGLE_TOLERANCE = 0.05;
+
+    /** At speed the two may be this much apart in time. RemoteCANcoder lags the most. */
+    private static final double ANGLE_SKEW_SECS = 0.04;
+
+    // True at first: samples from before the first check can hold a made-up angle
+    private boolean steeringWasLost = true;
+
+    /**
      * @param config drivetrain config (supplies the CAN bus and odometry rate)
      * @param constants Tuner X constants for this module
      */
@@ -136,6 +153,15 @@ public class ModuleIOTalonFX implements ModuleIO {
             SwerveConfig config,
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
                     constants) {
+        this(config, constants, PhoenixOdometryThread.getInstance());
+    }
+
+    /** For tests, which give each module its own odometry thread. */
+    ModuleIOTalonFX(
+            SwerveConfig config,
+            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+                    constants,
+            PhoenixOdometryThread odometryThread) {
         this.constants = constants;
         this.odometryFrequencyHz = config.odometryFrequencyHz();
         this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
@@ -209,7 +235,6 @@ public class ModuleIOTalonFX implements ModuleIO {
                 () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
 
         // Register with the odometry thread
-        PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         timestampQueue = odometryThread.makeTimestampQueue();
 
@@ -238,6 +263,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnSupplyCurrent = turnTalon.getSupplyCurrent();
         turnTemperature = turnTalon.getDeviceTemp();
         turnFaultField = turnTalon.getFaultField();
+        turnMagnetHealth = cancoder.getMagnetHealth();
         turnLicense = new ProLicense(turnTalon);
 
         applyStatusRates();
@@ -270,7 +296,8 @@ public class ModuleIOTalonFX implements ModuleIO {
                 driveFaultField,
                 turnSupplyCurrent,
                 turnTemperature,
-                turnFaultField);
+                turnFaultField,
+                turnMagnetHealth);
         driveTalon.optimizeBusUtilization();
         turnTalon.optimizeBusUtilization();
     }
@@ -289,7 +316,8 @@ public class ModuleIOTalonFX implements ModuleIO {
                 driveFaultField,
                 turnSupplyCurrent,
                 turnTemperature,
-                turnFaultField);
+                turnFaultField,
+                turnMagnetHealth);
 
         // A reboot resets position and the status rates. Report it in the logged inputs, and put the
         // rates back once the robot is disabled.
@@ -345,6 +373,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnTemperatureCelsius = turnTemperature.getValueAsDouble();
         inputs.turnFaultField = turnFaultField.getValue();
         inputs.turnProLicenseMissing = turnLicense.isMissing();
+        inputs.turnSteeringLost = isSteeringLost();
 
         // Odometry samples since last cycle. The thread fills all queues in one locked step, so
         // drive and turn sample i were read together.
@@ -363,11 +392,62 @@ public class ModuleIOTalonFX implements ModuleIO {
         }
         inputs.odometryValid = new boolean[odometryValidQueue.size()];
         for (int i = 0; i < inputs.odometryValid.length; i++) {
-            inputs.odometryValid[i] = odometryValidQueue.remove();
+            // The oldest samples can be from before the last loop's check
+            inputs.odometryValid[i] =
+                    odometryValidQueue.remove() && !inputs.turnSteeringLost && !steeringWasLost;
         }
+        steeringWasLost = inputs.turnSteeringLost;
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();
+    }
+
+    /**
+     * Whether nothing shows where the wheel points. The turn motor steers by the CANcoder. Without it the
+     * simulated motor says angle 0, stops steering and still answers; its drive wheel would push the robot
+     * the wrong way for the rest of the match.
+     *
+     * <p>The one rule: a wheel is driven only while its turn motor and its CANcoder are both heard and say the
+     * same angle. Else it rolls freely, and it drives again in the first loop in which they do.
+     *
+     * <p>Left out on purpose, to keep this simple:
+     *
+     * <ul>
+     *   <li>Steering on by the motor's own encoder. The robot goes on with three driven wheels until the
+     *       CANcoder is back. Once the CANcoder is dead nothing can prove the motor's own count after a reboot,
+     *       and changing the encoder of an enabled motor was never tried on a robot.
+     *   <li>The motor's fault for a missing CANcoder. It can come late, and SyncCANcoder raises none. A motor
+     *       that could steer on without its CANcoder, or with a magnet called bad, loses its wheel all the same.
+     *   <li>A wait before the wheel drives again. A CANcoder that comes and goes stops its wheel only while it
+     *       is gone.
+     *   <li>A motor that is right about the angle but does not turn, or a CANcoder that slips on its shaft, or
+     *       that is frozen but still answers. Nothing here sees those; it was the same before.
+     * </ul>
+     *
+     * <p>Known limit: until the CANcoder's last angle is 0.1 s old, a made-up angle within 18 degrees of it
+     * (more while steering fast) still counts, and the wheel is driven that far off.
+     */
+    private boolean isSteeringLost() {
+        // Phoenix calls the last message of a silent device OK for a good while, so ask for its age
+        boolean heard =
+                PhoenixOdometryThread.isArriving(turnPosition, MAX_ANGLE_AGE_SECS)
+                        && PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_ANGLE_AGE_SECS);
+        // With its magnet out of range the CANcoder answers, but the simulated motor does not steer by it
+        boolean magnetBad = turnMagnetHealth.getValue() == MagnetHealthValue.Magnet_Red;
+        return !heard
+                || magnetBad
+                || !anglesAgree(
+                        // Moved on to the same moment: their messages are sent separately
+                        BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnPosition, turnVelocity),
+                        BaseStatusSignal.getLatencyCompensatedValueAsDouble(
+                                turnAbsolutePosition, turnVelocity),
+                        turnVelocity.getValueAsDouble());
+    }
+
+    /** Whether two module angles are the same, whole turns aside. Rotations, and rotations per second. */
+    static boolean anglesAgree(double motor, double cancoder, double speed) {
+        double apart = motor - cancoder;
+        return Math.abs(apart - Math.rint(apart)) <= ANGLE_TOLERANCE + Math.abs(speed) * ANGLE_SKEW_SECS;
     }
 
     /**
@@ -448,10 +528,15 @@ public class ModuleIOTalonFX implements ModuleIO {
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
+        // The last speed of a motor that went silent is no motion: a stopped wheel would creep on by it.
+        double turnRotPerSec =
+                PhoenixOdometryThread.isArriving(turnVelocity, MAX_ANGLE_AGE_SECS)
+                        ? turnVelocity.getValueAsDouble()
+                        : 0.0;
         double velocityRotPerSec =
                 coupledDriveSetpoint(
                         Units.radiansToRotations(velocityRadPerSec),
-                        turnVelocity.getValueAsDouble(),
+                        turnRotPerSec,
                         couplingRatio);
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {

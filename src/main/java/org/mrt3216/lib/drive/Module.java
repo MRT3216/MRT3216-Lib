@@ -30,12 +30,12 @@ public class Module {
     /**
      * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
      * can build more than one drive. [module index][drive, turn, encoder, drive reset,
-     * turn reset, drive license, turn license]
+     * turn reset, drive license, turn license, steering lost]
      */
     private static final Alert[][] alerts = makeAlerts();
 
     private static Alert[][] makeAlerts() {
-        Alert[][] a = new Alert[4][7];
+        Alert[][] a = new Alert[4][8];
         for (int i = 0; i < 4; i++) {
             a[i][0] =
                     new Alert(
@@ -80,6 +80,14 @@ public class Module {
                                     + " has no Phoenix Pro license. It steers without FOC and without a fused"
                                     + " CANcoder, or not at all in torque-current control.",
                             Alert.Level.MEDIUM);
+            a[i][7] =
+                    new Alert(
+                            "Drive/Module" + i + "/SteeringLost",
+                            "Module "
+                                    + i
+                                    + " cannot steer: its turn motor or turn encoder is silent, or they disagree."
+                                    + " Its wheel rolls freely.",
+                            Alert.Level.HIGH);
         }
         return a;
     }
@@ -137,6 +145,7 @@ public class Module {
         alerts[index][4].set(turnReset.positionLost());
         alerts[index][5].set(inputs.driveProLicenseMissing);
         alerts[index][6].set(inputs.turnProLicenseMissing);
+        alerts[index][7].set(inputs.turnSteeringLost);
     }
 
     /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */
@@ -150,17 +159,17 @@ public class Module {
     }
 
     /**
-     * Runs the module at the given setpoint. A module whose turn motor does not answer points
-     * wherever it was left, so driving its wheel would push the robot the wrong way: the wheel rolls
-     * freely instead, until the motor answers again.
+     * Runs the module at the given setpoint. A module whose turn motor does not answer, or whose angle
+     * is not known, points wherever it was left, so driving its wheel would push the robot the wrong way:
+     * the wheel rolls freely instead, until it can steer again.
      *
      * @return the optimized, cosine-scaled setpoint actually sent to the motors
      */
     public SwerveModuleVelocity runSetpoint(SwerveModuleVelocity setpoint) {
         SwerveModuleVelocity optimized =
                 setpoint.optimize(getAngle()).cosineScale(inputs.turnPosition);
-        io.setTurnPosition(optimized.angle);
-        if (!inputs.turnConnected) {
+        steerTo(optimized.angle);
+        if (!canSteer()) {
             io.coastDrive();
             return new SwerveModuleVelocity(0.0, optimized.angle);
         }
@@ -168,10 +177,23 @@ public class Module {
         return optimized;
     }
 
+    private boolean canSteer() {
+        return inputs.turnConnected && !inputs.turnSteeringLost;
+    }
+
+    /** A motor that goes by a wrong angle could turn its wheel round and round, so it gets no output then. */
+    private void steerTo(Rotation2d angle) {
+        if (inputs.turnSteeringLost) {
+            io.setTurnOpenLoop(0.0);
+        } else {
+            io.setTurnPosition(angle);
+        }
+    }
+
     /** Runs the drive motor open loop while holding the module at zero degrees. */
     public void runCharacterization(double output) {
-        io.setTurnPosition(Rotation2d.ZERO);
-        if (!inputs.turnConnected) {
+        steerTo(Rotation2d.ZERO);
+        if (!canSteer()) {
             io.coastDrive();
             return;
         }
