@@ -68,8 +68,10 @@ driver has to press the heading button.
 
 One camera whose mount is off is believed while no other camera sees two tags: the heading is then off by as much, until
 the driver or an auto sets it. If a second camera then sees two tags steadily too (ten views in a second), before the
-robot is first enabled, and says another heading, neither counts: it is a `GUESS` again, made as before. Robot code without a
-`StartPosition` makes no new guess, and keeps the wrong heading as a `GUESS`. So before a match, check that every camera
+robot is first enabled, and says another heading, neither counts: it is a `GUESS` again, made as before.
+That also throws away a right heading, if the good camera saw the tags first: a robot that stands 40 degrees off its
+planned start is then 40 degrees off again, because nobody can tell which camera is right. Robot code without a
+`StartPosition` makes no new guess, and keeps that heading as a `GUESS`. So before a match, check that every camera
 sees tags, and check the mounts after a hard hit.
 
 Nothing of this changes what an auto does: one that sets the pose to its start still does, wherever the robot stands.

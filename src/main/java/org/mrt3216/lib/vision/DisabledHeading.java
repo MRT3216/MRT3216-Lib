@@ -12,7 +12,8 @@ import java.util.OptionalDouble;
  *
  * <p>One camera has to see enough steady views by itself ({@link AgreedHeading}), and not one view of any
  * other camera may be far from it. If cameras disagree, nobody can tell which is right, so nothing happens.
- * If the heading came from one of them before the other saw the tags, it no longer counts.
+ * If the heading came from one of them before the other saw the tags, it no longer counts, also when it
+ * was the good one and the heading was right.
  * Nor does one say that a heading is right while a view of the last second is far from it. A turn that
  * the gyro notices throws away every view from before its end, however late it arrives: half a second of new
  * steady views makes a heading right again. All of those are newer than a far view from during the turn, so
