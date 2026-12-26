@@ -109,6 +109,8 @@ class StartPositionTest {
         boolean oneTag = false;
         /** How far its mount is off. */
         double wrongDeg = 0.0;
+        /** How far its tag map is turned, about the corner of the field. */
+        double mapDeg = 0.0;
         double ageSecs = 0.001;
 
         Camera(Supplier<Pose2d> truth) {
@@ -126,12 +128,14 @@ class StartPositionTest {
             Rotation2d facing = truth.get().getRotation().plus(Rotation2d.fromDegrees(wrongDeg));
             Pose3d camera =
                     new Pose3d(new Pose2d(truth.get().getTranslation(), facing)).transformBy(ROBOT_TO_CAMERA);
+            Rotation3d turned = new Rotation3d(0.0, 0.0, Math.toRadians(mapDeg));
             inputs.frames =
                     new FrameObservation[] {
                         new FrameObservation(
                                 Timer.getTimestamp() - ageSecs,
                                 !oneTag,
-                                new Transform3d(camera.getTranslation(), camera.getRotation()),
+                                new Transform3d(
+                                        camera.getTranslation().rotateBy(turned), camera.getRotation().rotateBy(turned)),
                                 0.3)
                     };
             inputs.tags =
@@ -292,6 +296,29 @@ class StartPositionTest {
                 assertAt(start, HeadingSource.GUESS, "" + degrees);
                 loops(150);
                 assertAt(truth, HeadingSource.CAMERAS, "" + degrees);
+            }
+        }
+    }
+
+    /** Before a match, and after a restart in one. A good camera beside it is still believed. */
+    @Test
+    void aCameraWithTheWrongTagMapNeverTurnsTheHeading() {
+        for (int choice = 0; choice < 8; choice++) {
+            boolean inMatch = choice % 2 == 1;
+            boolean good = choice / 2 % 2 == 1;
+            int wrong = choice / 4;
+            for (double degrees : new double[] {5.0, -5.0, 10.0, -10.0}) {
+                boot(2, inMatch);
+                truth = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(50.0));
+                cameras.get(wrong).mapDeg = degrees;
+                cameras.get(1 - wrong).covered = !good;
+                onBlue();
+                loops(1);
+                double before = drive.getRotation().getDegrees();
+                loops(100);
+                String story = choice + ", map " + degrees;
+                assertEquals(good ? HeadingSource.CAMERAS : HeadingSource.GUESS, drive.headingSource(), story);
+                assertEquals(good ? 50.0 : before, drive.getRotation().getDegrees(), 0.2, story);
             }
         }
     }

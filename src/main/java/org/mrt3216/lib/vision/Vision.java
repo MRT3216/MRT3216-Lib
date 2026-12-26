@@ -517,8 +517,11 @@ public class Vision extends SubsystemBase {
                         heading -> {
                             double visionYaw = pose.getRotation().getZ();
                             headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
-                            restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
-                            disabledHeading.addSample(i, timestamp, visionYaw, heading.getRadians());
+                            // A wrong tag map says a wrong heading as steadily as a right one says a right one.
+                            if (!tagMapChecks[i].isMismatched()) {
+                                restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
+                                disabledHeading.addSample(i, timestamp, visionYaw, heading.getRadians());
+                            }
                         });
     }
 

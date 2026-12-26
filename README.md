@@ -74,6 +74,9 @@ planned start is then 40 degrees off again, because nobody can tell which camera
 `StartPosition` makes no new guess, and keeps that heading as a `GUESS`. So before a match, check that every camera
 sees tags, and check the mounts after a hard hit.
 
+A camera whose tag map is not the robot's (its alert is on) never turns the heading. Its positions are still used. With
+PhotonVision's "Always Do Single-Target Estimation" on, a small difference between the maps raises no alert, so it can.
+
 Nothing of this changes what an auto does: one that sets the pose to its start still does, wherever the robot stands.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
