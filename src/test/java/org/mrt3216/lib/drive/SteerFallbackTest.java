@@ -103,6 +103,16 @@ class SteerFallbackTest {
         assertTrue(fallback.isOnMotorEncoder());
     }
 
+    /** At start-up samples can wait from before this first look, when the motor's angle was made up. */
+    @Test
+    void theSamplesFromBeforeTheFirstLookAreNotUsed() {
+        loop();
+        assertFalse(fallback.isSteeringLost());
+        assertFalse(fallback.isOdometryTrusted());
+        loop();
+        assertTrue(fallback.isOdometryTrusted());
+    }
+
     @Test
     void theMotorChangesEncoderHalfASecondAfterTheCancoderDied() {
         quiet(0.5);

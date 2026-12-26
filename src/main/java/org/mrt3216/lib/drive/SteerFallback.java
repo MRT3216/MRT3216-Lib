@@ -227,7 +227,8 @@ final class SteerFallback {
     private boolean suspect = true; // the motor did nothing or was wrong, and has not steered since
     private boolean mayTry = false; // lost, but its angle is right: it may be asked to steer
     private boolean unchecked = false; // cannot be judged now, and nothing says that all is well
-    private boolean trusted = true;
+    // Not from the start: samples from before the first look can hold a made-up angle
+    private boolean trusted = false;
     private boolean lastTrusted = true;
 
     /** Call once per loop. */
