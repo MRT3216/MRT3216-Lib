@@ -122,6 +122,23 @@ class DisabledHeadingTest {
         }
     }
 
+    /** Standing still, a far view holds a right heading back for a second; one from during a turn does not. */
+    @Test
+    void afterATurnHalfASecondIsEnough() {
+        for (double rate : new double[] {0.0, 1.0}) {
+            heading = new DisabledHeading(2);
+            sees(15, 0.0, 0.0);
+            loop(rate);
+            heading.addSample(1, now, Math.toRadians(5.5), 0.0);
+            int loops = 0;
+            do {
+                sees(1, 0.0, Double.NaN);
+                loops++;
+            } while (heading.state() != State.AGREED && loops < 50);
+            assertEquals(rate > 0.0 ? 0.55 : 1.05, 0.05 * loops, 0.051, "seconds, with rate " + rate);
+        }
+    }
+
     /** The nearest camera decides, so the time is that of its newest view, not of what another one saw since. */
     @Test
     void theTimeIsThatOfTheCameraThatDecides() {
