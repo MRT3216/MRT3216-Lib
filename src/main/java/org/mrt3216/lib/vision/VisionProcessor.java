@@ -42,7 +42,8 @@ import org.wpilib.math.util.MathUtil;
  *   <li>Position std dev never goes below {@code minStdDevMeters}.
  *   <li>Heading std dev is always infinite. The gyro owns heading.
  *   <li>Always reject: a time, pose or tag distance that is not a real number (one NaN in the pose
- *       estimator stays there until the next pose reset), no tags, a tag outside the allowed set,
+ *       estimator stays there until the next pose reset), a single tag without a solve, a std dev that
+ *       is not above zero, no tags, a tag outside the allowed set,
  *       off the field, off the floor, tilted, stale or future timestamps, and turning too fast.
  *   <li>Single tag also rejects a frame if the robot turned faster than {@code
  *       maxYawRateRadPerSec} at any time in the {@link #SINGLE_TAG_YAW_WINDOW_SECS} before it was
@@ -72,7 +73,11 @@ public final class VisionProcessor {
         /** Multi-tag: mean tag distance above {@code maxMultiTagDistanceMeters}. */
         MULTITAG_TOO_FAR,
         /** Multi-tag: reprojection error above {@code maxMultiTagReprojectionError}. */
-        MULTITAG_REPROJECTION
+        MULTITAG_REPROJECTION,
+        /** Single tag: the camera has no solve for it (PhotonVision's ambiguity of -1), or no number. */
+        NO_SOLVE,
+        /** The std dev is not above zero: a trust value in {@link VisionParams} is wrong. */
+        BAD_STD_DEV
     }
 
     /** Which rule produced a measurement. */
@@ -258,6 +263,13 @@ public final class VisionProcessor {
             processRobotPose(
                     cameraIndex, camera, observation, inputs, now, yawRate, params, accepted, rejected);
         }
+        // The trust values are live on the dashboard while tuning, and one NaN would make the pose NaN until
+        // it is reset. Written so that a NaN fails too.
+        for (Measurement bad : accepted.stream().filter(m -> !(m.stdDevXY() > 0.0)).toList()) {
+            accepted.remove(bad);
+            rejected.add(
+                    new Rejection(cameraIndex, bad.timestamp(), bad.pose(), RejectReason.BAD_STD_DEV));
+        }
         return new Result(accepted, rejected);
     }
 
@@ -364,6 +376,10 @@ public final class VisionProcessor {
         RejectReason tagReason = null;
         for (TagObservation candidate : frameTags) {
             RejectReason reason = checkTag(candidate.id());
+            // Written so that a NaN fails too. PhotonVision sends -1 with 3D mode off, and a zero transform.
+            if (reason == null && !(candidate.ambiguity() >= 0.0)) {
+                reason = RejectReason.NO_SOLVE;
+            }
             if (reason != null) {
                 tagReason = reason;
             } else if (tag == null || candidate.ambiguity() < tag.ambiguity()) {

@@ -4,7 +4,7 @@
 package org.mrt3216.lib.vision;
 
 import java.util.ArrayDeque;
-import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Deque;
 import org.wpilib.math.util.MathUtil;
 
@@ -69,17 +69,18 @@ public final class HeadingCheck {
     }
 
     /**
-     * Median signed yaw error (vision minus robot) over the window, radians, or NaN with too few
-     * samples.
+     * Signed yaw error (vision minus robot) of the solve with the median size over the window, radians,
+     * or NaN with too few samples. By size, because half a turn off flips between +180 and -180.
      */
     public double medianErrorRad() {
         if (samples.size() < minSamples) {
             return Double.NaN;
         }
-        double[] errors = samples.stream().mapToDouble(Sample::errorRad).toArray();
-        Arrays.sort(errors);
-        int middle = errors.length / 2;
-        return errors.length % 2 == 1 ? errors[middle] : (errors[middle - 1] + errors[middle]) / 2.0;
+        return samples.stream()
+                .map(Sample::errorRad)
+                .sorted(Comparator.comparingDouble(Math::abs))
+                .toList()
+                .get(samples.size() / 2);
     }
 
     /**
