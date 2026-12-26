@@ -23,6 +23,9 @@ import org.wpilib.math.util.MathUtil;
  * <p>Pure math with no clock, so it is unit tested and replays exactly.
  */
 public final class HeadingCheck {
+    /** Sums this close are equal: they only differ by rounding. */
+    private static final double SAME_SUM_RAD = 1e-9;
+
     private record Sample(double timestamp, double errorRad) {}
 
     private final double windowSecs;
@@ -30,6 +33,8 @@ public final class HeadingCheck {
     private final Deque<Sample> samples = new ArrayDeque<>();
     /** The median when there were last enough samples, NaN before that. */
     private double lastMedianRad = Double.NaN;
+    /** The median of {@link #samples} once it was asked for, NaN when they changed since. */
+    private double windowMedianRad = Double.NaN;
 
     /**
      * @param windowSecs how far back to look, seconds
@@ -54,15 +59,19 @@ public final class HeadingCheck {
      */
     public void addSample(double timestamp, double visionYawRad, double robotYawRad) {
         double errorRad = MathUtil.angleModulus(visionYawRad - robotYawRad);
-        if (Double.isFinite(errorRad)) {
+        // One without a time would never age out.
+        if (Double.isFinite(errorRad) && Double.isFinite(timestamp)) {
             samples.addLast(new Sample(timestamp, errorRad));
+            windowMedianRad = Double.NaN;
         }
     }
 
     /** Drops samples older than the window. Call once per loop before reading. */
     public void update(double now) {
         // Cameras report in their own order, so samples are not sorted by time: check them all.
-        samples.removeIf(sample -> now - sample.timestamp() > windowSecs);
+        if (samples.removeIf(sample -> now - sample.timestamp() > windowSecs)) {
+            windowMedianRad = Double.NaN;
+        }
         lastMedianRad = medianErrorRad();
     }
 
@@ -94,27 +103,37 @@ public final class HeadingCheck {
         if (samples.size() < minSamples) {
             return Double.NaN;
         }
-        // Measured from their mean direction, or errors of 179 and -179 degrees would have a median of
-        // 0. Whatever more than half of them agree on is within a quarter turn of that direction, so bad
-        // solves cannot move the cut into it.
-        double x = 0.0;
-        double y = 0.0;
-        for (Sample sample : samples) {
-            x += Math.cos(sample.errorRad());
-            y += Math.sin(sample.errorRad());
+        if (Double.isNaN(windowMedianRad)) {
+            windowMedianRad = findMedianRad();
         }
-        double mean = Math.atan2(y, x);
-        double[] offsets =
-                samples.stream()
-                        .mapToDouble(sample -> MathUtil.angleModulus(sample.errorRad() - mean))
-                        .sorted()
-                        .toArray();
-        int middle = offsets.length / 2;
-        double median =
-                offsets.length % 2 == 1
-                        ? offsets[middle]
-                        : (offsets[middle - 1] + offsets[middle]) / 2.0;
-        return MathUtil.angleModulus(mean + median);
+        return windowMedianRad;
+    }
+
+    /**
+     * The error with the smallest sum of distances to all of them. On a line that is the median. On a
+     * circle it needs no place to cut it open: sorted from -180 to 180, errors of 179 and -179 would
+     * have a median of 0. It is always one of the errors, so it is within a limit only if a solve is.
+     * With two as good, as with every even number, it is the one further from zero.
+     *
+     * <p>Compares each with each: 40,000 pairs for four cameras at 50 frames a second.
+     */
+    private double findMedianRad() {
+        double[] errors = samples.stream().mapToDouble(Sample::errorRad).toArray();
+        double median = Double.NaN;
+        double smallestSum = Double.POSITIVE_INFINITY;
+        for (double candidate : errors) {
+            double sum = 0.0;
+            for (double error : errors) {
+                double apart = Math.abs(candidate - error);
+                sum += Math.min(apart, 2.0 * Math.PI - apart);
+            }
+            boolean same = Math.abs(sum - smallestSum) <= SAME_SUM_RAD;
+            if (same ? Math.abs(candidate) > Math.abs(median) : sum < smallestSum) {
+                median = candidate;
+                smallestSum = sum;
+            }
+        }
+        return median;
     }
 
     /**

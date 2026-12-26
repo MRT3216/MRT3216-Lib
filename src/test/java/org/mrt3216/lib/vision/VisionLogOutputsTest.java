@@ -165,9 +165,13 @@ class VisionLogOutputsTest {
     }
 
     private void useInstead(VisionConsumer drive, CameraConfig config, VisionIO io) {
+        useInstead(drive, config, VisionParams.defaults(), io);
+    }
+
+    private void useInstead(
+            VisionConsumer drive, CameraConfig config, VisionParams params, VisionIO io) {
         CommandScheduler.getInstance().unregisterSubsystem(vision);
-        vision =
-                new Vision(drive, FIELD, Set.of(), VisionParams.defaults(), List.of(config), io);
+        vision = new Vision(drive, FIELD, Set.of(), params, List.of(config), io);
     }
 
     /** Runs the command to its end as the scheduler does, and returns how long it took. */
@@ -466,6 +470,32 @@ class VisionLogOutputsTest {
         assertEquals(10, logged().get("/Vision/HeadingCheck/Samples").getInteger());
         assertEquals(4.0, logged().get("/Vision/HeadingCheck/MedianErrorDeg").getDouble(), 1e-6);
         assertFalse(logged().get("/Vision/HeadingCheck/Mismatched").getBoolean(), "the limit is 5");
+
+        // With a broken trust number the same solves are refused, and say nothing about the heading.
+        VisionParams good = VisionParams.defaults();
+        VisionParams broken =
+                new VisionParams(
+                        Double.NaN,
+                        good.kSingleTag(),
+                        good.kPrecise(),
+                        good.kMegatag2(),
+                        good.maxHeadingErrorRad(),
+                        good.fieldMarginMeters(),
+                        good.maxZMeters(),
+                        good.maxRollPitchRad(),
+                        good.maxAgeSecs(),
+                        good.maxYawRateRadPerSec(),
+                        good.maxAmbiguityWithoutHeading(),
+                        good.minStdDevMeters());
+        useInstead(drive, new CameraConfig(bentName + "-broken", CAD), broken, mixed);
+        for (int i = 0; i < 10; i++) {
+            SimHooks.stepTiming(0.05);
+            vision.periodic();
+        }
+        assertTrue(
+                List.of(logged().get("/Vision/Camera0/RejectReasons").getStringArray())
+                        .contains("BAD_STD_DEV"));
+        assertEquals(0, logged().get("/Vision/HeadingCheck/Samples").getInteger());
     }
 
     /** The coprocessor solves its own place with a map that has every tag 1 m further on. */

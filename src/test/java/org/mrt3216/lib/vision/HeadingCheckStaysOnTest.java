@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /** A wrong heading stays reported: at half a turn off, and while no tags are in view. */
@@ -39,12 +40,12 @@ class HeadingCheckStaysOnTest {
 
     @Test
     void halfATurnOffIsReportedWithAnyNumberOfViews() {
-        for (int i = 0; i < 10; i++) {
-            see(179.0, -179.0);
-            if (check.sampleCount() >= 5) {
-                assertTrue(check.isMismatched(LIMIT), check.sampleCount() + " views");
-                assertTrue(Math.abs(medianDeg()) >= 179.0 - 1e-6, "median " + medianDeg());
-            }
+        see(179.0, -179.0, 179.0, -179.0);
+        for (int views = 5; views <= 20; views++) {
+            see(views % 2 == 0 ? -179.0 : 179.0);
+            assertEquals(views, check.sampleCount());
+            assertTrue(check.isMismatched(LIMIT), views + " views");
+            assertEquals(179.0, Math.abs(medianDeg()), 1e-6, views + " views");
         }
     }
 
@@ -58,7 +59,7 @@ class HeadingCheckStaysOnTest {
     @Test
     void fewBadSolvesDecideNothingInAnyOrder() {
         see(180.0, 2.0, -2.0, 1.0, -1.0, 0.0);
-        assertEquals(0.0, medianDeg(), 1.01);
+        assertEquals(1.0, Math.abs(medianDeg()), 1e-6);
         check.clear();
         see(180.0, -178.0, 90.0, 1.0, 1.0, 1.0, 1.0);
         assertEquals(1.0, medianDeg(), 1e-6);
@@ -69,7 +70,7 @@ class HeadingCheckStaysOnTest {
 
     @Test
     void theMedianIsTheSameWhereverTheErrorsAre() {
-        double[] around = {-3.0, 4.0, -1.0, 2.0, 1.0, -4.0};
+        double[] around = {-3.0, 4.0, -1.0, 2.0, 0.0, 1.0, -4.0};
         for (int turn = -180; turn < 180; turn += 7) {
             check.clear();
             for (double error : around) {
@@ -78,6 +79,58 @@ class HeadingCheckStaysOnTest {
             double off = Math.IEEEremainder(medianDeg() - (turn + 0.0), 360.0);
             assertEquals(0.0, off, 1e-6, "around " + turn);
         }
+    }
+
+    /** Codex's example: with the far one put at the other end, the middle of the rest was 0. */
+    @Test
+    void solvesThatAllDisagreeNeverEndIt() {
+        see(69.0, 69.0, 69.0, 69.0, 69.0);
+        seeNothing(2.0);
+        see(-179.0, -12.0, -12.0, -8.0, 8.0, 90.0);
+        assertEquals(6, check.sampleCount());
+        assertTrue(check.isMismatched(LIMIT));
+        assertEquals(-12.0, medianDeg(), 1e-6);
+        check.clear();
+        see(-8.0, 8.0, -8.0, 8.0, -8.0, 8.0);
+        assertTrue(check.isMismatched(LIMIT), "halfway between them is not what any camera saw");
+
+        Random random = new Random(3216);
+        for (int run = 0; run < 2000; run++) {
+            check.clear();
+            int views = 5 + random.nextInt(8);
+            for (int i = 0; i < views; i++) {
+                double off = 5.1 + random.nextDouble() * 174.9;
+                see(random.nextBoolean() ? off : -off);
+            }
+            assertTrue(check.isMismatched(LIMIT), "run " + run + ": " + medianDeg());
+        }
+    }
+
+    @Test
+    void aSolveWithoutATimeIsNotAView() {
+        for (double bad : new double[] {Double.NaN, Double.POSITIVE_INFINITY}) {
+            check.addSample(bad, 0.0, 0.0);
+            assertEquals(0, check.sampleCount(), "time " + bad);
+        }
+    }
+
+    /** Reading it between two solves must not keep the old answer. */
+    @Test
+    void theMedianFollowsEachChange() {
+        see(20.0, 20.0, 20.0, 20.0, 20.0);
+        assertEquals(20.0, medianDeg(), 1e-6);
+        for (int i = 0; i < 6; i++) {
+            check.addSample(now + 0.5, Math.toRadians(40.0), 0.0);
+        }
+        assertEquals(40.0, medianDeg(), 1e-6, "without an update");
+        for (int i = 0; i < 7; i++) {
+            check.addSample(now + 0.1, Math.toRadians(60.0), 0.0);
+        }
+        assertEquals(40.0, medianDeg(), 1e-6);
+        check.update(now + 1.05);
+        assertEquals(60.0, medianDeg(), 1e-6, "the first five are too old");
+        check.update(now + 1.2);
+        assertEquals(40.0, medianDeg(), 1e-6, "and now the last seven");
     }
 
     @Test
