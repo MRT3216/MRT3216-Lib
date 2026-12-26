@@ -41,8 +41,8 @@ import org.wpilib.math.util.MathUtil;
  *       only.
  *   <li>Position std dev never goes below {@code minStdDevMeters}.
  *   <li>Heading std dev is always infinite. The gyro owns heading.
- *   <li>Always reject: a time, pose or tag distance that is not a real number (one NaN in the pose
- *       estimator stays there until the next pose reset), no tags, a tag outside the allowed set,
+ *   <li>Always reject: a time, pose, tag distance or ambiguity that is not a real number (one NaN in
+ *       the pose estimator stays there until the next pose reset), no tags, a tag outside the allowed set,
  *       off the field, off the floor, tilted, stale or future timestamps, and turning too fast.
  *   <li>Single tag also rejects a frame if the robot turned faster than {@code
  *       maxYawRateRadPerSec} at any time in the {@link #SINGLE_TAG_YAW_WINDOW_SECS} before it was
@@ -55,7 +55,7 @@ public final class VisionProcessor {
     /** Why an observation was rejected. Logged as text next to each rejected pose. */
     public enum RejectReason {
         NO_TAGS,
-        /** The timestamp, pose or tag distance is NaN or infinite. */
+        /** The timestamp, pose, tag distance or ambiguity is NaN or infinite. */
         NOT_FINITE,
         UNKNOWN_TAG,
         TAG_NOT_ALLOWED,
@@ -364,6 +364,10 @@ public final class VisionProcessor {
         RejectReason tagReason = null;
         for (TagObservation candidate : frameTags) {
             RejectReason reason = checkTag(candidate.id());
+            // A NaN is neither above the limit nor worse than a clear tag, so it would win here.
+            if (reason == null && !Double.isFinite(candidate.ambiguity())) {
+                reason = RejectReason.NOT_FINITE;
+            }
             if (reason != null) {
                 tagReason = reason;
             } else if (tag == null || candidate.ambiguity() < tag.ambiguity()) {
