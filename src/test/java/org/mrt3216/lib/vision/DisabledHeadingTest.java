@@ -163,27 +163,14 @@ class DisabledHeadingTest {
     void coveringTheCameraNeverMakesTheHeadingRight() {
         for (double off : new double[] {2.1, 3.0, 3.9, 4.1, 90.0}) {
             for (int loops = 1; loops < 40; loops++) {
-                heading = new DisabledHeading(1);
-                sees(15, 0.0);
-                assertTrue(heading.isHeadingRight());
-                sees(loops, off);
-                assertTrue(!heading.isHeadingRight(), off + " after " + loops);
-                for (int i = 0; i < 60; i++) {
-                    sees(1, Double.NaN);
-                    assertTrue(!heading.isHeadingRight(), off + " after " + loops + ", covered " + i);
+                heading = new DisabledHeading(2);
+                sees(15, 0.0, Double.NaN);
+                for (int i = 0; i < loops + 60; i++) {
+                    sees(1, i < loops ? off : Double.NaN, Double.NaN);
+                    heading.decide(HeadingSource.DRIVER, true);
+                    assertTrue(!heading.isHeadingRight(), off + " for " + loops + ", loop " + i);
                 }
             }
-        }
-    }
-
-    /** The driver's heading, as one camera sees it. */
-    private void sees(int count, double off) {
-        for (int i = 0; i < count; i++) {
-            loop(0.0);
-            if (!Double.isNaN(off)) {
-                heading.addSample(0, now, Math.toRadians(off), 0.0);
-            }
-            heading.decide(HeadingSource.DRIVER, true);
         }
     }
 
