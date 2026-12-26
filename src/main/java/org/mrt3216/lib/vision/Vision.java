@@ -621,8 +621,9 @@ public class Vision extends SubsystemBase {
                 disabledHeading.headingConfirmed();
                 restartHeading.camerasSetHeading();
             } else if (control.turnHeading(new Rotation2d(correction.getAsDouble()))) {
+                // Not confirmed yet: another camera may say otherwise in its next picture. New steady views take
+                // half a second, so one that sees two tags less often than that can still come too late.
                 headingTurned();
-                disabledHeading.headingConfirmed();
                 Logger.recordOutput(
                         "Vision/DisabledHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
             }

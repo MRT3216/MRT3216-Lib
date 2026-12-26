@@ -88,7 +88,7 @@ final class DisabledHeading {
         doubtedSecs = Double.NaN;
     }
 
-    /** The heading is right now: it was confirmed or, after {@link #headingSet}, turned by what we said. */
+    /** The heading is right: steady views said so. */
     void headingConfirmed() {
         rightSecs = agreedSecs; // not now: the same pictures say so for another half a second
         doubtedSecs = Double.NaN;
