@@ -19,6 +19,7 @@ import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.FunctionalCommand;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
 public final class AutoSetup {
@@ -33,12 +34,26 @@ public final class AutoSetup {
      * #pathfindingWarmup}), so after a restart in a match the first path may take longer to begin.
      */
     public static void configurePathPlanner(SwerveDrive drive) {
+        configurePathPlanner(drive, Double.POSITIVE_INFINITY);
+    }
+
+    /**
+     * {@link #configurePathPlanner(SwerveDrive)} with a speed limit: after a position correction in the
+     * middle of a path, the path controller chases the error much faster than the path was planned.
+     *
+     * @param maxPathSpeedMps the fastest any PathPlanner command may drive, pathfinding included; choose
+     *     it a little above the fastest planned path, such as 2.5 for paths planned at 2.0 m/s
+     */
+    public static void configurePathPlanner(SwerveDrive drive, double maxPathSpeedMps) {
+        if (!(maxPathSpeedMps > 0.0)) { // also refuses NaN
+            throw new IllegalArgumentException("maxPathSpeedMps must be above 0: " + maxPathSpeedMps);
+        }
         SwerveConfig config = drive.getConfig();
         AutoBuilder.configure(
                 drive::getPose,
                 drive::setPose,
                 drive::getChassisVelocities,
-                drive::runVelocity,
+                velocities -> drive.runVelocity(limitSpeed(velocities, maxPathSpeedMps)),
                 new PPHolonomicDriveController(
                         config.pathTranslationPid(), config.pathRotationPid()),
                 config.pathPlannerConfig(),
@@ -52,6 +67,16 @@ public final class AutoSetup {
 
         CommandScheduler.getInstance()
                 .schedule(FollowPathCommand.warmupCommand(), pathfindingWarmup());
+    }
+
+    /** Slows vx and vy together, so the direction stays; the turning speed is left alone. */
+    private static ChassisVelocities limitSpeed(ChassisVelocities velocities, double maxMps) {
+        double speed = Math.hypot(velocities.vx, velocities.vy);
+        if (speed <= maxMps) {
+            return velocities;
+        }
+        double scale = maxMps / speed;
+        return new ChassisVelocities(velocities.vx * scale, velocities.vy * scale, velocities.omega);
     }
 
     /**
