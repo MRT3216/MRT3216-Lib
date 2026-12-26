@@ -161,6 +161,23 @@ class AutoFromHereTest extends PlacedRobot {
         assertEquals("READY", startPosition.light().message());
     }
 
+    /** One picture moves our position only a little, but what it shows counts too. */
+    @Test
+    void afterACutOffAutoTheCamerasHaveToSeeItAtItsStartToo() {
+        enableAuto();
+        loops(45);
+        disable();
+        loops(5);
+        assertEquals("READY", startPosition.light().message());
+        place(new Pose2d(START.getX() + 1.2, START.getY(), START.getRotation()));
+        cameras.get(0).covered = false;
+        loops(1);
+        cameras.get(0).covered = true;
+        loops(1);
+        assertFalse(StartLight.isTooFar(drive.getPose(), START), "by our own position");
+        assertEquals("1.2 M FROM START", startPosition.light().message());
+    }
+
     /** An auto was tried on blue, and then the robot stands on the field as red, without a restart. */
     @Test
     void anAutoThatRanForTheOtherAllianceDoesNotSayWhereItIs() {

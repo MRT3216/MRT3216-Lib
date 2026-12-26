@@ -45,7 +45,9 @@ final class DisabledHeading {
     private State state = State.OFF;
     private double correctionRad = Double.NaN;
     private double now = Double.NaN;
-    /** When the heading was last right by the cameras, as long as no view since then says otherwise. */
+    /** When the newest picture behind the last decision was taken. */
+    private double agreedSecs = Double.NaN;
+    /** When the newest picture was taken by which the heading was right, as long as no view since then says otherwise. */
     private double rightSecs = Double.NaN;
     /** When a view last said that it is wrong, if no steady views said since that it is right. */
     private double doubtedSecs = Double.NaN;
@@ -88,7 +90,7 @@ final class DisabledHeading {
 
     /** The heading is right now: it was confirmed or, after {@link #headingSet}, turned by what we said. */
     void headingConfirmed() {
-        rightSecs = now;
+        rightSecs = agreedSecs; // not now: the same pictures say so for another half a second
         doubtedSecs = Double.NaN;
     }
 
@@ -157,6 +159,7 @@ final class DisabledHeading {
             // The smallest, so that the order of the cameras does not matter.
             if (!(Math.abs(smallest) <= Math.abs(agreed.getAsDouble()))) {
                 smallest = agreed.getAsDouble();
+                agreedSecs = camera.newestSecs();
             }
         }
         if (Double.isNaN(smallest)) {

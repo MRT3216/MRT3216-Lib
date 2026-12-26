@@ -5,6 +5,8 @@ package org.mrt3216.lib.auto;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
@@ -192,7 +194,7 @@ public final class StartPosition {
     private boolean knowsWhereItIs(Pose2d start) {
         return autoRan
                 || (drive.headingSource().isSeen()
-                        && (vision.recentPose(SEEN_SECS).isPresent()
+                        && (!vision.recentPoses(SEEN_SECS).isEmpty()
                                 || !StartLight.isTooFar(drive.getPose(), start)));
     }
 
@@ -226,6 +228,10 @@ public final class StartPosition {
         Logger.recordOutput("Dashboard/Heading/Source", drive.headingSource());
         if (RobotState.isDisabled()) {
             boolean ran = autoRan && !isForAnother(alliance);
+            List<Pose2d> seen = new ArrayList<>(vision.recentPoses(SEEN_SECS));
+            if (ran) {
+                seen.add(drive.getPose());
+            }
             light =
                     StartLight.of(
                             new StartLight.Known(
@@ -235,9 +241,7 @@ public final class StartPosition {
                                     start,
                                     drive.headingSource(),
                                     drive.getPose(),
-                                    ran
-                                            ? Optional.of(drive.getPose())
-                                            : vision.recentPose(SEEN_SECS),
+                                    seen,
                                     vision.camerasAgreeWithHeading(SEEN_SECS)
                                             || (ran && !vision.aViewDoubtsHeading(SEEN_SECS)),
                                     vision.camerasDisagree(),

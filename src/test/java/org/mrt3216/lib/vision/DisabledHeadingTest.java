@@ -145,6 +145,7 @@ class DisabledHeadingTest {
             }
         }
         assertTrue(heading.isHeadingDoubted(2.0));
+        sees(15, 0.0, 0.0);
         heading.headingConfirmed();
         assertTrue(!heading.isHeadingDoubted(2.0), "steady views deny it");
         double confirmed = now;
@@ -152,6 +153,7 @@ class DisabledHeadingTest {
         assertTrue(heading.isHeadingRight(2.0));
         heading.update(confirmed + 2.01, true, 0.0);
         assertTrue(!heading.isHeadingRight(2.0), "too long ago");
+        sees(15, 0.0, 0.0);
         heading.headingConfirmed();
         heading.headingSet();
         assertTrue(!heading.isHeadingRight(2.0), "another heading");

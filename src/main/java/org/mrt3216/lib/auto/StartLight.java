@@ -3,8 +3,10 @@
 
 package org.mrt3216.lib.auto;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.vision.HeadingSource;
@@ -45,12 +47,12 @@ record StartLight(Color color, String message) {
      * @param start where that auto starts for our alliance, if it has such a place
      * @param source where the heading comes from
      * @param pose where we take the robot to be, which follows it also when it is turned by hand
-     * @param seen where the cameras see the robot now, if they do
+     * @param seen where each camera that sees the robot now sees it
      * @param headingSure whether steady views said lately that our heading is right, and no view since that it
      *     is wrong
      * @param camerasDisagree whether two cameras say different headings
-     * @param autoRan whether an auto was cut off and nobody has driven since: {@code seen} is then where that
-     *     left the robot, and the next auto goes by it
+     * @param autoRan whether an auto was cut off and nobody has driven since: {@code seen} then has the
+     *     place where that left the robot too, and the next auto goes by it
      * @param restarted whether the code started while the robot was enabled, and nobody has driven since
      * @param turnsItself whether the auto begins where the robot stands, also when that is turned
      * @param headingInDoubt whether the cameras say another heading and may not change ours, or ours was set
@@ -63,7 +65,7 @@ record StartLight(Color color, String message) {
             Optional<Pose2d> start,
             HeadingSource source,
             Pose2d pose,
-            Optional<Pose2d> seen,
+            List<Pose2d> seen,
             boolean headingSure,
             boolean camerasDisagree,
             boolean autoRan,
@@ -75,9 +77,8 @@ record StartLight(Color color, String message) {
         if (known.alliance().isEmpty()) {
             return new StartLight(Color.RED, "NO ALLIANCE");
         }
-        boolean checked =
-                (known.source().isSeen() || known.autoRan()) && known.seen().isPresent();
-        if (checked && atOtherEnd(known.seen().get(), known.alliance().get())) {
+        boolean checked = (known.source().isSeen() || known.autoRan()) && !known.seen().isEmpty();
+        if (checked && known.seen().stream().anyMatch(seen -> atOtherEnd(seen, known.alliance().get()))) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
         }
         if (known.headingInDoubt()) {
@@ -88,9 +89,10 @@ record StartLight(Color color, String message) {
             // In practice that is often on purpose.
             return new StartLight(known.onField() ? Color.RED : Color.YELLOW, "NO AUTO CHOSEN");
         }
+        // Cameras can differ, and the robot may have moved since the last pictures: all of it has to be right.
+        List<Pose2d> poses = Stream.concat(known.seen().stream(), Stream.of(known.pose())).toList();
         if (checked && known.start().isPresent()) {
-            // The last picture may be a little old, and the robot moved since: both have to be right.
-            for (Pose2d pose : new Pose2d[] {known.seen().get(), known.pose()}) {
+            for (Pose2d pose : poses) {
                 if (isTooFar(pose, known.start().get())) {
                     return new StartLight(Color.RED, tooFar(pose, known.start().get()));
                 }
@@ -111,7 +113,7 @@ record StartLight(Color color, String message) {
         if (known.start().isEmpty()) {
             return new StartLight(Color.YELLOW, "START NOT KNOWN");
         }
-        if (isTurned(known, known.seen().get()) || isTurned(known, known.pose())) {
+        if (poses.stream().anyMatch(pose -> isTurned(known, pose))) {
             return new StartLight(Color.RED, "TURN TO START");
         }
         if (!known.headingSure()) {

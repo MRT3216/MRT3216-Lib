@@ -5,6 +5,7 @@ package org.mrt3216.lib.auto;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,7 @@ class StartLightTest {
 
     private Optional<Alliance> alliance = Optional.of(Alliance.BLUE);
     private Optional<Pose2d> start = Optional.of(START);
-    private Optional<Pose2d> seen = Optional.of(START);
+    private List<Pose2d> seen = List.of(START);
     /** Where the drive takes the robot to be: where it was seen, unless a test says otherwise. */
     private Pose2d pose = null;
     private HeadingSource source = HeadingSource.CAMERAS;
@@ -50,8 +51,8 @@ class StartLightTest {
                 StartLight.of(
                         new StartLight.Known(
                                 alliance, onField, autoChosen, start, source,
-                                pose != null ? pose : seen.orElse(START), seen, sure, disagree, autoRan, restarted,
-                                turnsItself, contradicted)));
+                                pose != null ? pose : seen.isEmpty() ? START : seen.get(0),
+                                seen, sure, disagree, autoRan, restarted, turnsItself, contradicted)));
     }
 
     @Test
@@ -66,9 +67,9 @@ class StartLightTest {
     void whileTheCamerasAreNotSureOfTheHeadingItIsNotReady() {
         sure = false;
         assertLight(Color.YELLOW, "CHECKING HEADING");
-        seen = Optional.of(at(2.0, 4.5));
+        seen = List.of(at(2.0, 4.5));
         assertLight(Color.RED, "1.5 M FROM START");
-        seen = Optional.empty();
+        seen = List.of();
         assertLight(Color.YELLOW, "NO TAG SEEN");
     }
 
@@ -78,14 +79,14 @@ class StartLightTest {
         for (double facing : new double[] {20.0, 179.0, -179.0}) {
             for (double off : new double[] {4.9, -4.9, 5.0, -5.0, 5.001, -5.001, 90.0, 180.0}) {
                 start = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(facing)));
-                seen = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(facing + off)));
+                seen = List.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(facing + off)));
                 boolean ready = Math.abs(off) <= 5.0;
                 assertLight(ready ? Color.GREEN : Color.RED, ready ? "READY" : "TURN TO START");
             }
         }
         turnsItself = true;
         assertLight(Color.GREEN, "READY");
-        seen = Optional.of(at(2.0, 4.5).plus(new Transform2d(0.0, 0.0, Rotation2d.fromDegrees(90.0))));
+        seen = List.of(at(2.0, 4.5).plus(new Transform2d(0.0, 0.0, Rotation2d.fromDegrees(90.0))));
         assertLight(Color.RED, "1.5 M FROM START"); // the longer way first
     }
 
@@ -94,25 +95,25 @@ class StartLightTest {
     void anAutoWithoutAKnownStartIsNotGreen() {
         start = Optional.empty();
         assertLight(Color.YELLOW, "START NOT KNOWN");
-        seen = Optional.of(at(14.0, 7.0));
+        seen = List.of(at(14.0, 7.0));
         assertLight(Color.RED, "NOT AT THE BLUE END");
-        seen = Optional.empty();
+        seen = List.of();
         assertLight(Color.YELLOW, "NO TAG SEEN");
     }
 
     @Test
     void moreThanOneMeterFromTheStartIsRed() {
         for (Pose2d near : new Pose2d[] {at(2.0, 3.99), at(2.0, 4.0), at(1.0, 3.0)}) { // the last two: 1 m
-            seen = Optional.of(near);
+            seen = List.of(near);
             assertLight(Color.GREEN, "READY");
         }
-        seen = Optional.of(at(2.0, 4.001));
+        seen = List.of(at(2.0, 4.001));
         assertLight(Color.RED, "1.0 M FROM START");
-        seen = Optional.of(at(1.0, 3.2));
+        seen = List.of(at(1.0, 3.2));
         assertLight(Color.RED, "1.0 M FROM START");
-        seen = Optional.of(at(2.0, 5.44));
+        seen = List.of(at(2.0, 5.44));
         assertLight(Color.RED, "2.4 M FROM START");
-        seen = Optional.of(at(Double.NaN, 3.0));
+        seen = List.of(at(Double.NaN, 3.0));
         assertLight(Color.RED, "NaN M FROM START");
     }
 
@@ -121,7 +122,7 @@ class StartLightTest {
     void movedSinceItWasSeenItIsNotReady() {
         pose = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(110.0));
         assertLight(Color.RED, "TURN TO START");
-        seen = Optional.empty();
+        seen = List.of();
         assertLight(Color.RED, "TURN TO START"); // nor when that was longer ago
         source = HeadingSource.GUESS;
         assertLight(Color.YELLOW, "NO TAG SEEN");
@@ -131,17 +132,26 @@ class StartLightTest {
         start = Optional.of(START);
         turnsItself = true;
         assertLight(Color.YELLOW, "NO TAG SEEN");
-        seen = Optional.of(START);
+        seen = List.of(START);
         assertLight(Color.GREEN, "READY");
         turnsItself = false;
         pose = at(2.0, 4.5);
         assertLight(Color.RED, "1.5 M FROM START");
         pose = START;
         assertLight(Color.GREEN, "READY");
-        seen = Optional.of(at(2.0, 4.5)); // carried: the wheels did not notice
+        seen = List.of(at(2.0, 4.5)); // carried: the wheels did not notice
         assertLight(Color.RED, "1.5 M FROM START");
-        seen = Optional.of(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(110.0)));
-        assertLight(Color.RED, "TURN TO START");
+        Pose2d turned = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(110.0));
+        for (List<Pose2d> both : List.of(List.of(turned, START), List.of(START, turned))) {
+            seen = both;
+            assertLight(Color.RED, "TURN TO START");
+        }
+        for (List<Pose2d> both : List.of(List.of(at(2.0, 4.5), START), List.of(START, at(2.0, 4.5)))) {
+            seen = both;
+            assertLight(Color.RED, "1.5 M FROM START");
+        }
+        seen = List.of(START, at(14.0, 7.0));
+        assertLight(Color.RED, "NOT AT THE BLUE END");
     }
 
     @Test
@@ -149,11 +159,11 @@ class StartLightTest {
         for (HeadingSource other :
                 new HeadingSource[] {HeadingSource.GUESS, HeadingSource.DRIVER, HeadingSource.AUTO}) {
             source = other;
-            seen = Optional.of(at(14.0, 7.0)); // a position alone, with a heading nobody checked
+            seen = List.of(at(14.0, 7.0)); // a position alone, with a heading nobody checked
             assertLight(Color.YELLOW, "NO TAG SEEN");
         }
         source = HeadingSource.CAMERAS;
-        seen = Optional.empty();
+        seen = List.of();
         assertLight(Color.YELLOW, "NO TAG SEEN");
         disagree = true;
         assertLight(Color.YELLOW, "CAMERAS DISAGREE");
@@ -167,7 +177,7 @@ class StartLightTest {
         assertLight(Color.GREEN, "READY");
         disagree = true;
         assertLight(Color.YELLOW, "CAMERAS DISAGREE");
-        seen = Optional.of(at(3.5, 3.0));
+        seen = List.of(at(3.5, 3.0));
         assertLight(Color.RED, "1.5 M FROM START");
     }
 
@@ -192,7 +202,7 @@ class StartLightTest {
         assertLight(Color.RED, "CHECK HEADING");
         autoChosen = false;
         onField = false;
-        seen = Optional.empty();
+        seen = List.of();
         assertLight(Color.RED, "CHECK HEADING");
         alliance = Optional.empty();
         assertLight(Color.RED, "NO ALLIANCE");
@@ -203,8 +213,8 @@ class StartLightTest {
         for (Alliance ours : Alliance.values()) {
             alliance = Optional.of(ours);
             for (double x : new double[] {0.5, 7.9, 8.1, 15.5}) {
-                seen = Optional.of(at(x, 3.0));
-                start = seen;
+                seen = List.of(at(x, 3.0));
+                start = Optional.of(at(x, 3.0));
                 boolean ourEnd = (x < 8.0) == (ours == Alliance.BLUE);
                 assertLight(ourEnd ? Color.GREEN : Color.RED, ourEnd ? "READY" : "NOT AT THE " + ours + " END");
             }
