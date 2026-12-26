@@ -55,6 +55,10 @@ package org.mrt3216.lib.drive;
  *   <li>So is one with a broken belt or gear, once the motor steers by its own encoder.
  *   <li>A CANcoder that slips on its shaft, or is frozen at one angle but still answers, reads as good,
  *       and the motor steers by it.
+ *   <li>While the CANcoder's messages often go missing, a healthy motor that does nothing for 0.1 s can
+ *       lose its wheel until the CANcoder is heard again. In simulation: up to about a second when it
+ *       starts 0.12 s after enabling, and up to 3.4 s, 14% of the time, in a jam with a steer current
+ *       limit near 8 A.
  *   <li>On its own encoder a wheel rolls freely for a quarter second after every robot loop over 0.1 s:
  *       with one such stall a second that is about a third of the time.
  * </ul>
