@@ -11,8 +11,9 @@ package org.mrt3216.lib.drive;
  * Then:
  *
  * <ol>
- *   <li>As soon as steering is really lost ({@link #isSteeringLost()}) the wheel rolls freely, and
- *       the steer motor is told to do nothing: it would steer by a wrong angle.
+ *   <li>As soon as steering is really lost ({@link #isSteeringLost()}) the wheel rolls freely. The
+ *       steer motor is told to do nothing: it would steer by a wrong angle. Only while a good CANcoder
+ *       shows that its angle is right is it still asked to steer, and once it does, the wheel drives.
  *   <li>After half a second the steer motor moves to its own encoder, and all four wheels drive
  *       again. While the CANcoder was good this class learned how the two differ, so the angle is
  *       known.
@@ -27,9 +28,9 @@ package org.mrt3216.lib.drive;
  * <p>The motor's fault alone is never enough. CTRE does not say what a real motor on FusedCANcoder
  * does: it may steer on with the fault set, and that wheel must not be given up. Steering counts as
  * lost when the reported angle left the motor's own encoder, fault or not (the fault can be a few
- * loops late), or when the CANcoder is gone, or the fault is on, and the motor does nothing while the
- * wheel is well off its target. A new or first difference is accepted only while a good CANcoder says the same angle as the
- * motor: a made-up angle can stay for long before the fault comes.
+ * loops late), or when the motor does nothing for a moment while the wheel is well off its target. A new
+ * or first difference is accepted only while a good CANcoder says the same angle as the motor: a made-up
+ * angle can stay for long before the fault comes.
  *
  * <p>The rule for every loop: a wheel is driven only while its steer motor is heard and something shows
  * that its angle is right. A silent motor may not have heard the last target either, so its wheel rolls
@@ -45,6 +46,18 @@ package org.mrt3216.lib.drive;
  * <p>Known limit: a motor that reboots on its own encoder, and reports that more than a quarter second
  * after its first new angle, drives its wheel by a wrong angle until the report. A reboot without 0.1 s of
  * silence is only seen by its report.
+ *
+ * <p>Accepted limits, because nothing here can tell them from a healthy wheel, or a check would cost
+ * healthy wheels more than it saves:
+ *
+ * <ul>
+ *   <li>A jammed wheel whose motor keeps pushing is driven.
+ *   <li>So is one with a broken belt or gear, once the motor steers by its own encoder.
+ *   <li>A CANcoder that slips on its shaft, or is frozen at one angle but still answers, reads as good,
+ *       and the motor steers by it.
+ *   <li>On its own encoder a wheel rolls freely for a quarter second after every robot loop over 0.1 s:
+ *       with one such stall a second that is about a third of the time.
+ * </ul>
  *
  * <p>Pure: no clock or hardware, so it is unit tested. {@link ModuleIOTalonFX} feeds it and does what
  * it asks. Angles are in module rotations and count on past one turn.
@@ -85,6 +98,7 @@ final class SteerFallback {
      * @param volts what the motor applies
      * @param target the angle last asked for, or NaN when none is
      * @param disabled whether the robot is disabled
+     * @param brownedOut whether the battery is so low that the motors get no power
      */
     record Reading(
             boolean motorAnswering,
@@ -100,7 +114,8 @@ final class SteerFallback {
             double velocity,
             double volts,
             double target,
-            boolean disabled) {
+            boolean disabled,
+            boolean brownedOut) {
         /** Whether all it takes to judge the motor's angle could be read. */
         boolean readable() {
             return motorAnswering && checksAnswering;
@@ -201,6 +216,8 @@ final class SteerFallback {
     private int confirmed = 0;
     private double lastUpdate = Double.NaN;
     private boolean lost = false;
+    private boolean suspect = true; // the motor did nothing or was wrong, and has not steered since
+    private boolean mayTry = false; // lost, but its angle is right: it may be asked to steer
     private boolean unchecked = false; // cannot be judged now, and nothing says that all is well
     private boolean trusted = true;
     private boolean lastTrusted = true;
@@ -211,6 +228,7 @@ final class SteerFallback {
         double dt = now - lastUpdate;
         lastUpdate = now;
         unchecked = false;
+        mayTry = false;
         // A reboot takes longer than this, so between two loops closer together there was none. After a
         // stall nothing shows it: the motor's new count can fit its speed by chance
         boolean stalled = dt > STALL_SECS;
@@ -322,6 +340,7 @@ final class SteerFallback {
         double error = r.target() - angle; // NaN without a target: never off target
         boolean idle =
                 !r.disabled()
+                        && !r.brownedOut()
                         && Math.abs(r.volts()) < IDLE_VOLTS
                         && Math.abs(error - Math.rint(error)) > TOLERANCE;
         if (!idle) {
@@ -331,18 +350,22 @@ final class SteerFallback {
         }
         boolean doesNothing = now - idleSince >= IDLE_SECS;
 
-        if (!known) {
-            // Never had a good angle: dead from the start.
-            lost = r.sensorFault() || !r.encoderAgrees(TOLERANCE);
-        } else if (r.sensorFault() || !encoderGood) {
-            // Some motors raise no fault without their CANcoder, so either is enough.
-            // Once lost, lost until both are good: near its target an idle motor looks fine.
-            lost = lost || left || doesNothing;
-        } else {
-            // The angle can jump some loops before the fault arrives. Do not drive on it until then.
-            lost = left;
+        // Without a known difference only the CANcoder can tell
+        boolean wrong = known ? left : !r.encoderAgrees(TOLERANCE);
+        // A good CANcoder shows that the motor's angle is right, even if the motor cannot steer
+        boolean confirmed = !wrong && r.encoderAgrees(TOLERANCE);
+        boolean steers = confirmed && Math.abs(r.volts()) >= IDLE_VOLTS;
+        if (steers || !r.sensorFault() && encoderGood) {
+            suspect = false;
         }
-        trusted = !lost;
+        // Some motors raise no fault without their CANcoder, and near angle 0 the made-up 0 looks right.
+        // Near its target an idle motor looks fine too, so with a fault or without a CANcoder it stays
+        // suspect until it steers. It gets the chance: it is asked to, while its wheel rolls freely. Else
+        // one short outage, like a brownout, would cost a healthy wheel for the rest of the match.
+        suspect |= wrong || doesNothing;
+        lost = suspect;
+        mayTry = lost && confirmed;
+        trusted = !lost || known && confirmed;
 
         // SyncCANcoder raises no fault: a wrong angle without a CANcoder counts as well
         if (!r.sensorFault() && !(lost && !encoderGood)) {
@@ -413,12 +436,17 @@ final class SteerFallback {
         return mode == Mode.MOTOR ? offset : 0.0;
     }
 
-    /**
-     * The motor cannot point its wheel, or nobody knows where the wheel points. Do not drive the wheel
-     * and do not ask the motor for an angle.
-     */
+    /** The motor cannot point its wheel, or nobody knows where the wheel points. Do not drive the wheel. */
     boolean isSteeringLost() {
         return lost || unchecked;
+    }
+
+    /**
+     * Whether the steer motor may be asked for an angle: it steers, or its angle is right and it is time to
+     * see whether it does.
+     */
+    boolean mayAskToSteer() {
+        return !isSteeringLost() || mayTry;
     }
 
     /** Whether this loop's odometry samples may be used. The oldest can be from the loop before. */

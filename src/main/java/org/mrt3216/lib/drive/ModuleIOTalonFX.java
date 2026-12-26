@@ -37,6 +37,7 @@ import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.util.Units;
+import org.wpilib.system.RobotController;
 import org.wpilib.system.Timer;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
@@ -501,7 +502,9 @@ public class ModuleIOTalonFX implements ModuleIO {
                                 turnRotorVelocity.getValueAsDouble() / constants.SteerMotorGearRatio,
                                 turnAppliedVolts.getValueAsDouble(),
                                 turnTarget,
-                                RobotState.isDisabled()));
+                                RobotState.isDisabled(),
+                                // No test sees this one: the simulation never reports a brownout
+                                RobotController.isBrownedOut()));
         switch (action) {
             case NONE -> {}
             case USE_MOTOR_ENCODER -> startEncoderChange(motorFeedback);
@@ -669,7 +672,7 @@ public class ModuleIOTalonFX implements ModuleIO {
     @Override
     public void setTurnPosition(Rotation2d rotation) {
         turnTarget = rotation.getRotations();
-        if (steerFallback.isSteeringLost()) {
+        if (!steerFallback.mayAskToSteer()) {
             turnTalon.setControl(neutralRequest); // its angle is wrong: it would turn anywhere
             return;
         }

@@ -80,6 +80,7 @@ class SteerFallbackSimTest {
         int lostLoops = 0;
         double longestLoopSecs = 0.0;
         int goodSamples = 0;
+        double steerSupplyVolts = 12.0;
         double lastSample = Double.NaN; // the newest good angle for the odometry, rotations
         double lastDistance = Double.NaN; // and the wheel's distance with it, radians
         final double startAngle;
@@ -249,7 +250,7 @@ class SteerFallbackSimTest {
                     motorSign > 0
                             ? ChassisReference.CounterClockwise_Positive
                             : ChassisReference.Clockwise_Positive;
-            motor.setSupplyVoltage(12.0);
+            motor.setSupplyVoltage(steerSupplyVolts);
             double rotorSpeed = motor.getMotorVoltage() * 8.0;
             if (!Double.isNaN(pushedPerSec)) {
                 rotorSpeed = pushedPerSec * STEER_RATIO;
@@ -587,6 +588,31 @@ class SteerFallbackSimTest {
         assertTrue(rig.run(3.0, () -> rig.seen.turnOnMotorEncoder), "on the motor's own encoder");
         rig.steersTo(0.2, "dead CANcoder");
     }
+
+    /**
+     * The steer motor gets no power for a moment, and nobody says why (this simulation never reports a
+     * brownout). The wheel rolls freely, and drives again as soon as its motor steers.
+     */
+    @Test
+    void aWheelWhoseMotorHadNoPowerDrivesAgain() {
+        enable(true);
+        Rig rig = new Rig(false, 0.02, SteerFeedbackType.FusedCANcoder);
+        rig.run(1.0);
+        rig.steersTo(0.02, "healthy");
+        rig.steerSupplyVolts = 0.0;
+        rig.target = 0.2;
+        assertTrue(rig.run(1.0, () -> rig.seen.turnSteeringLost), "the motor does nothing");
+        rig.badSamples = 0;
+        rig.run(0.7);
+        assertTrue(rig.seen.turnSteeringLost);
+        assertFalse(rig.seen.turnOnMotorEncoder, "with a good CANcoder there is no need");
+        assertEquals(0.02, rig.angle, CLOSE, "it really had no power");
+        assertEquals(0, rig.badSamples, "its angle is right all the time");
+        rig.steerSupplyVolts = 12.0;
+        assertTrue(rig.run(1.0, () -> !rig.seen.turnSteeringLost), "it steers again");
+        rig.steersTo(0.2, "after the outage");
+    }
+
 
     /**
      * The motor listens to a CANcoder that is not there, while the robot still hears the real one. The

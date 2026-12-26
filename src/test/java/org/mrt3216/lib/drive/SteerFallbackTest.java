@@ -40,6 +40,7 @@ class SteerFallbackTest {
     private double volts = 1.0;
     private double target = 0.4;
     private boolean disabled = false;
+    private boolean brownedOut = false;
 
     private Action loop() {
         now += LOOP;
@@ -59,7 +60,8 @@ class SteerFallbackTest {
                         velocity,
                         volts,
                         target,
-                        disabled));
+                        disabled,
+                        brownedOut));
     }
 
     /** Runs for so long; nothing may be asked for. */
@@ -260,7 +262,7 @@ class SteerFallbackTest {
                                 new SteerFallback.Reading(
                                         true, true, false, fault, encoder, false, truth, position, now,
                                         truth - OFFSET,
-                                        0.0, 1.0, truth, false));
+                                        0.0, 1.0, truth, false, false));
                     };
             fault = false;
             position = truth;
@@ -386,13 +388,26 @@ class SteerFallbackTest {
         assertFalse(fallback.isSteeringLost());
     }
 
-    /** The motor cannot use a CANcoder that answers others: nobody knows what its angle is worth. */
+    /** The motor may not hear a CANcoder that answers others: it must show that it steers. */
     @Test
     void aFaultFromTheStartWithACancoderThatAnswersCountsToo() {
         fault = true;
+        volts = 0.0;
         quiet(1.0);
         assertTrue(fallback.isSteeringLost());
+        assertFalse(fallback.isOdometryTrusted());
         assertTrue(Double.isNaN(fallback.angleFrom(0.0)));
+        volts = 1.0;
+        loop();
+        assertFalse(fallback.isSteeringLost(), "it steers, and the CANcoder says the same angle");
+        position = 0.0;
+        loop();
+        assertTrue(fallback.isSteeringLost(), "now it does not");
+        assertFalse(fallback.mayAskToSteer(), "it would steer by a wrong angle");
+        position = angle;
+        volts = 0.0;
+        loop();
+        assertTrue(fallback.isSteeringLost());
         fault = false;
         loop();
         assertFalse(fallback.isSteeringLost());
@@ -807,6 +822,106 @@ class SteerFallbackTest {
         assertEquals(0.41, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021, "half a second after it was lost");
     }
 
+    /** Only a good CANcoder can say that a doubtful motor's angle is right. */
+    @Test
+    void withoutACancoderADoubtfulMotorIsNotAskedToSteer() {
+        for (boolean says : new boolean[] {true, false}) {
+            fallback = new SteerFallback();
+            encoder = true;
+            fault = false;
+            angle = position = target = 0.01;
+            volts = 0.0;
+            quiet(0.5);
+            fault = says;
+            encoder = false;
+            target = 0.2;
+            quiet(0.14);
+            for (double applied : new double[] {0.0, 4.0}) {
+                volts = applied;
+                loop();
+                assertTrue(fallback.isSteeringLost());
+                assertFalse(fallback.mayAskToSteer());
+                assertFalse(fallback.isOdometryTrusted());
+            }
+            // Heard again, but the motor's own encoder is not: it cannot be judged, so nothing is asked
+            volts = 0.0;
+            fault = true;
+            encoder = true;
+            loop();
+            assertTrue(fallback.mayAskToSteer());
+            checks = false;
+            loop();
+            assertFalse(fallback.mayAskToSteer());
+            checks = true;
+        }
+    }
+
+    private enum Outage {
+        BROWNOUT,
+        /** The motor gets no power and nobody says why: a breaker, or it starts late after enabling. */
+        NO_POWER,
+        REBOOT,
+        WRONG_ANGLE,
+        MOTOR_SILENT,
+        CHECKS_SILENT
+    }
+
+    /**
+     * A healthy motor whose sensor fault is on or off, with a CANcoder that is heard or comes late, has a
+     * short outage. It steers only when it is asked to. Whatever it was, soon after it the wheel drives.
+     */
+    @Test
+    void noShortOutageCostsAHealthyWheelForGood() {
+        for (Outage outage : Outage.values()) {
+            for (int order = 0; order < 2 * 3 * 2 * 40; order++) {
+                boolean faultStays = order % 2 == 0;
+                double start = new double[] {0.4, 0.04, 0.0}[order / 2 % 3];
+                boolean encoderLate = order / 6 % 2 == 1;
+                int length = 1 + order / 12;
+                String what =
+                        outage + " for " + length + " loops, from " + start + ", fault " + faultStays + ", late "
+                                + encoderLate;
+                fallback = new SteerFallback();
+                fault = false;
+                encoder = true;
+                answering = checks = true;
+                angle = position = target = start;
+                volts = velocity = 0.0;
+                brownedOut = reset = false;
+                quiet(0.5);
+                fault = faultStays;
+                for (int i = 0; i < length + 30; i++) {
+                    boolean out = i < length;
+                    target = start + (i / 10 % 2 == 0 ? 0.25 : 0.0);
+                    boolean off = out && outage != Outage.WRONG_ANGLE && outage != Outage.CHECKS_SILENT;
+                    double error = Math.IEEEremainder(target - angle, 1.0);
+                    boolean steers = !off && fallback.mayAskToSteer() && Math.abs(error) > 1e-3;
+                    volts = steers ? 40.0 * error : 0.0;
+                    velocity = steers ? Math.clamp(error, -0.03, 0.03) / LOOP : 0.0;
+                    angle += velocity * LOOP;
+                    position = out && outage == Outage.WRONG_ANGLE ? 0.0 : angle;
+                    brownedOut = out && outage == Outage.BROWNOUT;
+                    answering = !(out && (outage == Outage.MOTOR_SILENT || outage == Outage.REBOOT));
+                    checks = answering && !(out && outage == Outage.CHECKS_SILENT);
+                    reset = outage == Outage.REBOOT && i == length;
+                    encoder = !(encoderLate && out);
+                    Action action = loop();
+                    if (action == Action.USE_MOTOR_ENCODER) {
+                        assertTrue(encoderLate && length > 25, what);
+                        break; // gone for half a second is not short: it changes encoder
+                    }
+                    if (outage == Outage.BROWNOUT) {
+                        assertFalse(fallback.isSteeringLost(), what + ": it is known why nothing turns");
+                    }
+                    // It shows that it steers at its next turn, and one is asked for every 10 loops
+                    if (i >= length + 13) {
+                        assertFalse(fallback.isSteeringLost(), what + ", " + (i - length) + " loops after it");
+                    }
+                }
+            }
+        }
+    }
+
     /** Near zero too: late or missing CANcoder messages alone are no reason to give up a wheel. */
     @Test
     void aHealthyWheelNearZeroKeepsItsWheelWhileTheCancoderIsLate() {
@@ -856,14 +971,25 @@ class SteerFallbackTest {
         assertTrue(fallback.isSteeringLost());
     }
 
-    /** With a good CANcoder that agrees, a motor that waits for its turn is no reason to give up. */
+    /** No fault, a good CANcoder, and yet the motor does nothing: its wheel must not be driven. */
     @Test
-    void anIdleMotorWithAGoodCancoderAndNoFaultKeepsItsWheel() {
+    void aMotorThatDoesNothingIsFreeForJustThatLong() {
         quiet(0.5);
         volts = 0.0;
         target = 0.2;
-        quiet(1.0);
+        quiet(0.1);
+        assertFalse(fallback.isSteeringLost(), "it gets a moment to start");
+        quiet(0.04);
+        for (int i = 0; i < 100; i++) {
+            quiet(LOOP);
+            assertTrue(fallback.isSteeringLost());
+            assertTrue(fallback.mayAskToSteer(), "or it could never show that it works");
+            assertTrue(fallback.isOdometryTrusted(), "its angle is right all the time");
+        }
+        volts = 4.0;
+        loop();
         assertFalse(fallback.isSteeringLost());
+        assertTrue(fallback.mayAskToSteer());
     }
 
     /** SyncCANcoder raises no fault, but its angle can leave all the same. */
@@ -1373,7 +1499,7 @@ class SteerFallbackTest {
                 }
                 double target = 0.2 + 0.15 * (e % 3);
                 // Told to do nothing while steering is lost, as ModuleIOTalonFX does
-                boolean told = answers && !disabled && !fallback.isSteeringLost();
+                boolean told = answers && !disabled && fallback.mayAskToSteer();
                 boolean steers = told && (!blind || blindSteers);
                 double error = target - (says + fallback.motorShift());
                 error -= Math.rint(error);
@@ -1395,7 +1521,8 @@ class SteerFallbackTest {
                                         step / LOOP,
                                         steers ? 40.0 * error : 0.0,
                                         target,
-                                        disabled));
+                                        disabled,
+                                        false));
                 motor.truth += step;
                 if (action != Action.NONE) {
                     assertEquals(Action.NONE, busy, () -> "one change at a time: " + what.get());
