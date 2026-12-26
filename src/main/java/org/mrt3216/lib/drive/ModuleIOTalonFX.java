@@ -110,6 +110,9 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** Update rate of the supply current, temperature, fault and license signals. */
     private static final double HEALTH_SIGNAL_HZ = 10.0;
 
+    /** Oldest steer speed the drive command may use: five messages at 50 Hz. */
+    static final double MAX_TURN_VELOCITY_AGE_SECS = 0.1;
+
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
@@ -448,10 +451,15 @@ public class ModuleIOTalonFX implements ModuleIO {
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
+        // A silent steer motor's last speed stays frozen, and would keep driving a stopped wheel.
+        double turnRotPerSec =
+                PhoenixOdometryThread.isArriving(turnVelocity, MAX_TURN_VELOCITY_AGE_SECS)
+                        ? turnVelocity.getValueAsDouble()
+                        : 0.0;
         double velocityRotPerSec =
                 coupledDriveSetpoint(
                         Units.radiansToRotations(velocityRadPerSec),
-                        turnVelocity.getValueAsDouble(),
+                        turnRotPerSec,
                         couplingRatio);
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {

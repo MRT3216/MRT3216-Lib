@@ -150,9 +150,9 @@ public class Module {
     }
 
     /**
-     * Runs the module at the given setpoint. A module whose turn motor does not answer points
-     * wherever it was left, so driving its wheel would push the robot the wrong way: the wheel rolls
-     * freely instead, until the motor answers again.
+     * Runs the module at the given setpoint. A module whose turn motor or turn encoder does not
+     * answer points wherever it was left, so driving its wheel would push the robot the wrong way: the
+     * wheel rolls freely instead, until both answer again.
      *
      * @return the optimized, cosine-scaled setpoint actually sent to the motors
      */
@@ -160,7 +160,7 @@ public class Module {
         SwerveModuleVelocity optimized =
                 setpoint.optimize(getAngle()).cosineScale(inputs.turnPosition);
         io.setTurnPosition(optimized.angle);
-        if (!inputs.turnConnected) {
+        if (!canSteer()) {
             io.coastDrive();
             return new SwerveModuleVelocity(0.0, optimized.angle);
         }
@@ -168,10 +168,19 @@ public class Module {
         return optimized;
     }
 
+    /**
+     * In simulation a turn motor without its encoder says that the wheel is at 0 and stops steering. No
+     * real robot has shown yet what it does. An encoder that is silent for less than about half a second,
+     * or that answers with a wrong angle, is left out on purpose, to keep this simple.
+     */
+    private boolean canSteer() {
+        return inputs.turnConnected && inputs.turnEncoderConnected;
+    }
+
     /** Runs the drive motor open loop while holding the module at zero degrees. */
     public void runCharacterization(double output) {
         io.setTurnPosition(Rotation2d.ZERO);
-        if (!inputs.turnConnected) {
+        if (!canSteer()) {
             io.coastDrive();
             return;
         }
