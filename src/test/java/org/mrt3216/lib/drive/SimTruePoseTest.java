@@ -82,4 +82,47 @@ class SimTruePoseTest {
         assertEquals(5.0, truth.getPose().getX(), EPS);
         assertEquals(2.5, truth.getPose().getY(), EPS);
     }
+
+    @Test
+    void itStartsWhereItIsToldAndSlipsForwardToo() {
+        SimTruePose truth =
+                new SimTruePose(KINEMATICS, all(3.0, 0.0), new Pose2d(1.0, 2.0, Rotation2d.ZERO));
+        assertEquals(new Pose2d(1.0, 2.0, Rotation2d.ZERO), truth.getPose());
+        truth.setSlipFraction(0.25);
+        truth.update(all(5.0, 0.0)); // 2 m on the wheels
+        assertEquals(2.5, truth.getPose().getX(), EPS);
+        assertEquals(2.0, truth.getPose().getY(), EPS);
+    }
+
+    /** A reset while the wheels have already moved on: only what they roll from there counts. */
+    @Test
+    void resetCountsFromTheWheelsItIsGiven() {
+        SimTruePose truth = new SimTruePose(KINEMATICS, all(0.0, 0.0), Pose2d.ZERO);
+        truth.reset(all(4.0, 0.0), new Pose2d(5.0, 3.0, Rotation2d.ZERO));
+        truth.update(all(4.5, 0.0));
+        assertEquals(5.5, truth.getPose().getX(), EPS);
+    }
+
+    /** The caller fills the same objects again, loop after loop. */
+    @Test
+    void positionsThatTheCallerReusesStillCount() {
+        SwerveModulePosition[] reused = all(1.0, 0.0);
+        SimTruePose truth = new SimTruePose(KINEMATICS, reused, Pose2d.ZERO);
+        roll(reused, 0.5);
+        truth.update(reused);
+        assertEquals(0.5, truth.getPose().getX(), EPS);
+        roll(reused, 0.5);
+        truth.update(reused);
+        assertEquals(1.0, truth.getPose().getX(), EPS);
+        truth.reset(reused, Pose2d.ZERO);
+        roll(reused, 0.5);
+        truth.update(reused);
+        assertEquals(0.5, truth.getPose().getX(), EPS);
+    }
+
+    private static void roll(SwerveModulePosition[] positions, double meters) {
+        for (SwerveModulePosition position : positions) {
+            position.distance += meters;
+        }
+    }
 }

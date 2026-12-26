@@ -11,6 +11,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.wpilib.hardware.hal.HAL;
 
 /** {@link CanBusIOPhoenix}: refresh cadence, cached values, field mapping and failed reads. */
 class CanBusIOPhoenixTest {
@@ -126,5 +127,68 @@ class CanBusIOPhoenixTest {
         CanBusIOPhoenix.Reading failed = CanBusIOPhoenix.fromPhoenix(status);
         assertFalse(failed.ok());
         assertEquals(String.valueOf(StatusCode.RxTimeout), failed.statusCode());
+    }
+
+    /** Every value of a failed read, not only the ones that usually matter. */
+    @Test
+    void nothingIsLeftFromTheReadBeforeAFailedOne() {
+        FakeReader reader = new FakeReader();
+        CanBusIOPhoenix io = new CanBusIOPhoenix(reader);
+        CanBusIO.CanBusIOInputs in = new CanBusIO.CanBusIOInputs();
+        io.updateInputs(in);
+        reader.next = reading(false, 0.9, 42);
+        for (int i = 1; i <= CanBusIOPhoenix.REFRESH_LOOPS; i++) {
+            io.updateInputs(in);
+        }
+        assertEquals(0, in.busOffCount, "bus off");
+        assertEquals(0, in.busErrorCount, "bus errors");
+        assertEquals(0, in.txFullCount, "full transmit queue");
+        assertEquals(0, in.arbitrationLostCount, "arbitration lost");
+        assertEquals(0, in.restartCount, "restarts");
+        assertEquals(0, in.receiveErrorCount, "receive errors");
+        assertEquals(0, in.transmitErrorCount, "transmit errors");
+    }
+
+    /** Eight different numbers: two that changed places would show. */
+    @Test
+    void everyPhoenixFieldLandsInItsOwnPlace() {
+        CANBus.CANBusStatus status = new CANBus.CANBusStatus();
+        status.Status = StatusCode.OK;
+        status.State = CANBus.CANState.BusOff;
+        status.BusUtilization = 0.5f;
+        status.BusOffCount = 1;
+        status.BusErrorCount = 2;
+        status.TxFullCount = 3;
+        status.ArbitrationLostCount = 4;
+        status.RestartCount = 5;
+        status.REC = 6;
+        status.TEC = 7;
+        assertEquals(
+                new CanBusIOPhoenix.Reading(true, "OK", "BusOff", 0.5, 1, 2, 3, 4, 5, 6, 7),
+                CanBusIOPhoenix.fromPhoenix(status));
+    }
+
+    @Test
+    void aStatusWithoutACodeIsAFailedRead() {
+        CANBus.CANBusStatus status = new CANBus.CANBusStatus();
+        status.Status = null;
+        assertFalse(CanBusIOPhoenix.fromPhoenix(status).ok());
+    }
+
+    /** Often enough to see a fault begin, seldom enough not to load the CAN stack. */
+    @Test
+    void theBusIsReadAboutTwiceASecond() {
+        double period = CanBusIOPhoenix.REFRESH_LOOPS * 0.02;
+        assertTrue(period >= 0.4 && period <= 0.6, "every " + period + " s");
+    }
+
+    /** The bus that Phoenix simulates, asked the way a robot asks its own. */
+    @Test
+    void aRealBusObjectIsRead() {
+        assertTrue(HAL.initialize());
+        CanBusIO.CanBusIOInputs in = new CanBusIO.CanBusIOInputs();
+        new CanBusIOPhoenix(new CANBus("")).updateInputs(in);
+        assertTrue(in.available, in.statusCode);
+        assertEquals("OK", in.statusCode);
     }
 }

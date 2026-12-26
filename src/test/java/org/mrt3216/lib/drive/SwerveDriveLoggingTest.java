@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.drive;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -90,7 +91,7 @@ class SwerveDriveLoggingTest {
                             config(),
                             new GyroIO() {},
                             new ModuleIO() {},
-                            new ModuleIO() {},
+                            warmModule(),
                             new ModuleIO() {},
                             new ModuleIO() {});
 
@@ -133,10 +134,24 @@ class SwerveDriveLoggingTest {
                         values.containsKey(key),
                         () -> "missing drive health key " + key + "; present:\n" + allKeys(values));
             }
+            assertEquals(
+                    41.0,
+                    values.get("/Drive/Module1/DriveTemperatureCelsius").getDouble(),
+                    "the log must hold what was read in this loop, not in the one before");
             assertTrue(values.containsKey(MECHANISM_KEY), () -> "missing " + MECHANISM_KEY + "; present:\n" + present);
         } finally {
             Logger.end();
         }
+    }
+
+    /** A module with a value to look for in the log. */
+    private static ModuleIO warmModule() {
+        return new ModuleIO() {
+            @Override
+            public void updateInputs(ModuleIOInputs inputs) {
+                inputs.driveTemperatureCelsius = 41.0;
+            }
+        };
     }
 
     private static org.mrt3216.lib.mechanisms.BenchMechanism loggedMechanism() {

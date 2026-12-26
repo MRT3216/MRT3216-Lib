@@ -97,4 +97,49 @@ class HeadingCheckTest {
         }
         assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(limit), "most disagree");
     }
+
+    /** One second and five solves, written out: Vision's alert and trust in the heading use these. */
+    @Test
+    void theDefaultsAreFiveSolvesWithinOneSecond() {
+        HeadingCheck check = HeadingCheck.defaults();
+        addSamples(check, 10.0, 30.0, 0.0, 4);
+        check.update(10.2);
+        assertFalse(check.isMismatched(LIMIT), "four solves");
+        check.addSample(10.5, Math.toRadians(30.0), 0.0);
+        assertTrue(check.isMismatched(LIMIT), "five solves");
+
+        check.update(11.0);
+        assertEquals(5, check.sampleCount(), "the oldest is exactly a second old");
+        check.update(11.01);
+        assertEquals(4, check.sampleCount());
+        assertFalse(check.isMismatched(LIMIT));
+        check.update(11.49);
+        assertEquals(1, check.sampleCount());
+        check.update(11.51);
+        assertEquals(0, check.sampleCount());
+    }
+
+    @Test
+    void theMedianIsTheMiddleErrorWhateverTheOrder() {
+        HeadingCheck check = new HeadingCheck(1.0, 3);
+        double[] errors = {3.0, -40.0, 1.0, 2.0, 50.0};
+        for (double error : errors) {
+            check.addSample(10.0, Math.toRadians(error), 0.0);
+        }
+        assertEquals(Math.toRadians(2.0), check.medianErrorRad(), 1e-9);
+        check.addSample(10.0, Math.toRadians(4.0), 0.0);
+        assertEquals(Math.toRadians(2.5), check.medianErrorRad(), 1e-9, "even: between 2 and 3");
+    }
+
+    @Test
+    void aHeadingOffEitherWayIsAMismatchOnlyBeyondTheLimit() {
+        for (double sign : new double[] {-1.0, 1.0}) {
+            HeadingCheck check = new HeadingCheck(1.0, 1);
+            check.addSample(10.0, sign * 0.1, 0.0);
+            assertFalse(check.isMismatched(0.1), "at the limit");
+            assertEquals(10.0, check.newestAgreementSecs(0.1), "at the limit it still agrees");
+            assertTrue(check.isMismatched(0.09));
+            assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(0.09));
+        }
+    }
 }

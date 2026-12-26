@@ -216,4 +216,57 @@ class VisionCorrectionsTest {
         kept.add(Pose2d.ZERO, 5.03, stdDevs);
         assertEquals(List.of(5.03), given);
     }
+
+    /** At exactly a second old a measurement is still used, kept and given again. */
+    @Test
+    void theSecondIsCountedFromTheNewestSample() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        Matrix<N3, N1> stdDevs = seen(0, 0, 0, 0.05).stdDevs();
+        kept.odometryUpdated(10.0, new double[] {9.5, 9.75, 10.0});
+        kept.add(Pose2d.ZERO, 8.98, stdDevs);
+        assertEquals(List.of(), given);
+        kept.add(Pose2d.ZERO, 9.0, stdDevs);
+        kept.add(Pose2d.ZERO, 9.02, stdDevs);
+        assertEquals(List.of(9.0, 9.02), given);
+        kept.odometryUpdated(10.0, new double[] {10.0});
+        assertEquals(2, kept.keptCount());
+        kept.odometryUpdated(10.01, new double[] {10.01});
+        assertEquals(1, kept.keptCount(), "9.0 is forgotten");
+        kept.odometryUpdated(10.03, new double[] {10.03});
+        assertEquals(0, kept.keptCount());
+    }
+
+    /** Two cameras can take a frame at the same moment: the first is not given twice. */
+    @Test
+    void onlyNewerMeasurementsAreGivenAgainEachWithItsOwnStdDevs() {
+        List<Seen> given = new ArrayList<>();
+        VisionCorrections kept =
+                new VisionCorrections(
+                        (pose, timestamp, stdDevs) -> given.add(new Seen(timestamp, pose, stdDevs)));
+        kept.odometryUpdated(10.0, new double[] {10.0});
+        Seen newest = seen(9.9, 1.0, 1.0, 0.1);
+        Seen first = seen(9.5, 2.0, 2.0, 0.2);
+        Seen second = seen(9.5, 3.0, 3.0, 0.3);
+        for (Seen m : List.of(newest, first, second)) {
+            kept.add(m.pose(), m.timestamp(), m.stdDevs());
+        }
+        assertEquals(List.of(newest, first, newest, second, newest), given);
+    }
+
+    /** The estimator forgets its odometry in a reset, and must not be corrected before it has some. */
+    @Test
+    void odometryFromBeforeAResetDoesNotCount() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        Matrix<N3, N1> stdDevs = seen(0, 0, 0, 0.05).stdDevs();
+        kept.odometryUpdated(5.0, new double[] {5.0});
+        kept.reset(5.0);
+        kept.odometryUpdated(5.02, new double[] {});
+        kept.add(Pose2d.ZERO, 5.03, stdDevs);
+        assertEquals(List.of(), given);
+        kept.odometryUpdated(5.04, new double[] {5.04});
+        kept.add(Pose2d.ZERO, 5.03, stdDevs);
+        assertEquals(List.of(5.03), given);
+    }
 }
