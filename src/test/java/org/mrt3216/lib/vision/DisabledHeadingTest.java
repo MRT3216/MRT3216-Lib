@@ -122,6 +122,17 @@ class DisabledHeadingTest {
         }
     }
 
+    /** Too little to end it at once, but steady: covering the camera does not make the heading right again. */
+    @Test
+    void whatSteadyViewsContradictIsNotRightAgainWithoutNewViews() {
+        sees(15, 0.0, Double.NaN);
+        heading.headingConfirmed();
+        while (heading.decide(HeadingSource.DRIVER, true) != State.CONTRADICTED) {
+            sees(1, 3.0, Double.NaN);
+        }
+        assertTrue(!heading.isHeadingRight(2.0));
+    }
+
     /** The nearest camera decides, so the time is that of its newest view, not of what another one saw since. */
     @Test
     void theTimeIsThatOfTheCameraThatDecides() {

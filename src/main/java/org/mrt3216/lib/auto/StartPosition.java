@@ -59,7 +59,7 @@ public final class StartPosition {
     /**
      * @param drive the drive, with {@link Vision#correctHeadingWhileDisabled} called on the vision
      * @param vision the cameras
-     * @param chosenAuto the chosen auto, as {@code chooser::get}; null for none
+     * @param chosenAuto the chosen auto, as {@code chooser::get}, which gives null for none
      */
     public StartPosition(SwerveDrive drive, Vision vision, Supplier<Command> chosenAuto) {
         this.drive = drive;

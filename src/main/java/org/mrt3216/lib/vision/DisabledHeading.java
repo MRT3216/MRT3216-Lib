@@ -161,6 +161,7 @@ final class DisabledHeading {
         // With a correction of zero there is no far view here: it ended above, in CAMERAS_DISAGREE.
         boolean right = !aViewIsFarOff && Math.abs(smallest) <= RIGHT_WITHIN_RAD;
         if (!right && stays) {
+            rightSecs = Double.NaN; // also when the camera is covered next
             return State.CONTRADICTED;
         }
         correctionRad = right ? 0.0 : smallest;

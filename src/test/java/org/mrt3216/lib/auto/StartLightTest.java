@@ -70,6 +70,15 @@ class StartLightTest {
         assertLight(Color.YELLOW, "NO TAG SEEN");
     }
 
+    /** Both cameras say that it has to be moved, whatever they say about its heading. */
+    @Test
+    void tooFarAwayIsSaidAlsoWhenTheCamerasDisagree() {
+        disagree = true;
+        assertLight(Color.YELLOW, "CAMERAS DISAGREE");
+        seen = List.of(at(2.0, 5.0));
+        assertLight(Color.RED, "2.0 M FROM START");
+    }
+
     /** Either way round, and also where the angle passes half a turn. */
     @Test
     void turnedByMoreThanFiveDegreesIsRed() {

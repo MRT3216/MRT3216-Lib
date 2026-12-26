@@ -79,6 +79,15 @@ record StartLight(Color color, String message) {
             // In practice that is often on purpose.
             return new StartLight(known.onField() ? Color.RED : Color.YELLOW, "NO AUTO CHOSEN");
         }
+        // Cameras can differ, and the robot may have moved since the last pictures: all of it has to be right.
+        List<Pose2d> poses = Stream.concat(known.seen().stream(), Stream.of(known.pose())).toList();
+        if (checked && known.start().isPresent()) {
+            double meters = poses.stream().mapToDouble(pose -> fromStart(known, pose)).max().orElseThrow();
+            // Written so that a distance that is not a real number is too far.
+            if (!(meters <= MAX_FROM_START_METERS)) {
+                return new StartLight(Color.RED, String.format(Locale.ROOT, "%.1f M FROM START", meters));
+            }
+        }
         if (known.camerasDisagree()) {
             return new StartLight(Color.YELLOW, "CAMERAS DISAGREE");
         }
@@ -90,13 +99,6 @@ record StartLight(Color color, String message) {
         }
         if (known.start().isEmpty()) {
             return new StartLight(Color.YELLOW, "START NOT KNOWN");
-        }
-        // Cameras can differ, and the robot may have moved since the last pictures: all of it has to be right.
-        List<Pose2d> poses = Stream.concat(known.seen().stream(), Stream.of(known.pose())).toList();
-        double meters = poses.stream().mapToDouble(pose -> fromStart(known, pose)).max().orElseThrow();
-        // Written so that a distance that is not a real number is too far.
-        if (!(meters <= MAX_FROM_START_METERS)) {
-            return new StartLight(Color.RED, String.format(Locale.ROOT, "%.1f M FROM START", meters));
         }
         if (poses.stream().anyMatch(pose -> isTurned(known, pose))) {
             return new StartLight(Color.RED, "TURN TO START");
