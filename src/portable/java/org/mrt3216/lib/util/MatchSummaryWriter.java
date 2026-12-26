@@ -40,7 +40,12 @@ public interface MatchSummaryWriter {
      * complete file, not half a file. Where the folder can be forced onto the disk too, a robot
      * switched off after that keeps the new file. The rest is best effort: without a one-step rename a
      * power cut can lose both under the final name, and without a forced folder it can lose the
-     * latest. A FAT or exFAT stick may promise less than a Linux file system.
+     * latest.
+     *
+     * <p>On a FAT stick the new name is only good once the file is forced again after its rename:
+     * until then its folder entry has no size or place, for about 30 seconds on Linux, and a power cut
+     * loses the old and the new summary. A cut in the moment between the rename and that is still
+     * possible. An exFAT stick was not tried.
      *
      * <p>A write only replaces a file that still holds exactly what this writer last put there under
      * that name. Any other file stays, from before a restart or on another USB stick: when {@code
@@ -91,7 +96,9 @@ public interface MatchSummaryWriter {
                                             target,
                                             StandardCopyOption.REPLACE_EXISTING);
                                 }
+                                // The rename happened, whatever the disk says next: the next write replaces it.
                                 lastWritten.put(fileName, new Written(name, json));
+                                forceRenamed(target);
                                 forceFolder(directory);
                             } catch (IOException | RuntimeException e) {
                                 // Best effort: the summary is also in the log under Summary/.
@@ -112,6 +119,19 @@ public interface MatchSummaryWriter {
                 channel.write(bytes);
             }
             channel.force(true);
+        }
+    }
+
+    /**
+     * Puts a renamed file's size and place onto the disk under its new name. FAT keeps them in the
+     * folder entry, which is new after a rename, and forcing the folder does not write them.
+     */
+    private static void forceRenamed(Path file) {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        } catch (IOException e) {
+            // Best effort, such as a stick pulled out just now: the system writes it later by itself. The
+            // temporary file is gone by then, so there is nothing to keep.
         }
     }
 

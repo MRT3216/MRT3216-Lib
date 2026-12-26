@@ -19,12 +19,12 @@ import org.junit.jupiter.api.io.TempDir;
  * That a summary is forced onto the disk and not left in memory, where a robot switched off seconds
  * later loses it. A test cannot cut the power, so this asks Java's flight recorder what was forced.
  *
- * <p>The recorder does not see renames. That the file is forced before its rename shows from its
- * temporary name, but a folder forced before the rename instead of after it would pass here too.
+ * <p>The recorder does not see renames, but the names tell: the file is forced under its temporary
+ * name, so before the rename, and then under its own, so after it.
  */
 class MatchSummaryFlushTest {
     @Test
-    void theSummaryIsForcedToDiskBeforeItsRenameAndThenTheFolder(@TempDir Path directory)
+    void theSummaryIsForcedToDiskBeforeAndAfterItsRenameAndThenTheFolder(@TempDir Path directory)
             throws Exception {
         Path recorded = directory.resolve("test.jfr");
         try (Recording recording = new Recording()) {
@@ -56,11 +56,15 @@ class MatchSummaryFlushTest {
         assertEquals(
                 directory.resolve("Q12.summary.json.tmp").toString(), forced.get(0).getString("path"));
         assertTrue(forced.get(0).getBoolean("metaData"), "the file's size was not forced");
+        // On a FAT stick the new name has no size or place on the disk before this.
+        assertTrue(forced.size() >= 2, "the renamed file was not forced");
+        assertEquals(directory.resolve("Q12.summary.json").toString(), forced.get(1).getString("path"));
+        assertTrue(forced.get(1).getBoolean("metaData"), "the renamed file's size was not forced");
         // Windows cannot force a folder.
         if (!System.getProperty("os.name").startsWith("Windows")) {
-            assertTrue(forced.size() >= 2, "the folder was not forced");
-            assertEquals(directory.toString(), forced.get(1).getString("path"));
-            assertTrue(forced.get(1).getBoolean("metaData"), "the folder's names were not forced");
+            assertTrue(forced.size() >= 3, "the folder was not forced");
+            assertEquals(directory.toString(), forced.get(2).getString("path"));
+            assertTrue(forced.get(2).getBoolean("metaData"), "the folder's names were not forced");
         }
     }
 }
