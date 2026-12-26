@@ -122,13 +122,12 @@ class DisabledHeadingTest {
         }
     }
 
-    /** Only while steady views say so: one view that is far off ends it for a second, too few of them at once. */
+    /** One far view ends it at once, whatever the other camera says. */
     @Test
     void theHeadingIsRightOnlyWhileSteadyViewsSaySo() {
         for (int camera = 0; camera < 2; camera++) {
             for (double off : new double[] {0.0, 1.9, -1.9, 3.9, -3.9, 4.1, -4.1, 180.0, Double.NaN}) {
                 for (HeadingSource source : HeadingSource.values()) {
-                    String story = source + ", camera " + camera + " " + off + " off";
                     heading = new DisabledHeading(2);
                     sees(9, 0.0, 0.0);
                     assertTrue(!heading.isHeadingRight(), "too few");
@@ -137,8 +136,7 @@ class DisabledHeadingTest {
                     loop(0.0);
                     heading.addSample(camera, now, Math.toRadians(175.0 + off), Math.toRadians(175.0));
                     heading.decide(source, true);
-                    // The other camera still says so by itself, unless this view is too far from what it says.
-                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(), story);
+                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(), source + " " + off);
                 }
             }
         }
@@ -158,7 +156,7 @@ class DisabledHeadingTest {
         assertTrue(!heading.isHeadingRight(), "being turned");
     }
 
-    /** Whatever a camera said before it was covered, it takes new views for the heading to be right again. */
+    /** After a view that is off, it takes new views to be right again. */
     @Test
     void coveringTheCameraNeverMakesTheHeadingRight() {
         for (double off : new double[] {2.1, 3.0, 3.9, 4.1, 90.0}) {

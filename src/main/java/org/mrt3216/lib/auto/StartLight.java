@@ -66,7 +66,9 @@ record StartLight(Color color, String message) {
         if (known.alliance().isEmpty()) {
             return new StartLight(Color.RED, "NO ALLIANCE");
         }
-        boolean checked = known.source().isSeen() && !known.seen().isEmpty();
+        // Where the cameras see it counts also while they disagree about how it is turned.
+        boolean checked =
+                (known.source().isSeen() || known.camerasDisagree()) && !known.seen().isEmpty();
         if (checked && known.seen().stream().anyMatch(seen -> atOtherEnd(seen, known.alliance().get()))) {
             return new StartLight(Color.RED, "NOT AT THE " + known.alliance().get().name() + " END");
         }

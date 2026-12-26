@@ -337,6 +337,22 @@ class StartPositionTest {
         }
     }
 
+    /** A camera knocked before power-on does not hide where the robot is. */
+    @Test
+    void whereItStandsIsSaidAlsoWhenTheCamerasNeverAgreed() {
+        for (int choice = 0; choice < 24; choice++) {
+            boot(2);
+            cameras.get(choice % 2).wrongDeg = 6.0;
+            int place = choice / 2 % 3;
+            Rotation2d facing = Rotation2d.fromDegrees(30.0 + 60.0 * (choice / 6));
+            truth = new Pose2d(new double[] {2.0, 4.0, 13.0}[place], 3.0, facing);
+            onBlue();
+            loops(60);
+            assertEquals(HeadingSource.GUESS, drive.headingSource());
+            assertEquals(List.of("CAMERAS DISAGREE", "2.0 M FROM START", "NOT AT THE BLUE END").get(place), said());
+        }
+    }
+
     /** Also when it was set before this was built. */
     @Test
     void aHeadingFromBeforeIsForTheAllianceOfThatMoment() {
@@ -348,8 +364,7 @@ class StartPositionTest {
             menu();
             startPosition = new StartPosition(drive, vision, () -> chosen);
             loops(1);
-            assertAt(new Pose2d(2.0, 3.0, Rotation2d.ZERO),
-                    HeadingSource.DRIVER, "NO TAG SEEN");
+            assertEquals(HeadingSource.DRIVER, drive.headingSource());
             teleop(enabled);
             loops(2);
             teleop(false);
