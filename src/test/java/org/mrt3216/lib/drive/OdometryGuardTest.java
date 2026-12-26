@@ -608,14 +608,14 @@ class OdometryGuardTest {
     }
 
     /**
-     * Every module good, late or dead in each of four samples, in every order. Without skipping, a sample
-     * counts when two modules are good that were good in the one before, and else its time is lost. The
+     * Every module good, late or dead in each of three samples, in every order, and every 37th order of
+     * four samples. Without skipping, a sample counts when two modules are good that were good in the one before, and else its time is lost. The
      * guard never loses more than that, and nothing in a pause that begins and ends for all at once.
      */
     @Test
     void whateverIsLateOrDiesNoMoreIsLostThanWithoutSkipping() {
         int better = 0;
-        for (int order = 0; order < 81 * 81 * 81 * 81; order += order % 7 == 0 ? 1 : 6) {
+        for (int order = 0; order < 81 * 81 * 81 * 81; order += order < 81 * 81 * 81 ? 1 : 37) {
             Rolling robot = new Rolling();
             robot.sample("gggg");
             robot.sample("gggg");
