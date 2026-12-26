@@ -117,6 +117,8 @@ final class OdometryGuard {
     private final Translation2d[] countedInPause;
     /** How far the robot has turned since then by what was counted, radians. */
     private double turnedInPauseRad = 0.0;
+    /** Whether the last sample gave up on a pause. At least its first step is lost: it held there. */
+    private boolean lostInPause = false;
     /** When a module that was good until then was not answering: the newest ones, round and round. */
     private final double[] dropoutTimes = new double[MANY_DROPOUTS];
     /** Where the next one goes, so also where the oldest is. */
@@ -172,31 +174,35 @@ final class OdometryGuard {
             turnedInPauseRad = 0.0;
         }
         BeforePause resumed = null;
+        lostInPause = false;
         if (beforePause != null) {
+            double sincePause = timestamp - beforePause.timestamp;
+            int back = 0;
+            int mayComeBack = 0;
             for (int i = 0; i < modules.length; i++) {
                 // A module that was neither may have restarted: its old reading is of no use any more
                 beforePause.hasBaseline[i] &= good[i] || late[i];
+                if (beforePause.hasBaseline[i] && good[i]) {
+                    // One that jumped does not end the pause: others may be counting since
+                    double travel = Math.abs(raw[i].distance - beforePause.lastRaw[i].distance);
+                    back += travel <= maxTravel(sincePause) ? 1 : 0;
+                } else if (beforePause.hasBaseline[i]) {
+                    mayComeBack++;
+                }
             }
-            int back = countBoth(beforePause.hasBaseline, good);
-            int mayComeBack = countBoth(beforePause.hasBaseline, late);
-            if (back >= MIN_MODULES) {
-                // Also in the first sample past the limit: a long step has its own travel limit below
+            if (!(sincePause <= MAX_PAUSE_SECS) || back + mayComeBack < MIN_MODULES) {
+                lostInPause = true;
+                beforePause = null;
+            } else if (back >= MIN_MODULES) {
                 resumed = beforePause;
                 beforePause = null;
                 lastTimestamp = resumed.timestamp;
                 System.arraycopy(resumed.hasBaseline, 0, hasBaseline, 0, modules.length);
                 System.arraycopy(resumed.lastRaw, 0, lastRaw, 0, modules.length);
-            } else if (back + mayComeBack < MIN_MODULES
-                    || !(timestamp - beforePause.timestamp <= MAX_PAUSE_SECS)) {
-                beforePause = null;
             }
         }
-        double dt = timestamp - lastTimestamp;
-        if (!(dt > MIN_DT_SECS)) { // also NaN: the first sample
-            dt = MIN_DT_SECS;
-        }
+        double maxTravel = maxTravel(timestamp - lastTimestamp);
         lastTimestamp = timestamp;
-        double maxTravel = maxSpeedMetersPerSec * SPEED_MARGIN * dt + SLACK_METERS;
         if (resumed != null) {
             maxTravel = Math.min(maxTravel, maxTravelLikeTheOthers(good, raw));
         }
@@ -278,6 +284,12 @@ final class OdometryGuard {
             count += first[i] && second[i] ? 1 : 0;
         }
         return count;
+    }
+
+    /** The farthest a wheel can go in that time. */
+    private double maxTravel(double secs) {
+        double dt = secs > MIN_DT_SECS ? secs : MIN_DT_SECS; // also for NaN: the first sample
+        return maxSpeedMetersPerSec * SPEED_MARGIN * dt + SLACK_METERS;
     }
 
     /**
@@ -401,11 +413,11 @@ final class OdometryGuard {
     }
 
     /**
-     * Whether too few modules counted in the last sample to know how the robot moved, with no pause going
-     * on that may still be made up for.
+     * Whether too few modules counted in the last sample to know how the robot moved. In a pause that may
+     * still be made up for it says so only once that has failed.
      */
     boolean isHolding() {
-        return usedCount < MIN_MODULES && beforePause == null;
+        return lostInPause || usedCount < MIN_MODULES && beforePause == null;
     }
 
     /**

@@ -724,6 +724,7 @@ class OdometryGuardTest {
             robot.sample("gggg");
             String before = "gggg";
             StringBuilder all = new StringBuilder();
+            boolean said = false;
             int lost = 0;
             boolean allAlike = true;
             int rest = order;
@@ -740,7 +741,9 @@ class OdometryGuardTest {
                 before = new String(now);
                 all.append(before).append(' ');
                 robot.sample(before);
+                said |= robot.guard.isHolding();
             }
+            assertEquals(robot.missingSecs() > 1e-9, said, all + "lost, and said so");
             double limit = allAlike ? 0.0 : lost * SAMPLE_SECS;
             assertTrue(robot.missingSecs() < limit + 1e-9, all + "lost " + robot.missingSecs());
             assertTrue(robot.missingSecs() > -1e-9, all + "counted twice");
@@ -770,7 +773,7 @@ class OdometryGuardTest {
                 robot.sample("gggg");
                 robot.sample("gggg");
                 // Lost: the pause, and the sample after it that only starts anew
-                double lost = late <= longest ? 0.0 : (late + 1) * sampleSecs;
+                double lost = late < longest ? 0.0 : (late + 1) * sampleSecs;
                 assertEquals(lost, robot.missingSecs(), 1e-9, late + " late samples");
                 assertFalse(robot.guard.isHolding());
             }
@@ -821,6 +824,9 @@ class OdometryGuardTest {
             // The others were only late: with them the whole pause is known after all
             double lost = then.equals("gggg") ? 0.0 : 3 * SAMPLE_SECS;
             assertEquals(lost, robot.missingSecs(), 1e-9, then);
+            // Given up only once the other two are known to be dead, and then said once
+            assertEquals(then.equals("ggdd"), robot.guard.isHolding(), then);
+            robot.sample(then);
             assertFalse(robot.guard.isHolding(), then);
             if (then.equals("gggg")) {
                 robot.assertNothingLost("the turn was not counted twice either");
@@ -933,6 +939,51 @@ class OdometryGuardTest {
         }
     }
 
+    /** The reading thread can stall in a pause. What a wheel did in all that time nobody knows. */
+    @Test
+    void afterAStallInAPauseEveryoneStartsAnew() {
+        for (double gap : new double[] {0.055, 0.065, 1.0}) {
+            OdometryGuard guard = pausedAt(0.5, 1);
+            SwerveModulePosition[] raw = positions(0.5);
+            raw[1] = new SwerveModulePosition(0.7, Rotation2d.ZERO); // restarted: the robot stood still
+            boolean[] two = {true, true, false, false};
+            guard.update(1.0 + gap, two, new boolean[4], raw);
+            assertEquals(gap < 0.06 ? Reject.NONE : Reject.NEW_BASELINE, guard.reject(1), "after " + gap);
+        }
+    }
+
+    /** One of the two that are back jumped, but two others go on: their step counts, as without a pause. */
+    @Test
+    void aJumpAtTheEndOfAPauseDoesNotStopTheOthers() {
+        for (double jump : new double[] {3.0, -3.0}) {
+            OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+            boolean[] ab = {true, true, false, false};
+            boolean[] cd = {false, false, true, true};
+            guard.update(1.000, ab, cd, positions(0.500));
+            guard.update(1.004, cd, ab, positions(0.510));
+            guard.update(1.008, cd, ab, positions(0.520));
+            SwerveModulePosition[] jumped = positions(0.530);
+            jumped[1] = new SwerveModulePosition(jump, Rotation2d.ZERO);
+            guard.update(1.012, ALL, NEVER_LATE, jumped);
+            assertTrue(guard.isHolding(), "the first step of the pause is lost");
+            assertEquals(0.020, guard.positions()[0].distance, 1e-9);
+        }
+    }
+
+    /** What a pause cost is said once it is clear that it can't be made up for. */
+    @Test
+    void aPauseThatIsNotMadeUpForIsReported() {
+        Rolling robot = new Rolling();
+        robot.sample("ggdd");
+        robot.sample("llgg");
+        assertFalse(robot.guard.isHolding(), "may still be made up for");
+        robot.sample("ddgg");
+        assertTrue(robot.guard.isHolding(), "one step is lost");
+        assertEquals(SAMPLE_SECS, robot.missingSecs(), 1e-9);
+        robot.sample("ddgg");
+        assertFalse(robot.guard.isHolding(), "only once");
+    }
+
     /** Two are back, but one of them jumped. What the others counted in the pause stays. */
     @Test
     void aJumpAtTheEndOfAPauseKeepsWhatWasCountedInIt() {
@@ -947,7 +998,7 @@ class OdometryGuardTest {
         SwerveModulePosition[] jumped = positions(0.540);
         jumped[1] = new SwerveModulePosition(3.0, Rotation2d.ZERO);
         guard.update(1.016, ab, cd, jumped);
-        assertEquals(Reject.JUMP, guard.reject(1));
+        assertEquals(Reject.NEW_BASELINE, guard.reject(1));
         assertTrue(guard.isHolding());
         assertEquals(0.020, guard.positions()[0].distance, 1e-9);
         guard.update(1.020, ab, cd, positions(0.550)); // module 1 jumps back
@@ -1059,7 +1110,7 @@ class OdometryGuardTest {
     /** Two wheels, or all that jump together, have only the limit of what a wheel can do in that time. */
     @Test
     void afterAPauseNoWheelWentFartherThanItCan() {
-        for (int late = 5; late <= 14; late++) {
+        for (int late = 5; late <= 13; late++) {
             double room = MAX_SPEED * 1.25 * (late + 1) * SAMPLE_SECS + 0.02;
             for (int good = 2; good <= 4; good++) {
                 for (double travel : new double[] {room - 0.001, room + 0.001}) {
@@ -1067,7 +1118,8 @@ class OdometryGuardTest {
                     boolean[] answering = {true, true, good > 2, good > 3};
                     guard.update(
                             1.0 + (late + 1) * SAMPLE_SECS, answering, NEVER_LATE, positions(0.5 + travel));
-                    Reject wanted = travel < room ? Reject.NONE : Reject.JUMP;
+                    // Too far for all of them: nobody knows the pause, so everyone starts anew
+                    Reject wanted = travel < room ? Reject.NONE : Reject.NEW_BASELINE;
                     assertEquals(wanted, guard.reject(1), late + " late samples, " + travel);
                     assertEquals(travel > room, guard.isHolding());
                 }
