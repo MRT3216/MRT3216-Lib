@@ -9,12 +9,17 @@ import java.util.OptionalDouble;
 import org.wpilib.math.util.MathUtil;
 
 /**
- * Decides whether vision may correct the heading, once, because the robot code restarted during a
- * match. The heading is then zero wherever the robot faces, and only the driver could fix it.
+ * Decides whether vision may correct the heading: before the robot is first enabled, or once because the
+ * robot code restarted during a match. The heading is then zero wherever the robot faces, and otherwise
+ * only the driver or an auto could fix it.
  *
  * <p>A restart during a match is a first contact with the Driver Station, on a field, in which the
  * robot is already enabled. In any other start the robot is seen disabled first. A restart in the
- * few disabled seconds between auto and teleop looks like a normal start, so it is not corrected.
+ * few disabled seconds between auto and teleop looks like a normal start.
+ *
+ * <p>If asked, the heading is also corrected after a normal start, until the robot is first enabled: as
+ * often as the cameras find it more than {@link #RIGHT_WITHIN_RAD} off. One camera whose mount is off is
+ * believed when no other sees tags. The driver's button puts that right.
  *
  * <p>The correction needs solves of two or more tags from {@link #MIN_SAMPLES} different moments
  * within {@link #WINDOW_SECS}, spread over {@link #MIN_SPAN_SECS}, that all agree with each other.
@@ -37,12 +42,17 @@ final class RestartHeading {
     /** Farthest any solve may be from the middle one. */
     static final double MAX_SPREAD_RAD = Math.toRadians(2.0);
 
+    /** Before a match, a heading that is off by no more than this stays. */
+    static final double RIGHT_WITHIN_RAD = Math.toRadians(2.0);
+
     /** A camera clock may be ahead by this much; a picture from later than that is an error. */
     static final double CLOCK_AHEAD_SECS = 0.02;
 
     enum State {
         /** No Driver Station yet. */
         BOOTING,
+        /** A normal start, and not enabled yet: waiting for steady views. */
+        BEFORE_MATCH,
         /** Restarted during a match: waiting for steady views. */
         WATCHING,
         /** Corrected, too late, or never needed. */
@@ -53,6 +63,7 @@ final class RestartHeading {
 
     private final List<Sample> samples = new ArrayList<>();
     private State state = State.BOOTING;
+    private boolean beforeMatchToo = false;
     private double restartSecs = Double.NaN;
     private double now = Double.NaN;
     /** Pictures taken until then do not count. */
@@ -62,15 +73,22 @@ final class RestartHeading {
         return state;
     }
 
+    /** Also corrects the heading after a normal start, until the robot is first enabled. */
+    void alsoBeforeMatch() {
+        beforeMatchToo = true;
+    }
+
     /** Call once per loop, before {@link #addSample}. */
     void update(double now, boolean dsAttached, boolean fmsAttached, boolean enabled) {
         this.now = now;
         if (state == State.BOOTING && dsAttached) {
-            state = fmsAttached && enabled ? State.WATCHING : State.DONE;
+            State normalStart = beforeMatchToo ? State.BEFORE_MATCH : State.DONE;
+            state = fmsAttached && enabled ? State.WATCHING : normalStart;
             restartSecs = now;
             startedOverSecs = now;
         }
-        if (state == State.WATCHING && now - restartSecs > ALLOWED_SECS) {
+        if (state == State.BEFORE_MATCH && enabled
+                || state == State.WATCHING && now - restartSecs > ALLOWED_SECS) {
             state = State.DONE;
         }
         samples.removeIf(sample -> !inWindow(sample.timestamp()));
@@ -97,12 +115,16 @@ final class RestartHeading {
     /** Takes the robot yaw from one solve of two or more tags, and the robot's heading back then. */
     void addSample(double timestamp, double visionYawRad, double robotYawRad) {
         double taken = Math.min(timestamp, now); // what is here was taken, whatever the camera's clock says
-        if (state == State.WATCHING
+        if (isWaiting()
                 && inWindow(taken)
                 && taken > startedOverSecs
                 && timestamp - now <= CLOCK_AHEAD_SECS) {
             samples.add(new Sample(taken, MathUtil.angleModulus(visionYawRad - robotYawRad)));
         }
+    }
+
+    private boolean isWaiting() {
+        return state == State.BEFORE_MATCH || state == State.WATCHING;
     }
 
     private int moments() {
@@ -117,14 +139,15 @@ final class RestartHeading {
         return moments;
     }
 
-    /** Call once the heading was really turned: it happens only once. */
+    /** Call once the heading was really turned: after a restart it happens only once. */
     void corrected() {
-        state = State.DONE;
+        startOver();
+        state = state == State.WATCHING ? State.DONE : state;
     }
 
     /** How far to turn the robot's heading, radians. Empty when it must stay. */
     OptionalDouble correction() {
-        if (state != State.WATCHING || moments() < MIN_SAMPLES) {
+        if (!isWaiting() || moments() < MIN_SAMPLES) {
             return OptionalDouble.empty();
         }
         double first = samples.stream().mapToDouble(Sample::timestamp).min().orElseThrow();
@@ -145,6 +168,9 @@ final class RestartHeading {
                 && offsets[offsets.length - 1] - middle <= MAX_SPREAD_RAD)) {
             return OptionalDouble.empty();
         }
-        return OptionalDouble.of(MathUtil.angleModulus(reference + middle));
+        double off = MathUtil.angleModulus(reference + middle);
+        return state == State.BEFORE_MATCH && Math.abs(off) <= RIGHT_WITHIN_RAD
+                ? OptionalDouble.empty()
+                : OptionalDouble.of(off);
     }
 }

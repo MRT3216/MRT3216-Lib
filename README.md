@@ -25,8 +25,9 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 
 ## Vision rules in short
 
-- The gyro owns heading: vision never changes it (heading std dev is infinite). The one exception, off
-  unless the robot asks for it, is `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match.
+- The gyro owns heading: vision never changes it (heading std dev is infinite). The two exceptions, off
+  unless the robot asks for them, are `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match, and
+  `Vision.correctHeadingBeforeMatch()`: until the robot is first enabled, see below.
 - Multi-tag poses are trusted by `k * d^2 / n`; single-tag poses pick whichever of the two
   possible solutions matches the gyro, and are rejected if neither does.
 - Every rejected pose is logged with its reason (`Vision/Camera<i>/RejectReasons`), so a camera
@@ -34,6 +35,21 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 - A camera with `logOnly` set is processed and logged but never fused. Testy's Limelight starts
   this way so it can be compared with PhotonVision against the same ground truth.
 - Every `k` and limit is a tunable number under `/Tuning/Vision` (with tuning mode on).
+
+### The heading before a match
+
+With `vision.correctHeadingBeforeMatch()` the robot may be placed at any angle. Until it is first enabled, half a second
+of steady views of two or more tags sets its heading. All cameras have to agree within 2 degrees, or nothing happens.
+The heading button always wins: after it, no camera changes the heading until the code restarts. So does an auto that
+sets the pose to its start, wherever the robot stands. For the drive team:
+
+- No tags in view and no auto that sets its start: press the heading button, as before.
+- The alliance changed after you pressed the button: press it again.
+- A camera that was knocked is believed when it sees tags alone. Check that every camera sees tags before a match, and
+  check the mounts after a hard hit. If the heading is wrong, press the button.
+- The log does not say who set the heading. `Vision/RestartHeading/CorrectionDeg` shows each time the cameras did.
+
+A camera whose wrong-tag-map alert is on never turns the heading. Its positions are still used.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

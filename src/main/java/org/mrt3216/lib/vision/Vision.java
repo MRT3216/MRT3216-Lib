@@ -105,6 +105,7 @@ public class Vision extends SubsystemBase {
     private int headingSetCount = 0;
     /** When the correction was asked for, at boot. */
     private int headingSetByDriverCount = 0;
+    private boolean correctsAfterRestart = false;
     private final RestartInputs restartInputs = new RestartInputs();
     /** Static because an alert name can be used once per program, and tests build several of these. */
     private static final Alert HEADING_MISMATCH_ALERT =
@@ -305,6 +306,25 @@ public class Vision extends SubsystemBase {
      *     this nobody would notice before a match.
      */
     public void correctHeadingAfterRestart() {
+        needHeadingControl();
+        correctsAfterRestart = true;
+    }
+
+    /**
+     * Lets vision set the robot's heading until the robot is first enabled, so that it may be placed at any
+     * angle. Off unless this is called, at boot. It needs the same steady views as {@link
+     * #correctHeadingAfterRestart}, and stops for good once the driver has set the heading, or anything else
+     * called the drive's {@code setPose} with a Driver Station connected. A single camera whose mount is off
+     * is believed. Call it after the robot code has set its own starting pose, if it does.
+     *
+     * @throws IllegalStateException as {@link #correctHeadingAfterRestart}
+     */
+    public void correctHeadingBeforeMatch() {
+        needHeadingControl();
+        restartHeading.alsoBeforeMatch();
+    }
+
+    private void needHeadingControl() {
         headingControl = consumer.headingControl();
         if (headingControl.isEmpty()) {
             throw new IllegalStateException(
@@ -382,7 +402,7 @@ public class Vision extends SubsystemBase {
                             i, camera, cameraInputs, consumer, now, params, precisionMode, headingTrusted);
             if (!camera.logOnly()) {
                 toFuse.addAll(result.accepted());
-                addHeadingSamples(result);
+                addHeadingSamples(i, result);
             }
 
             List<Pose3d> tagPoses = tagPoses(cameraInputs);
@@ -472,26 +492,28 @@ public class Vision extends SubsystemBase {
      * Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check, with those
      * refused only for their heading: when the robot's heading is wrong, those are the evidence.
      */
-    private void addHeadingSamples(VisionProcessor.Result result) {
+    private void addHeadingSamples(int i, VisionProcessor.Result result) {
         for (Measurement measurement : result.accepted()) {
             if (measurement.type() == VisionProcessor.SourceType.MULTI_TAG) {
-                addHeadingSample(measurement.timestamp(), measurement.pose());
+                addHeadingSample(i, measurement.timestamp(), measurement.pose());
             }
         }
         for (Rejection rejection : result.rejected()) {
             if (rejection.multiTag() && rejection.reason() == RejectReason.HEADING_MISMATCH) {
-                addHeadingSample(rejection.timestamp(), rejection.pose());
+                addHeadingSample(i, rejection.timestamp(), rejection.pose());
             }
         }
     }
 
-    private void addHeadingSample(double timestamp, Pose3d pose) {
+    private void addHeadingSample(int i, double timestamp, Pose3d pose) {
         consumer.headingAt(timestamp)
                 .ifPresent(
                         heading -> {
                             double visionYaw = pose.getRotation().getZ();
                             headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
-                            restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
+                            if (!tagMapChecks[i].isMismatched()) { // its heading is wrong however steady
+                                restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
+                            }
                         });
     }
 
@@ -518,8 +540,9 @@ public class Vision extends SubsystemBase {
     }
 
     private void updateRestartHeading() {
-        OptionalDouble correction =
-                headingControl.isPresent() ? restartHeading.correction() : OptionalDouble.empty();
+        boolean asked =
+                correctsAfterRestart || restartHeading.state() == RestartHeading.State.BEFORE_MATCH;
+        OptionalDouble correction = asked ? restartHeading.correction() : OptionalDouble.empty();
         if (correction.isPresent()
                 && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
             restartHeading.corrected();

@@ -54,7 +54,7 @@ class RestartHeadingTest {
 
     @Test
     void steadyViewsAfterARestartCorrectTheHeadingOnce() {
-        for (double error : new double[] {90.0, -135.0, 3.0, 179.0, -179.0}) {
+        for (double error : new double[] {90.0, -135.0, 3.0, 1.0, 179.0, -179.0}) {
             restart = new RestartHeading();
             solves(15, error);
             assertEquals(State.WATCHING, restart.state());
@@ -76,6 +76,29 @@ class RestartHeadingTest {
             assertEquals(State.DONE, restart.state());
             solves(30, 90.0);
             assertNone("field " + start[0] + ", enabled " + start[1]);
+        }
+    }
+
+    @Test
+    void beforeTheFirstEnableItIsCorrectedAsOftenAsNeeded() {
+        for (boolean field : new boolean[] {false, true}) {
+            restart = new RestartHeading();
+            restart.alsoBeforeMatch();
+            for (double error : new double[] {90.0, -135.0, 2.1, 1.9, 0.0}) {
+                for (int i = 0; i < 15; i++) {
+                    now += TICK;
+                    restart.update(now, true, field, false);
+                    restart.addSample(now, Math.toRadians(error), 0.0);
+                }
+                double turn = Math.toDegrees(restart.correction().orElse(0.0));
+                assertEquals(Math.abs(error) > 2.0 ? error : 0.0, turn, 1e-6);
+                restart.corrected();
+                assertNone("what was seen before says nothing about the new heading");
+            }
+            solves(30, 90.0); // enabled
+            assertEquals(State.DONE, restart.state());
+            restart.update(now, true, field, false);
+            assertNone("nor when it is disabled again");
         }
     }
 

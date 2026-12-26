@@ -38,7 +38,7 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
     interface HeadingControl {
         /**
          * Turns the robot's heading by this much and keeps its position. Vision asks for it only when
-         * {@link Vision#correctHeadingAfterRestart} allows it, until it was done once.
+         * {@link Vision#correctHeadingAfterRestart} or {@link Vision#correctHeadingBeforeMatch} allows it.
          *
          * @return whether the heading was turned. False if it may not be now: vision asks again.
          */

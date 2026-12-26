@@ -554,6 +554,70 @@ class VisionRecoveryTest {
 
     /** Asked for in the middle of a match, the robot already enabled: that is no restart. */
     @Test
+    void placedAtAnyAngleTheCamerasFindTheHeadingBeforeTheFirstEnable() {
+        noStation();
+        restarted("before-match", 90.0);
+        vision.correctHeadingBeforeMatch();
+        driverStation(true, false, false);
+        ticks(60, 0.0);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
+        facing(-140.0); // turned by hand, and the gyro missed it
+        ticks(60, 0.0);
+        assertEquals(-140.0, drive.getRotation().getDegrees(), 1e-6);
+        for (boolean enabled : new boolean[] {true, false}) {
+            driverStation(true, enabled, false);
+            facing(20.0);
+            ticks(60, 0.0);
+            assertEquals(-140.0, drive.getRotation().getDegrees(), 1e-6, "not once it was enabled");
+        }
+    }
+
+    @Test
+    void theButtonWinsBeforeAMatchToo() {
+        noStation();
+        restarted("before-match-button", 90.0);
+        vision.correctHeadingBeforeMatch();
+        driverStation(true, false, false);
+        ticks(60, 0.0);
+        drive.setPose(START);
+        ticks(100, 0.0);
+        assertEquals(START.getRotation(), drive.getRotation());
+    }
+
+    /** It asked for the one before a match only. */
+    @Test
+    void theHeadingBeforeAMatchDoesNotAllowTheOneAfterARestart() {
+        driverStation(true, true, false);
+        restarted("before-match-only", 90.0);
+        vision.correctHeadingBeforeMatch();
+        ticks(60, 0.0);
+        assertEquals(0, headingTurns);
+    }
+
+    /** Its map is turned by 10 degrees. A good camera beside it still counts. */
+    @Test
+    void aCameraWithTheWrongTagMapDoesNotTurnTheHeading() {
+        for (int choice = 0; choice < 4; choice++) {
+            boolean good = choice % 2 == 1;
+            boolean enabled = choice > 1;
+            if (vision != null) {
+                CommandScheduler.getInstance().unregisterSubsystem(vision);
+            }
+            noStation();
+            cameras.clear();
+            addCameras("wrong-map-a" + choice, "wrong-map-b" + choice);
+            vision.correctHeadingBeforeMatch();
+            vision.correctHeadingAfterRestart();
+            cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(10.0));
+            cameras.get(1).dark = !good;
+            facing(30.0);
+            driverStation(true, enabled, false);
+            ticks(60, 0.0);
+            assertEquals(good ? 30.0 : 0.0, drive.getRotation().getDegrees(), 1e-6, "" + choice);
+        }
+    }
+
+    @Test
     void askingLateDoesNotLookLikeARestart() {
         driverStation(true, false, false);
         restarted("restart-asked-late", 90.0);
