@@ -149,7 +149,7 @@ class VisionRecoveryTest {
     }
 
     /** Forwards to the real drive and notes what was fused. */
-    private final class Watcher implements VisionConsumer, VisionConsumer.HeadingControl {
+    private class Watcher implements VisionConsumer, VisionConsumer.HeadingControl {
         @Override
         public void addVisionMeasurement(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
             fused.add(timestamp);
@@ -318,6 +318,68 @@ class VisionRecoveryTest {
         assertTrue(error() < before / 2.0, "error went from " + before + " to only " + error());
         assertEquals(truth, drive.getSimTruePose());
         assertEquals(0.0, drive.getRotation().getRadians(), 1e-9);
+    }
+
+    /** Turns what the robot believes by this much, as a driver's reset does. */
+    private void setHeadingOff(double degrees) {
+        drive.setPose(
+                new Pose2d(
+                        drive.getSimTruePose().getTranslation(),
+                        drive.getSimTruePose().getRotation().plus(Rotation2d.fromDegrees(degrees))));
+    }
+
+    /**
+     * The warning outlasts the tags, but not a heading that was set since: with no tags in view nothing
+     * else could end it, and the driver would think that the reset did not work.
+     */
+    @Test
+    void settingTheHeadingEndsTheWarningWithNoTagsInView() {
+        withCameras("heading-set");
+        CameraIO camera = cameras.get(0);
+        setHeadingOff(90.0);
+        ticks(25, 0.0);
+        assertTrue(vision.isHeadingMismatched(), "wrong by 90 degrees, with tags in view");
+        camera.dark = true;
+        ticks(150, 0.0);
+        assertTrue(vision.isHeadingMismatched(), "still wrong, and nobody set it");
+
+        setHeadingOff(0.0);
+        ticks(1, 0.0);
+        assertFalse(vision.isHeadingMismatched(), "the driver set it");
+        ticks(150, 0.0);
+        assertFalse(vision.isHeadingMismatched());
+
+        camera.dark = false;
+        ticks(25, 0.0);
+        assertFalse(vision.isHeadingMismatched(), "and it was right");
+        setHeadingOff(-90.0);
+        ticks(25, 0.0);
+        assertTrue(vision.isHeadingMismatched(), "a wrong reset is reported again");
+        // Views from before a reset are not counted against the new heading.
+        setHeadingOff(0.0);
+        for (int i = 0; i < 25; i++) {
+            ticks(1, 0.0);
+            assertFalse(vision.isHeadingMismatched(), "tick " + i + " after a good reset");
+        }
+    }
+
+    /** Then a set heading goes unseen, so the warning ends with the views, as it did before #187. */
+    @Test
+    void aDriveThatCannotReportASetHeadingIsNotWarnedAboutAnOldOne() {
+        consumer =
+                new Watcher() {
+                    @Override
+                    public Optional<HeadingControl> headingControl() {
+                        return Optional.empty();
+                    }
+                };
+        withCameras("heading-set-unseen");
+        setHeadingOff(90.0);
+        ticks(25, 0.0);
+        assertTrue(vision.isHeadingMismatched());
+        cameras.get(0).dark = true;
+        ticks(75, 0.0);
+        assertFalse(vision.isHeadingMismatched());
     }
 
     /**

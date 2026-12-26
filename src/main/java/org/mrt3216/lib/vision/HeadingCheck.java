@@ -18,7 +18,8 @@ import org.wpilib.math.util.MathUtil;
  * <p>Keeps the yaw errors from the last {@link #windowSecs} seconds and reports a mismatch when at
  * least {@link #minSamples} of them have a median above the limit. The median ignores the odd bad
  * solve. With too few of them it keeps the last median: a wrong heading does not become right because
- * no tags are in view. Only enough new solves or {@link #clear} end it.
+ * no tags are in view. Only enough new solves or {@link #clear} end it, so the owner has to clear it
+ * whenever the heading was set.
  *
  * <p>Pure math with no clock, so it is unit tested and replays exactly.
  */
@@ -82,6 +83,11 @@ public final class HeadingCheck {
     public void clear() {
         samples.clear();
         lastMedianRad = Double.NaN;
+    }
+
+    /** Forgets the median of earlier samples when there are too few now: no verdict then. */
+    void forgetOldMedian() {
+        lastMedianRad = windowMedianRad();
     }
 
     /** Number of samples in the window. */

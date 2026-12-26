@@ -99,6 +99,8 @@ public class Vision extends SubsystemBase {
     private final double[] lastFrameTimestamps;
     private final VisionProcessor processor;
     private final HeadingCheck headingCheck = HeadingCheck.defaults();
+    /** {@link VisionConsumer.HeadingControl#headingSetCount} that {@link #headingCheck} is about. */
+    private int checkedHeadingSetCount = 0;
     private final RestartHeading restartHeading = new RestartHeading();
     /** Set only when the robot asked for the correction. */
     private Optional<VisionConsumer.HeadingControl> headingControl = Optional.empty();
@@ -341,6 +343,7 @@ public class Vision extends SubsystemBase {
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
         updateRestart(now);
+        noticeHeadingSet();
         boolean headingTrusted = now - lastHeadingAgreement <= HEADING_TRUST_SECS;
         List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
@@ -495,6 +498,19 @@ public class Vision extends SubsystemBase {
                         });
     }
 
+    /** Before this loop's frames: what earlier ones said is about the heading before it was set. */
+    private void noticeHeadingSet() {
+        consumer
+                .headingControl()
+                .ifPresent(
+                        control -> {
+                            if (control.headingSetCount() != checkedHeadingSetCount) {
+                                checkedHeadingSetCount = control.headingSetCount();
+                                headingCheck.clear();
+                            }
+                        });
+    }
+
     /** Before this loop's frames: whether they may still be used to correct the heading. */
     private void updateRestart(double now) {
         restartInputs.dsAttached = RobotState.isDSAttached();
@@ -537,6 +553,10 @@ public class Vision extends SubsystemBase {
 
     private void updateHeadingCheck(double now) {
         headingCheck.update(now);
+        if (consumer.headingControl().isEmpty()) {
+            // Nobody would tell us that the heading was set, and a warning about the old one would stay on.
+            headingCheck.forgetOldMedian();
+        }
         double medianDeg = Math.toDegrees(headingCheck.medianErrorRad());
         boolean mismatched = isHeadingMismatched();
         // The time of the frame, not of this loop: without new frames the trust must not go on.
