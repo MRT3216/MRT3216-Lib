@@ -62,4 +62,33 @@ class RateHistoryTest {
         assertEquals(1, history.size());
         assertEquals(1.0, history.maxAbsBetween(0.0, 0.2).getAsDouble(), 1e-9);
     }
+
+    @Test
+    void theEndsOfTheWindowAreInIt() {
+        RateHistory history = new RateHistory(1.0);
+        history.add(1.00, 5.0);
+        history.add(1.02, 2.0);
+        history.add(1.04, 3.0);
+        assertEquals(3.0, history.maxAbsBetween(1.03, 1.04).getAsDouble(), 1e-9);
+        // The sample at the start is in the window, so the one before it counts too.
+        assertEquals(5.0, history.maxAbsBetween(1.02, 1.03).getAsDouble(), 1e-9);
+    }
+
+    @Test
+    void aClockwiseRateCountsInAndBeforeTheWindow() {
+        RateHistory history = new RateHistory(1.0);
+        history.add(1.00, -5.0);
+        history.add(1.02, -3.0);
+        assertEquals(3.0, history.maxAbsBetween(1.03, 1.04).getAsDouble(), 1e-9);
+        assertEquals(5.0, history.maxAbsBetween(1.00, 1.04).getAsDouble(), 1e-9);
+    }
+
+    @Test
+    void twoSamplesAtTheSameTimeAreBothKept() {
+        RateHistory history = new RateHistory(1.0);
+        history.add(1.0, 5.0);
+        history.add(1.0, 1.0);
+        assertEquals(2, history.size());
+        assertEquals(5.0, history.maxAbsBetween(1.0, 1.0).getAsDouble(), 1e-9);
+    }
 }
