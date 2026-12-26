@@ -123,6 +123,22 @@ class DisabledHeadingTest {
         }
     }
 
+    /** The nearest camera decides, so the time is that of its newest view, not of what another one saw since. */
+    @Test
+    void theTimeIsThatOfTheCameraThatDecides() {
+        for (boolean first : new boolean[] {true, false}) {
+            heading = new DisabledHeading(2);
+            sees(15, first ? 0.5 : 1.0, first ? 1.0 : 0.5);
+            double seen = now;
+            sees(4, first ? Double.NaN : 1.0, first ? 1.0 : Double.NaN);
+            heading.headingConfirmed();
+            heading.update(seen + 1.99, true, 0.0);
+            assertTrue(heading.isHeadingRight(2.0));
+            heading.update(seen + 2.01, true, 0.0);
+            assertTrue(!heading.isHeadingRight(2.0), "too long ago");
+        }
+    }
+
     /** Until one view says otherwise, from whichever camera, also of a robot that moves. */
     @Test
     void howLongTheHeadingIsKnownToBeRight() {
