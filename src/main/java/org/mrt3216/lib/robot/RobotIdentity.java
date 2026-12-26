@@ -7,8 +7,8 @@ import org.wpilib.util.Alert;
 
 /**
  * Warns when this code runs on a controller other than the one it was written for, so one robot's
- * drive constants never quietly run on another robot. It only raises an alert: the robot still
- * runs (fail open). The expected serial stays in each robot's constants.
+ * drive constants never quietly run on another robot. It only raises an alert, also when it could
+ * not check: the robot still runs (fail open). The expected serial stays in each robot's constants.
  */
 public final class RobotIdentity {
     private RobotIdentity() {}
@@ -28,6 +28,7 @@ public final class RobotIdentity {
     // Built on first use, so unit tests of check() never load the alert system.
     private static Alert wrongRobotAlert;
     private static Alert serialNotSetAlert;
+    private static Alert serialUnreadableAlert;
 
     /** Compares serial numbers, ignoring case and surrounding spaces. */
     public static Status check(String expected, String actual) {
@@ -55,6 +56,8 @@ public final class RobotIdentity {
         if (wrongRobotAlert == null) {
             wrongRobotAlert = new Alert("RobotIdentity/WrongRobot", "", Alert.Level.HIGH);
             serialNotSetAlert = new Alert("RobotIdentity/SerialNotSet", "", Alert.Level.LOW);
+            serialUnreadableAlert =
+                    new Alert("RobotIdentity/SerialUnreadable", "", Alert.Level.MEDIUM);
         }
         wrongRobotAlert.setText(
                 "Wrong robot? This code is "
@@ -70,6 +73,12 @@ public final class RobotIdentity {
                         + "'s serial is not recorded: copy RobotSerial from this run's log metadata"
                         + " into the robot's expected serial constant so the wrong-robot check can run.");
         serialNotSetAlert.set(status == Status.NOT_SET);
+        serialUnreadableAlert.setText(
+                "Could not read this controller's serial, so the wrong-robot check did not run. Check by"
+                        + " hand that this is "
+                        + robotName
+                        + ".");
+        serialUnreadableAlert.set(status == Status.UNKNOWN_SERIAL);
         return status;
     }
 }
