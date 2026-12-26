@@ -13,6 +13,7 @@ import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.CollisionDetector;
 import org.mrt3216.lib.util.EnergyTracker;
+import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.MatchSummary;
@@ -22,6 +23,7 @@ import org.wpilib.command3.Command;
 import org.wpilib.command3.Mechanism;
 import org.wpilib.command3.Scheduler;
 import org.wpilib.command3.sysid.SysIdRoutine;
+import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
@@ -47,6 +49,14 @@ import org.wpilib.util.Alert;
  * for real, sim or replay, then sets up BLine paths with {@code AutoSetup.configureBLine}.
  */
 public class SwerveDrive implements Mechanism, VisionConsumer, VisionConsumer.HeadingControl {
+    /**
+     * The pose until something sets one: facing away from the blue drivers, so a blue robot placed that
+     * way drives right at once. In WPILib's center frame that is 180 degrees, not 0. The alliance is not
+     * known yet, so red still has to reset its heading, or start with an auto that sets the pose.
+     */
+    static final Pose2d POSE_AT_START =
+            new Pose2d(Translation2d.ZERO, FieldFrame.CURRENT.awayFromDrivers(Alliance.BLUE));
+
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
@@ -174,11 +184,11 @@ public class SwerveDrive implements Mechanism, VisionConsumer, VisionConsumer.He
         odometryGuard = new OdometryGuard(moduleTranslations, config.maxLinearSpeedMetersPerSec());
         poseEstimator =
                 new SwerveDrivePoseEstimator(
-                        kinematics, gyroHeading.heading(), odometryGuard.positions(), Pose2d.ZERO);
+                        kinematics, gyroHeading.heading(), odometryGuard.positions(), POSE_AT_START);
         visionCorrections = new VisionCorrections(poseEstimator::addVisionMeasurement);
         simTruePose =
                 RobotBase.isSimulation()
-                        ? new SimTruePose(kinematics, odometryGuard.positions(), Pose2d.ZERO)
+                        ? new SimTruePose(kinematics, odometryGuard.positions(), POSE_AT_START)
                         : null;
 
         // Start odometry thread (does nothing if no real hardware registered)
