@@ -99,7 +99,7 @@ public final class StartPosition {
                                     drive.headingSource(),
                                     drive.getPose(),
                                     vision.recentPoses(SEEN_SECS),
-                                    vision.camerasAgreeWithHeading(SEEN_SECS),
+                                    vision.camerasAgreeWithHeading(),
                                     vision.camerasDisagree(),
                                     vision.camerasContradictHeading() || isForAnother(alliance)));
             Logger.recordOutput("Dashboard/Start/Color", light.color());

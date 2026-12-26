@@ -122,70 +122,77 @@ class DisabledHeadingTest {
         }
     }
 
-    /** Too little to end it at once, but steady: covering the camera does not make the heading right again. */
+    /** Only while steady views say so: one view that is far off ends it for a second, too few of them at once. */
     @Test
-    void whatSteadyViewsContradictIsNotRightAgainWithoutNewViews() {
-        sees(15, 0.0, Double.NaN);
-        heading.headingConfirmed();
-        while (heading.decide(HeadingSource.DRIVER, true) != State.CONTRADICTED) {
-            sees(1, 3.0, Double.NaN);
-        }
-        assertTrue(!heading.isHeadingRight(2.0));
-    }
-
-    /** The nearest camera decides, so the time is that of its newest view, not of what another one saw since. */
-    @Test
-    void theTimeIsThatOfTheCameraThatDecides() {
-        for (boolean first : new boolean[] {true, false}) {
-            heading = new DisabledHeading(2);
-            sees(15, first ? 0.5 : 1.0, first ? 1.0 : 0.5);
-            double seen = now;
-            sees(4, first ? Double.NaN : 1.0, first ? 1.0 : Double.NaN);
-            heading.headingConfirmed();
-            heading.update(seen + 1.99, true, 0.0);
-            assertTrue(heading.isHeadingRight(2.0));
-            heading.update(seen + 2.01, true, 0.0);
-            assertTrue(!heading.isHeadingRight(2.0), "too long ago");
-        }
-    }
-
-    /** Until one view says otherwise, from whichever camera, also of a robot that moves. */
-    @Test
-    void howLongTheHeadingIsKnownToBeRight() {
+    void theHeadingIsRightOnlyWhileSteadyViewsSaySo() {
         for (int camera = 0; camera < 2; camera++) {
-            for (double off : new double[] {3.9, -3.9, 4.1, -4.1, 180.0, Double.NaN}) {
-                for (double rate : new double[] {0.0, 1.0}) {
+            for (double off : new double[] {0.0, 1.9, -1.9, 3.9, -3.9, 4.1, -4.1, 180.0, Double.NaN}) {
+                for (HeadingSource source : HeadingSource.values()) {
+                    String story = source + ", camera " + camera + " " + off + " off";
                     heading = new DisabledHeading(2);
-                    sees(15, 0.0, 0.0);
-                    assertTrue(!heading.isHeadingRight(2.0), "not before it was confirmed");
-                    heading.headingConfirmed();
-                    loop(rate);
-                    assertTrue(heading.isHeadingRight(2.0));
-                    heading.addSample(camera, now, Math.toRadians(175.0 + off), Math.toRadians(175.0));
-                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(2.0), off + " off");
+                    sees(9, 0.0, 0.0);
+                    assertTrue(!heading.isHeadingRight(), "too few");
+                    sees(6, 0.0, 0.0);
+                    assertTrue(heading.isHeadingRight());
                     loop(0.0);
-                    heading.addSample(camera, now, 0.0, 0.0);
-                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(2.0), "one good view is not enough");
+                    heading.addSample(camera, now, Math.toRadians(175.0 + off), Math.toRadians(175.0));
+                    heading.decide(source, true);
+                    // The other camera still says so by itself, unless this view is too far from what it says.
+                    assertEquals(Math.abs(off) < 4.0, heading.isHeadingRight(), story);
                 }
             }
         }
-        sees(15, 0.0, 0.0);
-        heading.headingConfirmed();
-        double confirmed = now;
-        heading.update(confirmed + 1.99, true, 0.0);
-        assertTrue(heading.isHeadingRight(2.0));
-        heading.update(confirmed + 2.01, true, 0.0);
-        assertTrue(!heading.isHeadingRight(2.0), "too long ago");
-        sees(15, 0.0, 0.0);
-        heading.headingConfirmed();
-        heading.headingSet();
-        assertTrue(!heading.isHeadingRight(2.0), "another heading");
-        heading.headingConfirmed(); // turned by the cameras
-        heading.addSample(0, now, 1.0, 0.0); // taken before, and measured against the old heading
-        assertTrue(heading.isHeadingRight(2.0));
-        heading.update(now, false, 0.0);
-        heading.update(now, true, 0.0);
-        assertTrue(!heading.isHeadingRight(2.0), "enabled in between");
+        sees(20, 0.0, Double.NaN);
+        assertTrue(heading.isHeadingRight());
+        heading.startOver();
+        heading.addSample(0, now, 0.0, 0.0); // taken before
+        heading.decide(HeadingSource.CAMERAS, false);
+        assertTrue(!heading.isHeadingRight(), "another heading");
+        sees(15, 0.0, Double.NaN);
+        assertTrue(heading.isHeadingRight());
+        loop(1.0);
+        heading.decide(HeadingSource.CAMERAS, false);
+        assertTrue(!heading.isHeadingRight(), "being turned");
+    }
+
+    /** Whatever a camera said before it was covered, it takes new views for the heading to be right again. */
+    @Test
+    void coveringTheCameraNeverMakesTheHeadingRight() {
+        for (double off : new double[] {2.1, 3.0, 3.9, 4.1, 90.0}) {
+            for (int loops = 1; loops < 40; loops++) {
+                heading = new DisabledHeading(1);
+                sees(15, 0.0);
+                assertTrue(heading.isHeadingRight());
+                sees(loops, off);
+                assertTrue(!heading.isHeadingRight(), off + " after " + loops);
+                for (int i = 0; i < 60; i++) {
+                    sees(1, Double.NaN);
+                    assertTrue(!heading.isHeadingRight(), off + " after " + loops + ", covered " + i);
+                }
+            }
+        }
+    }
+
+    /** The driver's heading, as one camera sees it. */
+    private void sees(int count, double off) {
+        for (int i = 0; i < count; i++) {
+            loop(0.0);
+            if (!Double.isNaN(off)) {
+                heading.addSample(0, now, Math.toRadians(off), 0.0);
+            }
+            heading.decide(HeadingSource.DRIVER, true);
+        }
+    }
+
+    /** How long it stays right without a new view. */
+    @Test
+    void withoutNewViewsItIsRightForHalfASecond() {
+        sees(40, 0.0);
+        double last = now;
+        while (heading.isHeadingRight()) {
+            sees(1, Double.NaN);
+        }
+        assertEquals(0.5, now - last, 0.06);
     }
 
     @Test

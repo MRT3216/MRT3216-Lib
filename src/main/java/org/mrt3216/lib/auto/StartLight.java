@@ -45,8 +45,7 @@ record StartLight(Color color, String message) {
      * @param source where the heading comes from
      * @param pose where we take the robot to be, which follows it also when it is turned by hand
      * @param seen where each camera that sees the robot now sees it
-     * @param headingSure whether steady views said lately that our heading is right, and no view since that it
-     *     is wrong
+     * @param headingSure whether steady views say now that our heading is right, and no view that it is wrong
      * @param camerasDisagree whether two cameras say different headings
      * @param headingInDoubt whether the cameras say another heading and may not change ours, or ours was set
      *     for the other alliance

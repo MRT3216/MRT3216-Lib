@@ -460,7 +460,7 @@ class StartPositionTest {
 
     /** The position stays fresh by a camera that sees one tag; what says that the heading is right does not. */
     @Test
-    void twoSecondsAfterTheLastViewOfTwoTagsItIsNotReady() {
+    void halfASecondAfterTheLastViewOfTwoTagsItIsNotReady() {
         for (int blind = 0; blind < 2; blind++) {
             boot(2);
             truth = new Pose2d(5.0, 3.0, Rotation2d.ZERO); // near enough for one tag
@@ -469,9 +469,9 @@ class StartPositionTest {
             loops(150);
             cameras.get(blind).covered = true;
             cameras.get(1 - blind).oneTag = true;
-            loops(98);
+            loops(20);
             assertEquals("READY", said());
-            loops(4);
+            loops(10);
             assertEquals("CHECKING HEADING", said());
         }
     }
@@ -707,7 +707,7 @@ class StartPositionTest {
             assertEquals(rule.headingInDoubt(), said.equals("CHECK HEADING"), story);
         }
         if (said.equals("READY")) {
-            assertTrue(Timer.getTimestamp() - rule.checkedSecs <= 2.01, story);
+            assertTrue(Timer.getTimestamp() - rule.checkedSecs <= 0.56, story);
             assertTrue(Timer.getTimestamp() - rule.atStartSecs <= 2.01, story);
             double fromStart = rule.truthDeg - (rule.red ? 180.0 : 0.0) - rule.autoDeg;
             assertTrue(Math.abs(Math.IEEEremainder(fromStart, 360.0)) <= 8.0, story);
@@ -764,6 +764,8 @@ class StartPositionTest {
                         rule.covered = false;
                         loops(60); // turned, and seen again
                         rule.settle();
+                        assertFollows(rule, story + ", seen");
+                        ready += !rule.enabled && said().equals("READY") ? 1 : 0;
                         cover();
                         rule.covered = true;
                         loops(55); // until those pictures are too old to say anything
@@ -797,13 +799,15 @@ class StartPositionTest {
             rule.restarted = inMatch;
             rule.enabled = inMatch;
             rule.settle();
-            if (round % 4 == 1) { // ready from the start
+            if (round % 4 == 0) { // at its start
                 rule.red = false;
                 station(stationOn(false));
                 rule.covered = false;
                 cameras.forEach(camera -> camera.covered = false);
                 loops(75);
                 rule.settle();
+                assertFollows(rule, "round " + round);
+                ready += !rule.enabled && said().equals("READY") ? 1 : 0;
             }
             StringBuilder story = new StringBuilder("round " + round);
             for (int event = 0; event < 9; event++) {

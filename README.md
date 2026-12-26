@@ -68,22 +68,20 @@ driver has to press the heading button.
 
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there:
 
-- Green, `READY`: the cameras saw the robot in the last 2 seconds, while disabled and since the last enable, each camera
-  whose picture is used, within 1 m and 5 degrees of its start, and by its wheels and gyro it is still there. Turned
-  with the cameras covered and without the gyro noticing, it can stay green for up to 2 seconds. No view since then is
-  more than 4 degrees from our heading; after one that is, of any camera, it takes a second of good ones to be green
-  again. If our heading was set or corrected after it, or the gyro noticed a turn, half a second is enough. One camera
-  that is steadily wrong is believed. A second one that sees two tags less than about twice a second can say so too
-  late: green comes first then.
-- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet (`CHECKING HEADING`, for
-  half a second after our heading was set, and for up to 1.5 seconds after a turn that the gyro missed), or the auto is
-  no PathPlanner auto with a start (`START NOT KNOWN`).
+- Green, `READY`: the cameras say right now that our heading is right, by steady views of at least half a second, with
+  the robot disabled and standing still. Each camera whose picture was used in the last 2 seconds saw the robot within
+  1 m and 5 degrees of its start, and by its wheels and gyro it is still there. With the cameras covered it is green for
+  another half a second at most. One camera that is steadily wrong is believed. A second one that sees two tags less
+  than about twice a second can say so too late: green comes first then.
+- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure now (`CHECKING HEADING`:
+  after anything that turned the robot or its heading, for up to 1.5 seconds if the gyro missed it, and when someone
+  stands in front of the cameras), or the auto is no PathPlanner auto with a start (`START NOT KNOWN`).
 - Red, `TURN TO START`: turned more than 5 degrees from its start. An auto that sets the pose to its start keeps
   that whole angle, and so does teleop. Turn the robot.
 - Red, `CHECK HEADING`: the cameras see another heading than ours and may not change it, or ours was set for the other
   alliance. Place the robot facing away from our drivers and press the heading button. If that does not help, a
   camera's mount is off.
-- Also red: no alliance, no auto chosen on a field, too far from the start, or at the other end of the field.
+- Also red: no alliance, no auto chosen on a field, too far from the start also when the cameras disagree, or at the other end of the field.
 
 Nothing of this changes what an auto does.
 

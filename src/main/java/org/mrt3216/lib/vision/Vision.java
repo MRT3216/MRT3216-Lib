@@ -269,11 +269,11 @@ public class Vision extends SubsystemBase {
     }
 
     /**
-     * Whether steady views said within this time that our heading is right, while the robot was disabled, and
-     * no view since then that it is wrong.
+     * Whether steady views of the last second say that our heading is right, and not one view that it is
+     * wrong, while the robot is disabled and stands still.
      */
-    public boolean camerasAgreeWithHeading(double maxAgeSecs) {
-        return disabledHeading.isHeadingRight(maxAgeSecs);
+    public boolean camerasAgreeWithHeading() {
+        return disabledHeading.isHeadingRight();
     }
 
     /** Whether steady views of two cameras say different headings, while the robot is disabled. */
@@ -586,7 +586,7 @@ public class Vision extends SubsystemBase {
         if (control.headingSetCount() != headingSetCount || !control.mayTurnHeading()) {
             headingSetCount = control.headingSetCount();
             restartHeading.startOver();
-            disabledHeading.headingSet();
+            disabledHeading.startOver();
         }
     }
 
@@ -613,7 +613,6 @@ public class Vision extends SubsystemBase {
             OptionalDouble correction = disabledHeading.correction();
             if (correction.isEmpty()) {
                 control.confirmHeading();
-                disabledHeading.headingConfirmed();
                 restartHeading.camerasSetHeading();
             } else if (control.turnHeading(new Rotation2d(correction.getAsDouble()))) {
                 // Not confirmed yet: another camera may say otherwise in its next picture. New steady views take
@@ -631,7 +630,7 @@ public class Vision extends SubsystemBase {
         headingCheck.clear();
         restartHeading.camerasSetHeading();
         restartHeading.startOver();
-        disabledHeading.headingSet();
+        disabledHeading.startOver();
         newestFused.clear();
     }
 

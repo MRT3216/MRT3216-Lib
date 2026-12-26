@@ -4,7 +4,6 @@
 package org.mrt3216.lib.vision;
 
 import java.util.OptionalDouble;
-import org.wpilib.math.util.MathUtil;
 
 /**
  * Decides what the cameras may do to the heading of a robot that stands still and is disabled, so that it
@@ -47,13 +46,6 @@ final class DisabledHeading {
     private boolean allowed = false;
     private State state = State.OFF;
     private double correctionRad = Double.NaN;
-    private double now = Double.NaN;
-    /** When the newest picture behind the last decision was taken. */
-    private double agreedSecs = Double.NaN;
-    /** When the newest picture was taken by which the heading was right, as long as no view since then says otherwise. */
-    private double rightSecs = Double.NaN;
-    /** When the heading was last set or turned: views from before say nothing about it. */
-    private double changedSecs = Double.NEGATIVE_INFINITY;
 
     DisabledHeading(int cameraCount) {
         cameras = new AgreedHeading[cameraCount];
@@ -68,41 +60,22 @@ final class DisabledHeading {
      * @param allowed whether the robot is disabled and cameras may be believed
      */
     void update(double now, boolean allowed, double yawRateRadPerSec) {
-        this.now = now;
         this.allowed = allowed && Math.abs(yawRateRadPerSec) <= STILL_RAD_PER_SEC;
         for (AgreedHeading camera : cameras) {
             camera.update(now);
-        }
-        if (!allowed) {
-            rightSecs = Double.NaN; // the light before a match needs a check from after the last enable
         }
         if (!this.allowed) {
             startOver();
         }
     }
 
-    /** The robot's heading was set or turned. Call after {@link #update}. */
-    void headingSet() {
-        startOver();
-        changedSecs = now;
-        rightSecs = Double.NaN;
+    /** Whether steady views say now that the heading is right, and not one view that it is wrong. */
+    boolean isHeadingRight() {
+        return state == State.AGREED && correction().isEmpty();
     }
 
-    /** The heading is right: steady views said so. */
-    void headingConfirmed() {
-        rightSecs = agreedSecs; // not now: the same pictures say so for another half a second
-    }
-
-    /**
-     * Whether steady views said within this time that the heading is right, and not one view since then that
-     * it is wrong. The robot can be turned without the gyro noticing, and then it takes a second until
-     * steady views say so.
-     */
-    boolean isHeadingRight(double maxAgeSecs) {
-        return now - rightSecs <= maxAgeSecs;
-    }
-
-    private void startOver() {
+    /** The robot's heading was set or turned: views from before say nothing about it. Call after {@link #update}. */
+    void startOver() {
         for (AgreedHeading camera : cameras) {
             camera.startOver();
         }
@@ -111,11 +84,6 @@ final class DisabledHeading {
     /** Takes the robot yaw from one solve of two or more tags, and the robot's heading back then. */
     void addSample(int camera, double timestamp, double visionYawRad, double robotYawRad) {
         cameras[camera].addSample(timestamp, visionYawRad, robotYawRad);
-        double off = Math.abs(MathUtil.angleModulus(visionYawRad - robotYawRad));
-        // Written so that a view that is not a real number says that it is wrong.
-        if (timestamp > changedSecs && !(off <= MAX_CAMERA_DIFFERENCE_RAD)) {
-            rightSecs = Double.NaN;
-        }
     }
 
     /**
@@ -152,7 +120,6 @@ final class DisabledHeading {
             // The smallest, so that the order of the cameras does not matter.
             if (!(Math.abs(smallest) <= Math.abs(agreed.getAsDouble()))) {
                 smallest = agreed.getAsDouble();
-                agreedSecs = camera.newestSecs();
             }
         }
         if (Double.isNaN(smallest)) {
@@ -161,7 +128,6 @@ final class DisabledHeading {
         // With a correction of zero there is no far view here: it ended above, in CAMERAS_DISAGREE.
         boolean right = !aViewIsFarOff && Math.abs(smallest) <= RIGHT_WITHIN_RAD;
         if (!right && stays) {
-            rightSecs = Double.NaN; // also when the camera is covered next
             return State.CONTRADICTED;
         }
         correctionRad = right ? 0.0 : smallest;
