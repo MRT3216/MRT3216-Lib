@@ -69,6 +69,16 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * one module then knows the distance of that pause, and one is not enough, so it is lost once, in the
  * same way.
  *
+ * <p>Known limit: a step needs a message of every module, so the slower they send, the more the position
+ * lags and the rougher it gets. In simulation, at up to 4.2 m/s for 5 s with 250 messages a second, it is
+ * 0.4 ms behind and ends 0.6 cm off on average. With 100 a second it ends 3 cm off and with 50 a second
+ * 7 cm, about twice as far as if every module were taken at its last word. That way loses far more when
+ * messages go missing.
+ *
+ * <p>Known limit: when two modules send only every 21 ms, just longer than the wait, it ends 8.5 cm off on
+ * average and 93 cm at worst. With two at 30 ms the position can go back and forth, more than half a
+ * meter in all in 2% of the drives, but it ends at most 13 cm off.
+ *
  * <p>A module that jumped, or that comes back, starts at the next step, from its last reading then, and
  * counts from the one after. So all that are heard start together, whenever their messages come.
  *
