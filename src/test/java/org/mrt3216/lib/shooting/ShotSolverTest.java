@@ -175,4 +175,87 @@ class ShotSolverTest {
         assertFalse(ShotSolver.isAimed(new Rotation2d(halfWidth * 1.1), s, 0.5, 0.0));
         assertTrue(ShotSolver.isAimed(new Rotation2d(halfWidth * 1.1), s, 0.5, 0.1));
     }
+
+    @Test
+    void spinningMovesALauncherOnTheLeftBackward() {
+        // Launcher 0.5 m to the left, spinning counterclockwise at 1 rad/s: it moves at -0.5 m/s in x,
+        // away from a target straight ahead of it. Fixed point d = 5 + 0.5 * 0.2 d, so d = 5 / 0.9.
+        Transform2d left = new Transform2d(new Translation2d(0.0, 0.5), new Rotation2d());
+        Translation2d ahead = new Translation2d(5.0, 0.5);
+        Solution s = new ShotSolver(config(left, 0.0)).solve(Pose2d.ZERO, SPIN, ahead);
+        assertEquals(5.0 / 0.9, s.distanceMeters(), 1e-5);
+        assertEquals(0.5, s.aimPoint().getY(), EPS);
+    }
+
+    @Test
+    void aLauncherThatFiresLeftTurnsTheRobotRight() {
+        Config left =
+                config(new Transform2d(new Translation2d(), Rotation2d.fromDegrees(90.0)), 0.0);
+        Solution s = new ShotSolver(left).solve(Pose2d.ZERO, STILL, TARGET);
+        assertEquals(-90.0, s.robotHeading().getDegrees(), EPS);
+    }
+
+    @Test
+    void theEndsOfTheTablesAreInRange() {
+        // CENTERED covers 1 to 8 m.
+        ShotSolver solver = new ShotSolver(CENTERED);
+        assertTrue(solver.solve(Pose2d.ZERO, STILL, new Translation2d(1.0, 0.0)).inRange());
+        assertTrue(solver.solve(Pose2d.ZERO, STILL, new Translation2d(8.0, 0.0)).inRange());
+        assertFalse(solver.solve(Pose2d.ZERO, STILL, new Translation2d(0.99, 0.0)).inRange());
+        assertFalse(solver.solve(Pose2d.ZERO, STILL, new Translation2d(8.01, 0.0)).inRange());
+    }
+
+    @Test
+    void onTopOfTheTargetThereIsNoHeadingRate() {
+        Config noLead = new Config(new Transform2d(), 0.0, d -> 0.0, 0.0, 1.0, 8.0, 1, 1e-6);
+        Solution s = new ShotSolver(noLead).solve(Pose2d.ZERO, LEFT, Translation2d.ZERO);
+        assertEquals(0.0, s.headingRateRadPerSec());
+        assertFalse(s.valid());
+    }
+
+    @Test
+    void itSettlesBelowTheLimitAndThenStops() {
+        // 1 s in the air at 1 m/s: the aim point moves exactly 1 m in the first step, 0 in the next.
+        int[] lookups = {0};
+        ChassisVelocities left = new ChassisVelocities(0.0, 1.0, 0.0);
+        Config oneMeter =
+                new Config(
+                        new Transform2d(),
+                        0.0,
+                        d -> {
+                            lookups[0]++;
+                            return 1.0;
+                        },
+                        0.0,
+                        1.0,
+                        8.0,
+                        10,
+                        1.0);
+        assertTrue(new ShotSolver(oneMeter).solve(Pose2d.ZERO, left, TARGET).converged());
+        assertEquals(3, lookups[0], "the first look, a step of 1 m and a step of 0 m");
+    }
+
+    @Test
+    void isAimedLooksAtTheErrorBothWaysAndAcrossTheBack() {
+        Solution ahead = new ShotSolver(CENTERED).solve(Pose2d.ZERO, STILL, TARGET);
+        assertFalse(ShotSolver.isAimed(new Rotation2d(-0.5), ahead, 0.5, 0.0));
+        assertTrue(ShotSolver.isAimed(new Rotation2d(-0.09), ahead, 0.5, 0.0));
+
+        Solution behind =
+                new ShotSolver(CENTERED).solve(Pose2d.ZERO, STILL, new Translation2d(-5.0, 0.0));
+        assertTrue(ShotSolver.isAimed(new Rotation2d(-Math.PI + 0.05), behind, 0.5, 0.0));
+        assertTrue(ShotSolver.isAimed(new Rotation2d(Math.PI - 0.05), behind, 0.5, 0.0));
+    }
+
+    @Test
+    void isAimedAllowsMoreCloserUpAndNothingLessThanPerfectWithoutATolerance() {
+        // A 0.5 m radius is 0.245 rad wide each way at 2 m and 0.071 rad at 7 m.
+        ShotSolver solver = new ShotSolver(CENTERED);
+        Solution near = solver.solve(Pose2d.ZERO, STILL, new Translation2d(2.0, 0.0));
+        Solution far = solver.solve(Pose2d.ZERO, STILL, new Translation2d(7.0, 0.0));
+        assertTrue(ShotSolver.isAimed(new Rotation2d(0.2), near, 0.5, 0.0));
+        assertFalse(ShotSolver.isAimed(new Rotation2d(0.09), far, 0.5, 0.0));
+        assertTrue(ShotSolver.isAimed(Rotation2d.ZERO, far, 0.0, 0.0));
+        assertFalse(ShotSolver.isAimed(new Rotation2d(0.001), far, 0.0, 0.0));
+    }
 }
