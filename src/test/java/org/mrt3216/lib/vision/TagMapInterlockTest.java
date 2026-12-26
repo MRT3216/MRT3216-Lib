@@ -11,9 +11,11 @@ import static org.mrt3216.lib.vision.TagTestFields.OFFICIAL_FIELD;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,8 @@ import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
+import org.wpilib.simulation.AlertSim;
+import org.wpilib.util.Alert;
 
 /** The field transition: practice map loaded, then the robot connects to a real field. */
 class TagMapInterlockTest {
@@ -224,5 +228,49 @@ class TagMapInterlockTest {
         TagMapInterlock interlock = new TagMapInterlock(OFFICIAL, fms::get);
         assertFalse(interlock.blocked());
         assertSame(OFFICIAL.field(), interlock.fieldForDriving().orElseThrow());
+    }
+
+    private static Optional<AlertSim.AlertInfo> blockedAlert() {
+        return Arrays.stream(AlertSim.getActive())
+                .filter(alert -> alert.text.startsWith("Practice tag map on a real field"))
+                .findFirst();
+    }
+
+    /** What the drivers see: nothing else tells them that vision is off. */
+    @Test
+    void theHighAlertIsShownOnceTripped() {
+        assertTrue(HAL.initialize());
+        AtomicBoolean fms = new AtomicBoolean(true);
+        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
+        fms.set(false);
+        assertTrue(interlock.blocked());
+        assertEquals(Optional.of(Alert.Level.HIGH), blockedAlert().map(alert -> alert.level));
+    }
+
+    /** Either of the two reads vision makes each loop is enough to see the field connection. */
+    @Test
+    void readingTheHeadingOrTheTurnRateChecksTheFieldConnection() {
+        List<Consumer<VisionConsumer>> reads =
+                List.of(VisionConsumer::getRotation, VisionConsumer::yawRateRadPerSec);
+        for (Consumer<VisionConsumer> read : reads) {
+            AtomicBoolean fms = new AtomicBoolean(false);
+            TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
+            VisionConsumer gated = TagMap.gate(new FakeDrive(), interlock::blocked);
+            fms.set(true);
+            read.accept(gated);
+            fms.set(false);
+            assertTrue(interlock.blocked());
+        }
+    }
+
+    /** The only call is the one for a target: it must look at the field connection itself. */
+    @Test
+    void askingForTheMapToDriveToChecksTheFieldConnection() {
+        AtomicBoolean fms = new AtomicBoolean(false);
+        TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
+        fms.set(true);
+        assertTrue(interlock.fieldForDriving().isEmpty());
+        fms.set(false);
+        assertTrue(interlock.fieldForDriving().isEmpty(), "until the code restarts");
     }
 }
