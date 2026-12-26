@@ -172,6 +172,13 @@ class VisionBadNumbersTest {
         }
     }
 
+    @Test
+    void anUnknownTagIsCalledUnknownWhateverItsAmbiguity() {
+        Transform3d seen = new Transform3d(ROBOT, TAG_1);
+        TagObservation unknown = new TagObservation(0, 9, seen, seen, NAN, false);
+        assertRefused(RejectReason.UNKNOWN_TAG, run(singleTag(unknown), STRAIGHT), "tag 9");
+    }
+
     /** A measurement with a NaN std dev makes the pose NaN, and only a pose reset ends that. */
     @Test
     void aTrustValueThatIsNoNumberRefusesTheMeasurement() {

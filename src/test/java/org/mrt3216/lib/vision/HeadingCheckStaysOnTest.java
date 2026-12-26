@@ -48,6 +48,12 @@ class HeadingCheckStaysOnTest {
         }
     }
 
+    @Test
+    void theMedianIsNeverMoreThanHalfATurn() {
+        see(160.0, 170.0, -179.0, -179.0, -178.0);
+        assertEquals(-179.0, medianDeg(), 1e-6);
+    }
+
     /** A bad solve on the far side is as bad when it comes first as when it comes last. */
     @Test
     void fewBadSolvesDecideNothingInAnyOrder() {
