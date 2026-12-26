@@ -70,7 +70,8 @@ driver has to press the heading button.
 
 - Green, `READY`: the cameras saw the robot within 1 m and 5 degrees of its start in the last 2 seconds, while disabled
   and since the last enable, and by its wheels and gyro it is still there. Turned with the cameras covered and without
-  the gyro noticing, it can stay green for up to 2 seconds. No view since then is more than 4 degrees from our heading.
+  the gyro noticing, it can stay green for up to 2 seconds. No view since then is more than 4 degrees from our heading;
+  after one that is, of any camera, it takes a second of good ones to be green again.
   One camera that is steadily wrong is believed.
 - Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet
   (`CHECKING HEADING`, about a second after the robot was turned), or the auto is no PathPlanner auto with a start
