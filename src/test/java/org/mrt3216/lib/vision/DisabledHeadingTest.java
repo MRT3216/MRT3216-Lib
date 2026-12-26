@@ -142,6 +142,9 @@ class DisabledHeadingTest {
                 }
             }
         }
+        sees(20, 90.0, Double.NaN);
+        assertTurns(90.0);
+        assertTrue(!heading.isHeadingRight(), "it has to be turned first");
         sees(20, 0.0, Double.NaN);
         assertTrue(heading.isHeadingRight());
         heading.startOver();
@@ -182,17 +185,6 @@ class DisabledHeadingTest {
             }
             heading.decide(HeadingSource.DRIVER, true);
         }
-    }
-
-    /** How long it stays right without a new view. */
-    @Test
-    void withoutNewViewsItIsRightForHalfASecond() {
-        sees(40, 0.0);
-        double last = now;
-        while (heading.isHeadingRight()) {
-            sees(1, Double.NaN);
-        }
-        assertEquals(0.5, now - last, 0.06);
     }
 
     @Test

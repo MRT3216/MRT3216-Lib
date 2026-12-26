@@ -337,6 +337,29 @@ class StartPositionTest {
         }
     }
 
+    /** Also when it was set before this was built. */
+    @Test
+    void aHeadingFromBeforeIsForTheAllianceOfThatMoment() {
+        for (boolean enabled : EITHER) {
+            boot(1);
+            cover();
+            onBlue();
+            loops(3);
+            menu();
+            startPosition = new StartPosition(drive, vision, () -> chosen);
+            loops(1);
+            assertAt(new Pose2d(2.0, 3.0, Rotation2d.ZERO),
+                    HeadingSource.DRIVER, "NO TAG SEEN");
+            teleop(enabled);
+            loops(2);
+            teleop(false);
+            station(AllianceStationID.RED_1);
+            loops(2);
+            assertEquals(enabled ? HeadingSource.DRIVER : HeadingSource.GUESS, drive.headingSource());
+            assertEquals(enabled ? "CHECK HEADING" : "NO TAG SEEN", said());
+        }
+    }
+
     /** An alliance that changes in the very next loop is not the one the guess was made for. */
     @Test
     void aGuessIsForTheAllianceItWasMadeFor() {

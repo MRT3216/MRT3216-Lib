@@ -65,7 +65,8 @@ public final class StartPosition {
         this.drive = drive;
         this.vision = vision;
         this.chosenAuto = chosenAuto;
-        headingSetCount = drive.headingSetCount();
+        // One that is more than a guess was set for the alliance of the first loop: counted as set then.
+        headingSetCount = drive.headingSource() == HeadingSource.GUESS ? drive.headingSetCount() : -1;
     }
 
     /** Call every loop, after the commands ran. */

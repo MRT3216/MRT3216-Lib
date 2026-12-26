@@ -356,7 +356,7 @@ public class Vision extends SubsystemBase {
     }
 
     /**
-     * Lets vision set the robot's heading while the robot is disabled and stands still, so that it may be
+     * Lets vision set the robot's heading while the robot is disabled and does not turn, so that it may be
      * placed at any angle. Off unless this is called, at boot. It needs half a second of steady views of two
      * or more tags, and repeats when the robot was turned by hand and the gyro missed it. It never overrules
      * a heading that the driver set, also not one that it confirmed before. Once the robot was enabled it

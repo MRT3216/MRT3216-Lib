@@ -48,7 +48,8 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
   restart of the code while the robot is enabled, this waits for the next disable. To correct the heading before that,
   the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras set the
   heading once after such a restart, by one of the two.
-- `DRIVER`: the heading button (`drive.setPose`), also when it is pressed during auto. The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
+- `DRIVER`: the heading button, or any other `drive.setPose` with a Driver Station connected, also during auto or while
+  the robot boots (use `drive.guessPose` for that). The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
   can be green then, but they still can't turn it. If the robot is turned afterwards without the gyro noticing, the
   light says `CHECK HEADING`: press the button again.
 - `AUTO`: an auto set the pose to its start. PathPlanner's autos do; an auto of your own calls `drive.setPoseForAuto`.
@@ -81,7 +82,8 @@ driver has to press the heading button.
 - Red, `CHECK HEADING`: the cameras see another heading than ours and may not change it, or ours was set for the other
   alliance. Place the robot facing away from our drivers and press the heading button. If that does not help, a
   camera's mount is off.
-- Also red: no alliance, no auto chosen on a field, too far from the start also when the cameras disagree, or at the other end of the field.
+- Also red: no alliance, no auto chosen on a field, too far from the start (also when the
+  cameras disagree), or at the other end of the field.
 
 Nothing of this changes what an auto does.
 
