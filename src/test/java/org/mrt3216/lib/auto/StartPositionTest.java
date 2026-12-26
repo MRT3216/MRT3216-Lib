@@ -402,9 +402,9 @@ class StartPositionTest {
                     station(stationOn(red));
                     field(true);
                     loops(100);
-                    enable(true, true);
+                    enable(true, !source.isDrivers());
                     if (source == HeadingSource.AUTO) {
-                        drive.setPoseForAuto(startOn(red));
+                        drive.setPose(startOn(red));
                     } else if (source.isDrivers()) {
                         menu();
                     }
@@ -436,25 +436,22 @@ class StartPositionTest {
         }
     }
 
-    /** The cameras may not turn it back, also not after a restart in a match. */
+    /** The cameras may not turn it back, also not after a restart in a match. In auto it counts as the auto's. */
     @Test
-    void theButtonIsTheDriversDuringAutoToo() {
-        for (boolean pressed : EITHER) {
+    void theButtonIsTheDriversExceptInAuto() {
+        for (boolean auto : EITHER) {
             boot(1, true);
-            enable(true, true);
+            enable(true, auto);
             cover();
             onBlue();
             truth = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(20.0));
             loops(5);
-            if (pressed) {
-                menu();
-            } else {
-                drive.setPoseForAuto(new Pose2d(2.0, 3.0, Rotation2d.ZERO));
-            }
+            menu();
+            assertEquals(auto ? HeadingSource.AUTO : HeadingSource.DRIVER, drive.headingSource());
             cameras.get(0).covered = false;
             loops(100);
-            assertEquals(pressed ? HeadingSource.DRIVER : HeadingSource.CAMERAS, drive.headingSource());
-            assertEquals(pressed ? 0.0 : 20.0, drive.getRotation().getDegrees(), 0.2);
+            assertEquals(auto ? HeadingSource.CAMERAS : HeadingSource.DRIVER, drive.headingSource());
+            assertEquals(auto ? 20.0 : 0.0, drive.getRotation().getDegrees(), 0.2);
         }
     }
 
@@ -742,7 +739,7 @@ class StartPositionTest {
 
     private void menu(Rule rule) {
         menu();
-        rule.set(HeadingSource.DRIVER, rule.red != null && rule.red ? 180.0 : 0.0);
+        rule.set(rule.enabled && rule.auto ? HeadingSource.AUTO : HeadingSource.DRIVER, rule.red != null && rule.red ? 180.0 : 0.0);
     }
 
     /** An auto sets the pose to its start. */
@@ -752,7 +749,7 @@ class StartPositionTest {
         enable(rule.enabled, auto);
         if (rule.enabled && auto) {
             Pose2d start = startOn(rule.red != null && rule.red);
-            drive.setPoseForAuto(start);
+            drive.setPose(start);
             rule.set(HeadingSource.AUTO, start.getRotation().getDegrees());
             rule.place = start.getTranslation();
         }

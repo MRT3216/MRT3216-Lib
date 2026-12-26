@@ -48,11 +48,11 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
   restart of the code while the robot is enabled, this waits for the next disable. To correct the heading before that,
   the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras set the
   heading once after such a restart, by one of the two.
-- `DRIVER`: the heading button, or any other `drive.setPose` with a Driver Station connected, also during auto or while
-  the robot boots (use `drive.guessPose` for that). The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
+- `DRIVER`: the heading button, or any other `drive.setPose` with a Driver Station connected, also while the robot
+  boots (use `drive.guessPose` for that). The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
   can be green then, but they still can't turn it. If the robot is turned afterwards without the gyro noticing, the
   light says `CHECK HEADING`: press the button again.
-- `AUTO`: an auto set the pose to its start. PathPlanner's autos do; an auto of your own calls `drive.setPoseForAuto`.
+- `AUTO`: any `drive.setPose` while auto is enabled, as PathPlanner's autos do at their start.
 
 `GUESS`, `DRIVER` and `AUTO` are meant for one alliance. If ours turns out to be the other one, such a heading no
 longer counts and becomes a new guess, but only until the robot is first enabled. After that no start is assumed until

@@ -635,21 +635,13 @@ public class SwerveDrive extends SubsystemBase
      * Resets where the robot believes it is. In sim this also moves the simulated robot there, until
      * {@link #setSimTruePose} was called once: from then on the simulated robot stays where it is.
      *
-     * <p>With a Driver Station attached this counts as the driver's word on the heading, also during auto,
-     * and no camera turns it. An auto calls {@link #setPoseForAuto} instead.
+     * <p>With a Driver Station attached this counts as the driver's word on the heading, and no camera turns
+     * it. While auto is enabled it counts as the auto's.
      */
     public void setPose(Pose2d pose) {
-        setPose(pose, false);
-    }
-
-    /** As {@link #setPose}, for an auto that puts the pose at its start. PathPlanner's autos do it by themselves. */
-    public void setPoseForAuto(Pose2d pose) {
-        setPose(pose, true);
-    }
-
-    private void setPose(Pose2d pose, boolean forAuto) {
-        headingSet.byDriver = RobotState.isDSAttached() && !forAuto;
-        headingSet.byAuto = RobotState.isDSAttached() && forAuto;
+        boolean inAuto = RobotState.isAutonomousEnabled();
+        headingSet.byDriver = RobotState.isDSAttached() && !inAuto;
+        headingSet.byAuto = RobotState.isDSAttached() && inAuto;
         Logger.processInputs("Drive/HeadingSet", headingSet); // so that a replay decides the same
         if (headingSet.byDriver) {
             headingSetByDriverCount++;

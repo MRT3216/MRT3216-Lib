@@ -124,7 +124,7 @@ class StartPositionReplayTest {
                         new Pose2d(drive.getPose().getTranslation(), AllianceFlipUtil.awayFromDrivers()));
             }
             if (hands.autoSetsPose) {
-                drive.setPoseForAuto(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(autoDeg)));
+                drive.setPose(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(autoDeg)));
             }
             start.periodic();
             Pose2d pose = drive.getPose();
@@ -192,7 +192,6 @@ class StartPositionReplayTest {
             AllianceStationID[] stations = {
                 AllianceStationID.UNKNOWN, AllianceStationID.BLUE_1, AllianceStationID.RED_1
             };
-            DriverStationSim.setRobotMode(RobotMode.TELEOPERATED);
             for (int i = 0; i < LOOPS; i++) {
                 robot.hands.menu = random.nextInt(400) == 0;
                 robot.hands.autoSetsPose = random.nextInt(400) == 0;
@@ -217,6 +216,8 @@ class StartPositionReplayTest {
                     DriverStationSim.setFmsAttached(random.nextBoolean());
                 }
                 if (i > LOOPS / 2 && random.nextInt(200) == 0) {
+                    DriverStationSim.setRobotMode(
+                            random.nextBoolean() ? RobotMode.AUTONOMOUS : RobotMode.TELEOPERATED);
                     DriverStationSim.setEnabled(random.nextBoolean());
                 }
                 DriverStationSim.notifyNewData();

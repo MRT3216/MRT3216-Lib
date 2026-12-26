@@ -606,7 +606,7 @@ class VisionRecoveryTest {
         restarted("restart-auto", 40.0);
         vision.correctHeadingAfterRestart();
         ticks(20, 0.0);
-        drive.setPoseForAuto(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
+        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
         ticks(20, 0.0);
         assertEquals(0, headingTurns, "only 0.4 s since");
         ticks(15, 0.0);
@@ -785,10 +785,9 @@ class VisionRecoveryTest {
                 if (random.nextInt(90) == 0) {
                     expected = random.nextInt(360) - 179.5;
                     Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected));
-                    boolean forAuto = random.nextBoolean();
-                    setPose(pose, forAuto);
+                    drive.setPose(pose);
                     setBy =
-                            station && !forAuto || setBy == RestartOrdersTest.SetBy.DRIVER
+                            station && !(enabled && auto) || setBy == RestartOrdersTest.SetBy.DRIVER
                                     ? RestartOrdersTest.SetBy.DRIVER
                                     : RestartOrdersTest.SetBy.CODE;
                 }
@@ -825,15 +824,6 @@ class VisionRecoveryTest {
             }
         }
         assertTrue(corrected > 30 && corrected < 120, corrected + " corrected");
-    }
-
-    /** By an auto, or by the button, whatever mode the robot is in. */
-    private void setPose(Pose2d pose, boolean forAuto) {
-        if (forAuto) {
-            drive.setPoseForAuto(pose);
-        } else {
-            drive.setPose(pose);
-        }
     }
 
     /** A picture that arrived: when it was taken, and which way the robot faced then. */
@@ -965,12 +955,11 @@ class VisionRecoveryTest {
                 if (set) {
                     rule.headingDeg = 10.0 * random.nextInt(36);
                     Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(rule.headingDeg));
-                    boolean forAuto = random.nextBoolean();
-                    setPose(pose, forAuto);
+                    drive.setPose(pose);
                     rule.source =
                             !station
                                     ? HeadingSource.GUESS
-                                    : forAuto ? HeadingSource.AUTO : HeadingSource.DRIVER;
+                                    : enabled && auto ? HeadingSource.AUTO : HeadingSource.DRIVER;
                 }
                 SimHooks.stepTiming(0.0203);
                 double now = Timer.getTimestamp();
