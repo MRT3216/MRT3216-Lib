@@ -105,7 +105,6 @@ abstract class PlacedRobot {
     SwerveDrive drive;
     private Vision vision;
     StartPosition startPosition;
-    int pathsBegun = 0;
 
     void boot(boolean red) {
         assertTrue(HAL.initialize());
@@ -138,7 +137,6 @@ abstract class PlacedRobot {
         vision.correctHeadingWhileDisabled();
         AutoSetup.configurePathPlanner(drive);
         scheduler.cancelAll(); // the warmups
-        pathsBegun = 0;
         chosen = auto();
         startPosition = new StartPosition(drive, vision, () -> chosen);
         DriverStationSim.setAllianceStationId(red ? AllianceStationID.RED_1 : AllianceStationID.BLUE_1);
@@ -160,7 +158,6 @@ abstract class PlacedRobot {
         return new PathPlannerAuto(
                 Commands.sequence(
                         AutoBuilder.resetOdom(START),
-                        Commands.runOnce(() -> pathsBegun++),
                         AutoBuilder.followPath(path)),
                 START);
     }
@@ -215,19 +212,11 @@ abstract class PlacedRobot {
         cameras.forEach(camera -> camera.covered = !sees);
     }
 
-    /** As the robot does: at each enable it asks for its auto and schedules it. */
-    Command enableAuto() {
+    void enableAuto() {
         DriverStationSim.setRobotMode(RobotMode.AUTONOMOUS);
         DriverStationSim.setEnabled(true);
         DriverStationSim.notifyNewData();
-        Command auto = robotsAuto();
-        scheduler.schedule(auto);
-        return auto;
-    }
-
-    /** What the robot gives as its auto. */
-    Command robotsAuto() {
-        return chosen;
+        scheduler.schedule(chosen);
     }
 
     void disable() {
@@ -235,13 +224,6 @@ abstract class PlacedRobot {
         DriverStationSim.notifyNewData();
         scheduler.run(); // which stops the auto
         drive.stop();
-    }
-
-    void teleop(int count) {
-        DriverStationSim.setRobotMode(RobotMode.TELEOPERATED);
-        DriverStationSim.setEnabled(true);
-        loops(count);
-        disable();
     }
 
     static void assertNear(Pose2d expected, Pose2d actual, double meters, String message) {

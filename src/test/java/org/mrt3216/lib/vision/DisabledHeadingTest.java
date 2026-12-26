@@ -96,8 +96,7 @@ class DisabledHeadingTest {
                 String story = steady + " steady of " + all + " " + source;
                 assertEquals(expected, heading.decide(source, true), story);
                 double turn = Math.toDegrees(heading.correction().orElse(0.0));
-                double magnitude = expected == State.AGREED && !right ? Math.abs(closest) : 0.0;
-                assertEquals(magnitude, Math.abs(turn), 1e-6, story);
+                assertEquals(expected == State.AGREED && !right ? closest : 0.0, turn, 1e-6, story);
                 seen[expected.ordinal()]++;
             }
         }

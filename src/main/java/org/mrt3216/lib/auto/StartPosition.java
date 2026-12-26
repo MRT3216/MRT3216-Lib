@@ -134,6 +134,7 @@ public final class StartPosition {
 
     private void guess(Basis basis) {
         if (isForAnother(Optional.of(basis.alliance()))) {
+            // On purpose, also for the driver's: a heading set for blue is half a turn off for red.
             drive.doubtHeading();
             guessedFrom = Optional.empty();
         }

@@ -29,6 +29,7 @@ import org.mrt3216.lib.drive.ModuleIO;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.vision.CameraConfig;
+import org.mrt3216.lib.vision.HeadingSource;
 import org.mrt3216.lib.vision.Vision;
 import org.mrt3216.lib.vision.VisionIO;
 import org.mrt3216.lib.vision.VisionParams;
@@ -57,17 +58,21 @@ class StartPositionReplayTest {
     /** What people do: read from the log in a replay, like a chooser and a button are. */
     private static final class Hands implements LoggableInputs {
         boolean menu = false;
+        /** An auto sets the pose to its start. */
+        boolean autoSetsPose = false;
         int autoDeg = 0;
 
         @Override
         public void toLog(LogTable table) {
             table.put("Menu", menu);
+            table.put("AutoSetsPose", autoSetsPose);
             table.put("AutoDeg", autoDeg);
         }
 
         @Override
         public void fromLog(LogTable table) {
             menu = table.get("Menu", menu);
+            autoSetsPose = table.get("AutoSetsPose", autoSetsPose);
             autoDeg = table.get("AutoDeg", autoDeg);
         }
     }
@@ -118,6 +123,9 @@ class StartPositionReplayTest {
             if (hands.menu) {
                 drive.setPose(
                         new Pose2d(drive.getPose().getTranslation(), AllianceFlipUtil.awayFromDrivers()));
+            }
+            if (hands.autoSetsPose) {
+                drive.setPoseForAuto(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(autoDeg)));
             }
             start.periodic();
             Pose2d pose = drive.getPose();
@@ -214,6 +222,7 @@ class StartPositionReplayTest {
                 DriverStationSim.setRobotMode(RobotMode.TELEOPERATED);
                 for (int i = 0; i < LOOPS; i++) {
                     robot.hands.menu = random.nextInt(400) == 0;
+                    robot.hands.autoSetsPose = random.nextInt(400) == 0;
                     if (random.nextInt(100) == 0) {
                         robot.hands.autoDeg = 40 * random.nextInt(9);
                     }
@@ -224,6 +233,9 @@ class StartPositionReplayTest {
                         double turned = random.nextInt(360);
                         facingDeg[0] += turned;
                         yawDeg[0] += random.nextBoolean() ? turned : 0.0;
+                    }
+                    if (robot.hands.menu && random.nextInt(4) > 0) { // it really faces away from the drivers
+                        facingDeg[0] = AllianceFlipUtil.awayFromDrivers().getDegrees();
                     }
                     if (random.nextInt(80) == 0) {
                         DriverStationSim.setAllianceStationId(stations[random.nextInt(3)]);
@@ -239,7 +251,7 @@ class StartPositionReplayTest {
                     SimHooks.stepTiming(0.02);
                     sources.add(robot.drive.headingSource());
                 }
-                assertEquals(3, sources.size(), sources.toString());
+                assertEquals(Set.of(HeadingSource.values()), sources);
                 Logger.end();
                 System.out.println("played");
                 exit = 0;
