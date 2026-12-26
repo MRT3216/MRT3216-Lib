@@ -27,8 +27,8 @@ package org.mrt3216.lib.drive;
  * <p>The motor's fault alone is never enough. CTRE does not say what a real motor on FusedCANcoder
  * does: it may steer on with the fault set, and that wheel must not be given up. Steering counts as
  * lost when the reported angle left the motor's own encoder, fault or not (the fault can be a few
- * loops late), or when the fault is on and the motor does nothing while the wheel is well off its
- * target. A new or first difference is accepted only while a good CANcoder says the same angle as the
+ * loops late), or when the CANcoder is gone, or the fault is on, and the motor does nothing while the
+ * wheel is well off its target. A new or first difference is accepted only while a good CANcoder says the same angle as the
  * motor: a made-up angle can stay for long before the fault comes.
  *
  * <p>The rule for every loop: a wheel is driven only while its steer motor is heard and something shows
@@ -36,9 +36,8 @@ package org.mrt3216.lib.drive;
  * freely, whatever the CANcoder says; one that rebooted must send a message after that. When only its
  * own encoder or its fault cannot be read, a good CANcoder must agree with the motor. Once the motor
  * steers by its own encoder, it is that encoder alone, so it must be heard in every loop. After a
- * silence, or a step over a stalled robot loop that does not fit its speed, the wheel then waits a moment
- * longer: the motor may have rebooted and count from somewhere else, and the report of that can still be
- * on its way.
+ * silence or a stalled robot loop the wheel then waits a moment longer: the motor may have rebooted and
+ * count from somewhere else, and the report of that can still be on its way.
  *
  * <p>Known limit: a made-up angle within 18 degrees of the real one is not seen by itself. The wheel
  * then steers that far off until the fault or the idle motor gives it away.
@@ -154,8 +153,8 @@ final class SteerFallback {
     static final double TOLERANCE = 0.05;
 
     /**
-     * After a robot loop longer than this a reboot may have gone by unseen, so the motor's step is checked.
-     * Never at other times: with messages missing while it steers hard, good steps don't fit their speed.
+     * After a robot loop longer than this a reboot may have gone by unseen, so a wheel on its motor's own
+     * encoder waits for the report of one.
      */
     static final double STALL_SECS = 0.1;
 
@@ -197,8 +196,6 @@ final class SteerFallback {
     private boolean resetWhileChanging = false;
     private double lastBeforeReset = Double.NaN; // the time of a message that can be from before a reboot
     private double maybeRebootedAt = Double.NEGATIVE_INFINITY;
-    private double lastRotor = Double.NaN;
-    private double lastVelocity = Double.NaN;
     private double changedAt = Double.NaN; // on the clock of Reading.positionTime
     private double lastPositionTime = Double.NaN;
     private int confirmed = 0;
@@ -214,19 +211,11 @@ final class SteerFallback {
         double dt = now - lastUpdate;
         lastUpdate = now;
         unchecked = false;
-        if (!r.readable()) {
+        // A reboot takes longer than this, so between two loops closer together there was none. After a
+        // stall nothing shows it: the motor's new count can fit its speed by chance
+        boolean stalled = dt > STALL_SECS;
+        if (!r.readable() || stalled) {
             maybeRebootedAt = now;
-        } else {
-            // A reboot takes longer than this, so between two loops closer together there was none
-            boolean stalled = dt > STALL_SECS;
-            double step = r.rotor() - lastRotor;
-            double least = Math.min(r.velocity(), lastVelocity) * dt - TOLERANCE;
-            double most = Math.max(r.velocity(), lastVelocity) * dt + TOLERANCE;
-            if (stalled && (step < least || step > most)) {
-                maybeRebootedAt = now;
-            }
-            lastRotor = r.rotor();
-            lastVelocity = r.velocity();
         }
         if (r.motorReset()) {
             // Its own encoder restarted from somewhere else.
@@ -345,8 +334,9 @@ final class SteerFallback {
         if (!known) {
             // Never had a good angle: dead from the start.
             lost = r.sensorFault() || !r.encoderAgrees(TOLERANCE);
-        } else if (r.sensorFault()) {
-            // Once lost, lost until the fault is gone: near its target an idle motor looks fine.
+        } else if (r.sensorFault() || !encoderGood) {
+            // Some motors raise no fault without their CANcoder, so either is enough.
+            // Once lost, lost until both are good: near its target an idle motor looks fine.
             lost = lost || left || doesNothing;
         } else {
             // The angle can jump some loops before the fault arrives. Do not drive on it until then.

@@ -79,6 +79,7 @@ class SteerFallbackSimTest {
         int loops = 0;
         int lostLoops = 0;
         double longestLoopSecs = 0.0;
+        int goodSamples = 0;
         double lastSample = Double.NaN; // the newest good angle for the odometry, rotations
         double lastDistance = Double.NaN; // and the wheel's distance with it, radians
         final double startAngle;
@@ -152,6 +153,7 @@ class SteerFallbackSimTest {
                                                 inputs.odometryTurnPositions[i]));
                                 guard.update(inputs.odometryTimestamps[i], good, raw);
                                 if (inputs.odometryValid[i]) {
+                                    goodSamples++;
                                     lastSample = inputs.odometryTurnPositions[i].getRotations();
                                     lastDistance = inputs.odometryDrivePositionsRad[i];
                                 }
@@ -361,6 +363,7 @@ class SteerFallbackSimTest {
             // Counted in loops, not time: it still moves when it gets there, and one slow loop of a busy
             // machine could be all there is in a fixed time. The limit only ends a test that fails.
             int[] settled = {0};
+            int[] seenSamples = {goodSamples};
             boolean stays =
                     run(
                             15.0,
@@ -371,7 +374,10 @@ class SteerFallbackSimTest {
                                                 && Math.abs(sampleWrong()) < CLOSE
                                                 && Math.abs(distanceWrong()) < CLOSE
                                                 && Math.abs(turnsOf(seen.drivePositionRad)) < CLOSE;
-                                settled[0] = there ? settled[0] + 1 : 0;
+                                // An old good sample says nothing about now
+                                boolean fresh = goodSamples > seenSamples[0];
+                                seenSamples[0] = goodSamples;
+                                settled[0] = there && fresh ? settled[0] + 1 : 0;
                                 return settled[0] >= 10;
                             });
             assertTrue(

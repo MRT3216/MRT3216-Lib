@@ -491,6 +491,8 @@ class SteerFallbackTest {
         now += 0.8;
         quiet(0.1);
         assertTrue(fallback.isOnMotorEncoder());
+        assertTrue(fallback.isSteeringLost(), "the motor may have rebooted meanwhile");
+        quiet(0.2);
         assertFalse(fallback.isSteeringLost());
     }
 
@@ -784,6 +786,86 @@ class SteerFallbackTest {
         }
     }
 
+    /** The same without a fault: near angle 0 the made-up 0 looks right for as long as it lasts. */
+    @Test
+    void aWheelNearZeroWithoutAFaultIsGivenUpOnceItShouldTurn() {
+        angle = position = target = 0.04;
+        quiet(0.5);
+        cancoderDies();
+        fault = false;
+        quiet(1.0);
+        assertFalse(fallback.isSteeringLost(), "it points where it should");
+        target = 0.2;
+        quiet(0.1);
+        assertFalse(fallback.isSteeringLost(), "the motor gets a moment to start");
+        quiet(0.04);
+        assertTrue(fallback.isSteeringLost());
+        target = angle;
+        quiet(0.1);
+        assertTrue(fallback.isSteeringLost(), "near its target an idle motor looks fine");
+        target = 0.2;
+        assertEquals(0.41, secondsUntil(Action.USE_MOTOR_ENCODER), 0.021, "half a second after it was lost");
+    }
+
+    /** Near zero too: late or missing CANcoder messages alone are no reason to give up a wheel. */
+    @Test
+    void aHealthyWheelNearZeroKeepsItsWheelWhileTheCancoderIsLate() {
+        for (double start : new double[] {0.0, 0.01, -0.04, 0.04}) {
+            for (int late : new int[] {1, 5, 6, 10, 100}) {
+                fallback = new SteerFallback();
+                encoder = true;
+                angle = position = target = start;
+                volts = 0.0; // it holds still, and may be off by as much as gear play
+                quiet(0.5);
+                for (int round = 0; round < 4; round++) {
+                    encoder = false;
+                    for (int i = 0; i < late; i++) {
+                        quiet(LOOP);
+                        assertFalse(fallback.isSteeringLost(), start + ", late for " + (i + 1) + " loops");
+                        assertTrue(fallback.isOdometryTrusted());
+                    }
+                    // Asked to turn while it is late: the motor starts a moment later, and turns
+                    target = start + 0.25;
+                    for (int i = 0; i < 12; i++) {
+                        volts = i < 4 ? 0.0 : i < 9 ? 4.0 : 0.0;
+                        angle += i < 4 || i >= 9 ? 0.0 : 0.05;
+                        position = angle;
+                        velocity = i < 4 || i >= 9 ? 0.0 : 2.5;
+                        quiet(LOOP);
+                        assertFalse(fallback.isSteeringLost(), start + ", turning, loop " + i);
+                    }
+                    encoder = true;
+                    angle = position = target = start;
+                    quiet(LOOP);
+                }
+            }
+        }
+    }
+
+    /** The motor alone does not hear the CANcoder, which is fine: its fault is all there is to see. */
+    @Test
+    void aMotorNearZeroThatDoesNotHearAGoodCancoderIsGivenUpOnceItShouldTurn() {
+        angle = position = target = 0.01;
+        quiet(0.5);
+        cancoderDies();
+        encoder = true;
+        quiet(1.0);
+        assertFalse(fallback.isSteeringLost(), "it points where it should");
+        target = 0.2;
+        quiet(0.14);
+        assertTrue(fallback.isSteeringLost());
+    }
+
+    /** With a good CANcoder that agrees, a motor that waits for its turn is no reason to give up. */
+    @Test
+    void anIdleMotorWithAGoodCancoderAndNoFaultKeepsItsWheel() {
+        quiet(0.5);
+        volts = 0.0;
+        target = 0.2;
+        quiet(1.0);
+        assertFalse(fallback.isSteeringLost());
+    }
+
     /** SyncCANcoder raises no fault, but its angle can leave all the same. */
     @Test
     void aWrongAngleWithoutAFaultStartsTheChangeToo() {
@@ -879,16 +961,20 @@ class SteerFallbackTest {
 
     /**
      * On its own encoder: a motor can reboot unseen while the robot loop stalls, and its new count can be
-     * heard some loops before the reboot's report.
+     * heard some loops before the reboot's report. That count can even fit the speed.
      */
     @Test
-    void anImpossibleStepOverAStalledLoopWaitsForTheReportOfAReboot() {
-        for (int late = 0; late <= 10; late++) {
+    void afterAStalledLoopTheWheelWaitsForTheReportOfAReboot() {
+        for (int order = 0; order < 11 * 3; order++) {
+            int late = order % 11;
+            double[] speeds = {0.0, -1.0, 1.0};
             fallback = new SteerFallback();
             encoder = true;
             fault = false;
+            velocity = 0.0;
             position = angle = 0.4;
             onMotorEncoder();
+            velocity = speeds[order / 11];
             double real = angle;
             now += 0.1;
             angle -= 0.1; // what the motor's own encoder says from now on
@@ -905,6 +991,7 @@ class SteerFallbackTest {
             assertTrue(fallback.isSteeringLost(), "its angle is not known any more");
             angle = real;
         }
+        velocity = 0.0;
         // No report: a robot loop that stalled while the wheel turned. It drives on.
         encoder = true;
         fault = false;
