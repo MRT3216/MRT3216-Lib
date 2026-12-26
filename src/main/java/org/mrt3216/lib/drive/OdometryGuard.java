@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.drive;
 
+import java.util.Arrays;
 import java.util.Optional;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -39,7 +40,8 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * PhoenixOdometryThread#MAX_POSITION_AGE_SECS}). A longer pause loses its distance and the position holds.
  *
  * <p>Known limit: a module that is late while two others are good is left out for two samples, and that
- * costs a little distance each time. When many single messages go missing it adds up, and nothing says so.
+ * costs a little distance each time. When many single messages go missing it adds up: {@link
+ * #isLosingMessages} says so.
  *
  * <p>Known limit: a wheel's position that jumps during a pause counts if it stays within half of what
  * another wheel went, plus 2 cm. While a module is missing it may be as far as a wheel can go in that
@@ -88,6 +90,11 @@ final class OdometryGuard {
      */
     private static final double FASTER_THAN_ANOTHER = 1.5;
 
+    /** Modules that drop out this often in {@link #DROPOUT_WINDOW_SECS} say that the bus is not well. */
+    static final int MANY_DROPOUTS = 12;
+
+    static final double DROPOUT_WINDOW_SECS = 1.0;
+
     /** What a step over a whole pause starts from. */
     private record BeforePause(
             double timestamp,
@@ -109,6 +116,10 @@ final class OdometryGuard {
     private BeforePause beforePause = null;
     /** How far the robot has turned since then by what was counted, radians. */
     private double turnedInPauseRad = 0.0;
+    /** When a module that was good until then was not answering: the newest ones, round and round. */
+    private final double[] dropoutTimes = new double[MANY_DROPOUTS];
+    /** Where the next one goes, so also where the oldest is. */
+    private int oldestDropout = 0;
     private double headingChangeRad = 0.0;
     private int usedCount = 0;
 
@@ -130,6 +141,7 @@ final class OdometryGuard {
             fused[i] = new SwerveModulePosition();
             rejects[i] = Reject.NONE;
         }
+        Arrays.fill(dropoutTimes, Double.NaN);
     }
 
     /**
@@ -145,6 +157,10 @@ final class OdometryGuard {
         boolean[] good = new boolean[modules.length];
         for (int i = 0; i < modules.length; i++) {
             good[i] = answering[i] && isFinite(raw[i]);
+            if (hasBaseline[i] && !answering[i]) { // also in a pause that is made up for
+                dropoutTimes[oldestDropout] = timestamp;
+                oldestDropout = (oldestDropout + 1) % MANY_DROPOUTS;
+            }
         }
         if (beforePause == null && countBoth(hasBaseline, good) < MIN_MODULES) {
             beforePause =
@@ -376,6 +392,14 @@ final class OdometryGuard {
      */
     boolean isHolding() {
         return usedCount < MIN_MODULES && beforePause == null;
+    }
+
+    /**
+     * Whether modules keep dropping out and coming back, so often that the position is likely off though
+     * it never holds. A module that stays silent drops out only once.
+     */
+    boolean isLosingMessages() {
+        return lastTimestamp - dropoutTimes[oldestDropout] <= DROPOUT_WINDOW_SECS; // NaN: false
     }
 
     /** Why a module did not count in the last sample. */
