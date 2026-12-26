@@ -12,7 +12,9 @@ import org.wpilib.math.util.MathUtil;
  *
  * <p>One camera has to see enough steady views by itself ({@link AgreedHeading}), and not one view of any
  * other camera may be far from it. If cameras disagree, nobody can tell which is right, so nothing happens.
- * Nor is a heading right while a view of the last second is far from it.
+ * Nor does one say that a heading is right while a view of the last second is far from it. A turn throws
+ * away every view from before its end, however late it arrives: only half a second of new steady views makes
+ * a heading right again, and a far view from during the turn, or older than those, does not hold them back.
  * A heading that the driver set stays, whatever the cameras see; they can only confirm it. The same goes for
  * every heading but a guess once the robot was enabled: a camera can be knocked in a match, and then agrees
  * with itself, while the gyro has kept a heading that was right.

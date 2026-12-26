@@ -786,11 +786,7 @@ class VisionRecoveryTest {
                     expected = random.nextInt(360) - 179.5;
                     Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected));
                     boolean forAuto = random.nextBoolean();
-                    if (forAuto) {
-                        drive.setPoseForAuto(pose);
-                    } else {
-                        drive.setPose(pose); // the button, whatever mode the robot is in
-                    }
+                    setPose(pose, forAuto);
                     setBy =
                             station && !forAuto || setBy == RestartOrdersTest.SetBy.DRIVER
                                     ? RestartOrdersTest.SetBy.DRIVER
@@ -829,6 +825,15 @@ class VisionRecoveryTest {
             }
         }
         assertTrue(corrected > 30 && corrected < 120, corrected + " corrected");
+    }
+
+    /** By an auto, or by the button, whatever mode the robot is in. */
+    private void setPose(Pose2d pose, boolean forAuto) {
+        if (forAuto) {
+            drive.setPoseForAuto(pose);
+        } else {
+            drive.setPose(pose);
+        }
     }
 
     /** A picture that arrived: when it was taken, and which way the robot faced then. */
@@ -961,11 +966,7 @@ class VisionRecoveryTest {
                     rule.headingDeg = 10.0 * random.nextInt(36);
                     Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(rule.headingDeg));
                     boolean forAuto = random.nextBoolean();
-                    if (forAuto) {
-                        drive.setPoseForAuto(pose);
-                    } else {
-                        drive.setPose(pose); // the button, whatever mode the robot is in
-                    }
+                    setPose(pose, forAuto);
                     rule.source =
                             !station
                                     ? HeadingSource.GUESS

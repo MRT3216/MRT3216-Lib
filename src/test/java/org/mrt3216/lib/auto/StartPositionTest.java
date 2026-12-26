@@ -5,6 +5,7 @@ package org.mrt3216.lib.auto;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
@@ -70,6 +71,7 @@ class StartPositionTest {
                             new FieldTag(2, new Pose3d(8.0, 4.5, 0.5, Rotation3d.ZERO))));
     static final Transform3d ROBOT_TO_CAMERA =
             new Transform3d(new Translation3d(0.3, 0.1, 0.4), Rotation3d.ZERO);
+    private static final boolean[] EITHER = {false, true};
     private static int cameraNames = 0;
 
     static final class StillModule implements ModuleIO {
@@ -156,6 +158,13 @@ class StartPositionTest {
         boot(cameraCount, false);
     }
 
+    /** At the blue start, seen by two cameras. */
+    private void placeTwoCameras() {
+        boot(2);
+        truth = BLUE_START;
+        onBlue();
+    }
+
     /** The code restarts in a match, or not. */
     private void boot(int cameraCount, boolean inMatch) {
         boot(cameraCount, inMatch, inMatch);
@@ -214,6 +223,10 @@ class StartPositionTest {
         DriverStationSim.notifyNewData();
     }
 
+    private static void onBlue() {
+        station(AllianceStationID.BLUE_1);
+    }
+
     private static void field(boolean attached) {
         DriverStationSim.setFmsAttached(attached);
         DriverStationSim.notifyNewData();
@@ -243,6 +256,10 @@ class StartPositionTest {
         drive.setPose(new Pose2d(drive.getPose().getTranslation(), AllianceFlipUtil.awayFromDrivers()));
     }
 
+    private String said() {
+        return startPosition.light().message();
+    }
+
     private void cover() {
         cameras.forEach(camera -> camera.covered = true);
     }
@@ -268,12 +285,12 @@ class StartPositionTest {
         assertEquals(0.0, headingDeg, 0.2, "heading, " + message);
         double meters = pose.getTranslation().getDistance(drive.getPose().getTranslation());
         assertEquals(0.0, meters, 0.1, "position, " + message);
-        assertEquals(message, startPosition.light().message());
+        assertEquals(message, said());
     }
 
     @Test
     void placedAtAnyAngleTheCamerasFindIt() {
-        for (boolean red : new boolean[] {false, true}) {
+        for (boolean red : EITHER) {
             for (double degrees : new double[] {0.0, 3.0, 45.0, -90.0, 135.0, 179.9, 180.0}) {
                 boot(1);
                 Pose2d start = startOn(red);
@@ -298,27 +315,24 @@ class StartPositionTest {
     void turnedWithoutTheGyroNoticingItIsNotReadyForAMoment() {
         for (int seeing = 0; seeing < 3; seeing++) { // both cameras, or only one of them
             for (double degrees : new double[] {90.0, -90.0, 180.0, 12.0, -12.0}) {
-                boot(2);
-                truth = BLUE_START;
-                station(AllianceStationID.BLUE_1);
+                placeTwoCameras();
                 loops(150);
-                assertEquals("READY", startPosition.light().message());
+                assertEquals("READY", said());
                 if (seeing > 0) {
                     cameras.get(seeing - 1).covered = true;
                 }
                 truth = new Pose2d(2.0, 3.0, BLUE_START.getRotation().plus(Rotation2d.fromDegrees(degrees)));
                 for (int i = 0; i < 150; i++) {
                     loops(1);
-                    String message = startPosition.light().message();
-                    assertFalse(message.equals("READY"), degrees + " in loop " + i);
+                    assertNotEquals("READY", said(), degrees + " in loop " + i);
                     if (i < 20 && Math.abs(degrees) > 15.0) { // less, and the picture still counts
-                        assertEquals(StartLight.Color.YELLOW, startPosition.light().color(), message);
+                        assertEquals(StartLight.Color.YELLOW, startPosition.light().color(), said());
                     }
                 }
-                assertEquals("TURN TO START", startPosition.light().message());
+                assertEquals("TURN TO START", said());
                 truth = BLUE_START;
                 loops(150);
-                assertEquals("READY", startPosition.light().message());
+                assertEquals("READY", said());
             }
         }
     }
@@ -357,7 +371,7 @@ class StartPositionTest {
     @Test
     void aGuessIsForTheAllianceItWasMadeFor() {
         cover();
-        station(AllianceStationID.BLUE_1);
+        onBlue();
         loops(1);
         station(AllianceStationID.RED_1);
         teleop(true);
@@ -371,8 +385,8 @@ class StartPositionTest {
     @Test
     void aFieldLinkThatDropsInAMatchDoesNotMoveTheRobot() {
         for (HeadingSource source : HeadingSource.values()) {
-            for (boolean red : new boolean[] {false, true}) {
-                for (boolean dropsEnabled : new boolean[] {false, true}) {
+            for (boolean red : EITHER) {
+                for (boolean dropsEnabled : EITHER) {
                     boot(1);
                     truth = startOn(red);
                     cameras.get(0).covered = source != HeadingSource.CAMERAS;
@@ -416,11 +430,11 @@ class StartPositionTest {
     /** The cameras may not turn it back, also not after a restart in a match. */
     @Test
     void theButtonIsTheDriversDuringAutoToo() {
-        for (boolean pressed : new boolean[] {true, false}) {
+        for (boolean pressed : EITHER) {
             boot(1, true);
             enable(true, true);
             cover();
-            station(AllianceStationID.BLUE_1);
+            onBlue();
             truth = new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(20.0));
             loops(5);
             if (pressed) {
@@ -441,10 +455,10 @@ class StartPositionTest {
      */
     @Test
     void aPositionFromBeforeTheHeadingWasTurnedIsNotReady() {
-        for (boolean enabled : new boolean[] {true, false}) {
+        for (boolean enabled : EITHER) {
             boot(1);
             cover();
-            station(AllianceStationID.BLUE_1);
+            onBlue();
             loops(3);
             teleop(enabled);
             truth = BLUE_START;
@@ -463,13 +477,13 @@ class StartPositionTest {
             cameras.get(0).covered = false;
             for (int i = 0; i < 150 && Math.abs(drive.getRotation().getDegrees() - 30.0) > 0.2; i++) {
                 loops(1);
-                assertFalse(startPosition.light().message().equals("READY"));
+                assertNotEquals("READY", said());
             }
             assertEquals(HeadingSource.CAMERAS, drive.headingSource());
             cover();
             for (int i = 0; i < 100; i++) {
                 loops(1);
-                assertEquals("NO TAG SEEN", startPosition.light().message());
+                assertEquals("NO TAG SEEN", said());
             }
         }
     }
@@ -481,14 +495,14 @@ class StartPositionTest {
             boot(2);
             truth = new Pose2d(5.0, 3.0, Rotation2d.ZERO); // near enough for one tag
             chosen = new PathPlannerAuto(Commands.idle(), truth);
-            station(AllianceStationID.BLUE_1);
+            onBlue();
             loops(150);
             cameras.get(blind).covered = true;
             cameras.get(1 - blind).oneTag = true;
             loops(98);
-            assertEquals("READY", startPosition.light().message());
+            assertEquals("READY", said());
             loops(4);
-            assertEquals("CHECKING HEADING", startPosition.light().message());
+            assertEquals("CHECKING HEADING", said());
         }
     }
 
@@ -552,21 +566,22 @@ class StartPositionTest {
             boot(2);
             truth = BLUE_START;
             cameras.get(near).wrongDeg = 1.9;
-            cameras.get(1 - near).wrongDeg = 5.5;
-            station(AllianceStationID.BLUE_1);
+            Camera other = cameras.get(1 - near);
+            other.wrongDeg = 5.5;
+            onBlue();
             for (int i = 0; i < 100; i++) {
-                cameras.get(1 - near).covered = (i + choice / 2) % every != 0;
+                other.covered = (i + choice / 2) % every != 0;
                 loops(1);
-                assertFalse(startPosition.light().message().equals("READY"), choice + " in loop " + i);
+                assertNotEquals("READY", said(), choice + " in loop " + i);
             }
-            cameras.get(1 - near).covered = false;
+            other.covered = false;
             loops(1);
             assertAt(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(31.9)), HeadingSource.CAMERAS, "TURN TO START");
-            cameras.get(1 - near).covered = true;
+            other.covered = true;
             loops(98);
-            assertEquals("TURN TO START", startPosition.light().message());
+            assertEquals("TURN TO START", said());
             loops(4);
-            assertEquals("READY", startPosition.light().message(), "that was two seconds ago");
+            assertEquals("READY", said(), "that was two seconds ago");
         }
     }
 
@@ -575,30 +590,29 @@ class StartPositionTest {
     void aSecondCameraThatSaysOtherwiseIsNotReady() {
         for (int right = 0; right < 2; right++) {
             for (double sign : new double[] {1.0, -1.0}) {
-                boot(2);
-                truth = BLUE_START;
-                station(AllianceStationID.BLUE_1);
+                placeTwoCameras();
                 loops(150);
                 teleop(true); // from now on the cameras may not turn it
                 loops(5);
                 teleop(false);
                 cameras.get(right).wrongDeg = sign * 1.9;
-                cameras.get(1 - right).wrongDeg = sign * 5.5;
+                Camera other = cameras.get(1 - right);
+                other.wrongDeg = sign * 5.5;
                 for (int i = 0; i < 150; i++) {
                     loops(1);
-                    assertFalse(startPosition.light().message().equals("READY"), right + " in loop " + i);
+                    assertNotEquals("READY", said(), right + " in loop " + i);
                 }
-                assertEquals("CHECK HEADING", startPosition.light().message());
-                cameras.get(1 - right).wrongDeg = sign * 3.9;
+                assertEquals("CHECK HEADING", said());
+                other.wrongDeg = sign * 3.9;
                 loops(60);
-                assertEquals("READY", startPosition.light().message(), "a second later");
-                cameras.get(1 - right).wrongDeg = sign * 5.5; // a single view
+                assertEquals("READY", said(), "a second later");
+                other.wrongDeg = sign * 5.5; // a single view
                 loops(1);
-                cameras.get(1 - right).wrongDeg = sign * 3.9;
+                other.wrongDeg = sign * 3.9;
                 loops(45);
-                assertEquals("CHECK HEADING", startPosition.light().message());
+                assertEquals("CHECK HEADING", said());
                 loops(10);
-                assertEquals("READY", startPosition.light().message(), "one bad view does not end it for good");
+                assertEquals("READY", said(), "one bad view does not end it for good");
             }
         }
     }
@@ -608,7 +622,7 @@ class StartPositionTest {
     void whatWasSeenWhileEnabledDoesNotMakeItReady() {
         boot(1, true);
         truth = BLUE_START;
-        station(AllianceStationID.BLUE_1);
+        onBlue();
         for (int i = 0; i < 100 && drive.headingSource() != HeadingSource.CAMERAS; i++) {
             loops(1);
         }
@@ -617,12 +631,12 @@ class StartPositionTest {
             cover();
             teleop(false);
             loops(1);
-            assertEquals("NO TAG SEEN", startPosition.light().message());
+            assertEquals("NO TAG SEEN", said());
             cameras.get(0).covered = false;
             loops(1);
-            assertEquals("CHECKING HEADING", startPosition.light().message());
+            assertEquals("CHECKING HEADING", said());
             loops(60);
-            assertEquals("READY", startPosition.light().message());
+            assertEquals("READY", said());
             teleop(true);
             loops(1);
             assertTrue(!vision.recentPoses(0.1).isEmpty(), "while enabled it is known");
@@ -637,20 +651,19 @@ class StartPositionTest {
         DriverStationSim.setDsAttached(false);
         DriverStationBackend.refreshData();
         loops(2);
-        assertEquals("NO ALLIANCE", startPosition.light().message());
+        assertEquals("NO ALLIANCE", said());
         assertFalse(startPosition.alerts());
     }
 
     @Test
     void whatHasToBeFixedIsAnAlertToo() {
         chosen = null;
-        station(AllianceStationID.BLUE_1);
+        onBlue();
         loops(2);
         assertFalse(startPosition.alerts(), "without the field, no auto can be on purpose");
-        DriverStationSim.setFmsAttached(true);
-        DriverStationSim.notifyNewData();
+        field(true);
         loops(2);
-        assertEquals("NO AUTO CHOSEN", startPosition.light().message());
+        assertEquals("NO AUTO CHOSEN", said());
         assertTrue(startPosition.alerts());
         chosen = new PathPlannerAuto(Commands.idle(), BLUE_START);
         loops(2);
@@ -769,7 +782,7 @@ class StartPositionTest {
 
     private void assertFollows(Rule rule, String story) {
         assertEquals(rule.source, drive.headingSource(), story);
-        String said = rule.enabled ? "" : startPosition.light().message();
+        String said = rule.enabled ? "" : said();
         if (!said.startsWith("NOT AT THE")) { // which is said first
             assertEquals(rule.headingInDoubt(), said.equals("CHECK HEADING"), story);
         }
@@ -839,7 +852,7 @@ class StartPositionTest {
                 loops(2);
                 rule.settle();
                 assertFollows(rule, story);
-                ready += !rule.enabled && startPosition.light().message().equals("READY") ? 1 : 0;
+                ready += !rule.enabled && said().equals("READY") ? 1 : 0;
             }
         }
         assertTrue(ready > 1000, ready + " ready");
@@ -940,7 +953,7 @@ class StartPositionTest {
                 loops(85);
                 rule.settle();
                 assertFollows(rule, story.toString());
-                ready += !rule.enabled && startPosition.light().message().equals("READY") ? 1 : 0;
+                ready += !rule.enabled && said().equals("READY") ? 1 : 0;
                 seen.add(rule.source + (rule.enabled ? " enabled" : "") + (rule.wasEnabled ? " later" : ""));
             }
         }
