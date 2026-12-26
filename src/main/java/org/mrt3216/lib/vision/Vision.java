@@ -625,7 +625,8 @@ public class Vision implements Mechanism {
         List<Transform3d> samples = new ArrayList<>();
         CameraConfig camera = cameras.get(cameraIndex);
         String prefix = "Vision/TransformCheck/" + camera.name();
-        return run(co -> {
+        // No requirement: v3 refuses a command that needs a mechanism while the robot is disabled.
+        return Command.noRequirements(co -> {
                     samples.clear();
                     Timer timer = Timer.createStarted();
                     while (!timer.hasElapsed(2.0)) {

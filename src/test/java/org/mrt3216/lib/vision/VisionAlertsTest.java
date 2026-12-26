@@ -17,8 +17,8 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
 import org.mrt3216.lib.util.MatchSummary;
-import org.wpilib.command2.CommandScheduler;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
 import org.wpilib.hardware.hal.HAL;
@@ -136,7 +136,7 @@ class VisionAlertsTest {
         SimHooks.stepTiming(5.0);
         built.forEach(Vision::periodic);
         SimHooks.resumeTiming();
-        built.forEach(CommandScheduler.getInstance()::unregisterSubsystem);
+        TestScheduler.clear();
     }
 
     private Vision vision(int cameraCount) {
