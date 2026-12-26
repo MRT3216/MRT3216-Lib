@@ -1,0 +1,263 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.drive;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.ctre.phoenix6.BaseStatusSignal;
+import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.Slot0Configs;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.NeutralOut;
+import com.ctre.phoenix6.controls.VelocityVoltage;
+import com.ctre.phoenix6.hardware.CANcoder;
+import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants.ClosedLoopOutputType;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants.SteerFeedbackType;
+import com.ctre.phoenix6.unmanaged.Unmanaged;
+import java.lang.reflect.Field;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+
+/**
+ * A steer motor goes silent while it turns, on a real {@link ModuleIOTalonFX} and the motors Phoenix
+ * simulates. Its last speed stays frozen, and must not keep driving a wheel that was told to stop.
+ */
+class SilentSteerMotorTest {
+    private static final double WHEEL_RADIUS = 0.05;
+    private static final double DRIVE_RATIO = 6.746031746031747;
+    private static final double COUPLING = 3.5714285714285716;
+    private static final double STEER_RATIO = 12.8;
+    private static final double RATIO = ModuleIOTalonFX.couplingRatio(COUPLING, DRIVE_RATIO);
+    /** How fast the steering turns, module rotations per second. */
+    private static final double TURNING = 2.0;
+    /** How soon after the last message the stop must hold, seconds. */
+    private static final double STOP_LIMIT_SECS = 0.2;
+    private static final double CALL_TIMEOUT_SECS = 2.0;
+    private static final double RETRY_LIMIT_SECS = 10.0;
+    private static final int DRIVE_ID = 50;
+    private static final int STEER_ID = 51;
+    private static final int ENCODER_ID = 52;
+
+    private TalonFX drive; // the module's own handles
+    private TalonFX steer;
+    private CANcoder encoder;
+    private BaseStatusSignal turnVelocity;
+    private Module module;
+    private double angle;
+    private double lastStep;
+
+    @BeforeEach
+    void buildTheModule() throws Exception {
+        assertTrue(HAL.initialize());
+        CANBus bus = new CANBus("");
+        // The simulated bus starts with its first device, and only then answers the configuration
+        try (TalonFX first = new TalonFX(DRIVE_ID, bus);
+                TalonFX second = new TalonFX(STEER_ID, bus)) {
+            untilOk(() -> first.getVersion(false).waitForUpdate(0.25, false).getStatus());
+            untilOk(() -> second.getVersion(false).waitForUpdate(0.25, false).getStatus());
+        }
+
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.WheelRadius = WHEEL_RADIUS;
+        m.DriveMotorId = DRIVE_ID;
+        m.SteerMotorId = STEER_ID;
+        m.EncoderId = ENCODER_ID;
+        m.DriveMotorGearRatio = DRIVE_RATIO;
+        m.CouplingGearRatio = COUPLING;
+        m.SteerMotorGearRatio = STEER_RATIO;
+        m.SlipCurrent = 60.0;
+        m.FeedbackSource = SteerFeedbackType.FusedCANcoder;
+        m.DriveMotorClosedLoopOutput = ClosedLoopOutputType.Voltage;
+        m.SteerMotorClosedLoopOutput = ClosedLoopOutputType.Voltage;
+        m.SteerMotorGains = new Slot0Configs().withKP(60.0);
+        m.DriveMotorGains = new Slot0Configs().withKV(0.12 * DRIVE_RATIO);
+        m.DriveMotorInitialConfigs = new TalonFXConfiguration();
+        m.SteerMotorInitialConfigs = new TalonFXConfiguration();
+        m.EncoderInitialConfigs = new CANcoderConfiguration();
+        ModuleIOTalonFX io =
+                new ModuleIOTalonFX(
+                        new SwerveConfig(
+                                bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null),
+                        m);
+        drive = part(io, "driveTalon");
+        steer = part(io, "turnTalon");
+        encoder = part(io, "cancoder");
+        turnVelocity = part(io, "turnVelocity");
+        module = new Module(io, 0, m);
+        angle = 0.0;
+        lastStep = System.nanoTime() / 1e9;
+    }
+
+    /** Stops and closes the motors: Phoenix keeps sending the last command of one left open. */
+    @AfterEach
+    void closeTheModule() {
+        drive.setControl(new NeutralOut().withUpdateFreqHz(0));
+        steer.setControl(new NeutralOut().withUpdateFreqHz(0));
+        drive.close();
+        steer.close();
+        encoder.close();
+    }
+
+    @Test
+    void aStoppedWheelStaysStoppedWhenItsSteerMotorGoesSilentWhileTurning() throws Exception {
+        turnUntilReported(TURNING);
+        loop(0.0, TURNING);
+        assertEquals(TURNING * RATIO, commanded(), 0.05, "test setup: the steering is made up for");
+
+        setSteerRate(0.0);
+        // Changing the rates takes time, and the last message can come at any point in it
+        double silentSince = lastMessageTime();
+        while (now() < silentSince + STOP_LIMIT_SECS) {
+            loop(0.0, 0.0);
+        }
+        long loops = 0;
+        while (now() < silentSince + 1.5) { // well past the time Phoenix calls the frozen value OK
+            loop(0.0, 0.0);
+            assertEquals(TURNING, turnVelocity.getValueAsDouble(), 0.05, "test setup: it is frozen");
+            assertEquals(0.0, commanded(), 1e-9, now() - silentSince + " s after the last message");
+            loops++;
+        }
+        assertTrue(loops > 10, "test setup: " + loops + " loops");
+
+        loop(1.0, 0.0);
+        assertEquals(wheelTurns(module.getAngle().getCos()), Math.abs(commanded()), 1e-6, "only what was asked");
+
+        setSteerRate(100.0);
+        turnUntilReported(-TURNING);
+        loop(0.0, -TURNING);
+        assertEquals(-TURNING * RATIO, commanded(), 0.05, "it is made up for again once it is heard");
+    }
+
+    /**
+     * While the steer motor is heard the command is what it always was, readings that come late
+     * included: with one message every 50 ms, most loops use one that is a loop or two old.
+     */
+    @Test
+    void normalDrivingAndLateReadingsAreCommandedAsBefore() throws Exception {
+        int late = 0;
+        for (double rateHz : new double[] {100.0, 20.0}) {
+            setSteerRate(rateHz);
+            turnUntilReported(TURNING);
+            int checked = 0;
+            for (int i = 0; i < 100; i++) {
+                double speed = Math.sin(i / 10.0) * 3.0;
+                double wheel = loop(speed, TURNING * Math.cos(i / 15.0));
+                double age = turnVelocity.getTimestamp().getLatency(); // after, so at least the age it had
+                if (age < ModuleIOTalonFX.MAX_TURN_VELOCITY_AGE_SECS) { // a stalled test machine
+                    assertEquals(wheel + turnVelocity.getValueAsDouble() * RATIO, commanded(), 1e-9);
+                    checked++;
+                    late += age > 0.03 ? 1 : 0;
+                }
+            }
+            assertTrue(checked > 50, "test setup: " + checked + " loops at " + rateHz + " Hz");
+        }
+        assertTrue(late > 10, "test setup: only " + late + " late readings");
+    }
+
+    @Test
+    void theSteerSpeedCountsOnlyWhileItIsFresh() {
+        assertEquals(2.0, ModuleIOTalonFX.freshTurnVelocity(2.0, true, 0.0));
+        assertEquals(-2.0, ModuleIOTalonFX.freshTurnVelocity(-2.0, true, 0.045), "two messages missed");
+        assertEquals(2.0, ModuleIOTalonFX.freshTurnVelocity(2.0, true, 0.099));
+        assertEquals(0.0, ModuleIOTalonFX.freshTurnVelocity(2.0, true, 0.1));
+        assertEquals(0.0, ModuleIOTalonFX.freshTurnVelocity(2.0, false, 0.0));
+        assertEquals(0.0, ModuleIOTalonFX.freshTurnVelocity(2.0, true, Double.NaN));
+    }
+
+    /** One robot loop. Returns the wheel speed asked of the module, rotations per second. */
+    private double loop(double metersPerSec, double turning) throws InterruptedException {
+        for (int i = 0; i < 4; i++) {
+            Unmanaged.feedEnable(1000);
+            moveSteering(turning);
+            Thread.sleep(5);
+        }
+        module.periodic();
+        SwerveModuleVelocity sent =
+                module.runSetpoint(new SwerveModuleVelocity(metersPerSec, Rotation2d.ZERO));
+        return wheelTurns(sent.velocity);
+    }
+
+    private static double wheelTurns(double metersPerSec) {
+        return metersPerSec / WHEEL_RADIUS / (2.0 * Math.PI);
+    }
+
+    /** What the drive motor is told to do, wheel rotations per second. */
+    private double commanded() {
+        return ((VelocityVoltage) drive.getAppliedControl()).Velocity;
+    }
+
+    /** The steering turns at this speed, whatever its motor is told. */
+    private void moveSteering(double rotPerSec) {
+        double now = now();
+        angle += rotPerSec * (now - lastStep);
+        lastStep = now;
+        steer.getSimState().setSupplyVoltage(12.0);
+        steer.getSimState().setRawRotorPosition(angle * STEER_RATIO);
+        steer.getSimState().setRotorVelocity(rotPerSec * STEER_RATIO);
+        encoder.getSimState().setSupplyVoltage(12.0);
+        encoder.getSimState().setRawPosition(angle);
+        encoder.getSimState().setVelocity(rotPerSec);
+    }
+
+    private void turnUntilReported(double rotPerSec) throws InterruptedException {
+        double end = now() + RETRY_LIMIT_SECS;
+        do {
+            assertTrue(now() < end, "the steer motor still reports " + turnVelocity);
+            loop(0.0, rotPerSec);
+        } while (Math.abs(turnVelocity.getValueAsDouble() - rotPerSec) > 0.02);
+    }
+
+    /** All of these come in one message, as often as any of them asks for. 0 stops it. */
+    private void setSteerRate(double rateHz) {
+        BaseStatusSignal[] signals = {
+            steer.getPosition(false),
+            steer.getVelocity(false),
+            steer.getMotorVoltage(false),
+            steer.getStatorCurrent(false),
+            steer.getSupplyCurrent(false),
+            steer.getDeviceTemp(false),
+            steer.getFaultField(false),
+        };
+        for (BaseStatusSignal signal : signals) {
+            untilOk(() -> signal.setUpdateFrequency(rateHz, CALL_TIMEOUT_SECS));
+        }
+    }
+
+    private double lastMessageTime() {
+        BaseStatusSignal.refreshAll(turnVelocity);
+        return now() - turnVelocity.getTimestamp().getLatency();
+    }
+
+    /** The simulated bus can refuse or lose a message, as a real one can. */
+    private static void untilOk(Supplier<StatusCode> call) {
+        double end = now() + RETRY_LIMIT_SECS;
+        StatusCode status;
+        do {
+            status = call.get();
+        } while (!status.isOK() && now() < end);
+        assertTrue(status.isOK(), "the simulated motor did not answer: " + status);
+    }
+
+    private static double now() {
+        return System.nanoTime() / 1e9;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T part(ModuleIOTalonFX io, String name) throws ReflectiveOperationException {
+        Field field = ModuleIOTalonFX.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return (T) field.get(io);
+    }
+}

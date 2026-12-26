@@ -100,6 +100,9 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** Update rate of the supply current, temperature and fault signals. */
     private static final double HEALTH_SIGNAL_HZ = 10.0;
 
+    /** Oldest steer speed the drive command may use: five messages at 50 Hz. */
+    static final double MAX_TURN_VELOCITY_AGE_SECS = 0.1;
+
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
@@ -398,6 +401,15 @@ public class ModuleIOTalonFX implements ModuleIO {
         return wheelRotPerSec + turnRotPerSec * couplingRatio;
     }
 
+    /**
+     * The steer speed to make up for, or 0 when the last reading failed or is old. A silent steer
+     * motor's speed stays frozen, and would keep driving a wheel that was told to stop. The status
+     * alone is not enough: Phoenix keeps it OK for some tenths of a second after the last message.
+     */
+    static double freshTurnVelocity(double turnRotPerSec, boolean statusOk, double ageSecs) {
+        return statusOk && ageSecs < MAX_TURN_VELOCITY_AGE_SECS ? turnRotPerSec : 0.0;
+    }
+
     @Override
     public void setDriveOpenLoop(double output) {
         driveTalon.setControl(
@@ -422,7 +434,10 @@ public class ModuleIOTalonFX implements ModuleIO {
         double velocityRotPerSec =
                 coupledDriveSetpoint(
                         Units.radiansToRotations(velocityRadPerSec),
-                        turnVelocity.getValueAsDouble(),
+                        freshTurnVelocity(
+                                turnVelocity.getValueAsDouble(),
+                                turnVelocity.getStatus().isOK(),
+                                turnVelocity.getTimestamp().getLatency()),
                         couplingRatio);
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {
