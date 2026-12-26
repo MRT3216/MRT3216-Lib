@@ -241,6 +241,7 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnPositionQueue = odometryThread.registerSignal(odometryTurnPosition);
         odometryValidQueue =
                 odometryThread.makeArrivingQueue(odometryDrivePosition, odometryTurnPosition);
+        // As long as the one above: SwerveDrive starts the thread only when every module is built
         odometryLateQueue = odometryThread.makeLateQueue(odometryDrivePosition, odometryTurnPosition);
         turnVelocity = turnTalon.getVelocity();
         turnAppliedVolts = turnTalon.getMotorVoltage();

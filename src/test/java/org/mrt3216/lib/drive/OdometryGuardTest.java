@@ -440,6 +440,35 @@ class OdometryGuardTest {
         assertEquals(2.0 * (0.1 - SAMPLE_SECS), drive.getPose().getX(), 1e-3);
     }
 
+    /** The same driving straight, forward and with every wheel running backwards. */
+    @Test
+    void aShortPauseWhileDrivingStraightLosesNoDistance() {
+        start();
+        double driven = 0.0;
+        for (int round = 0; round < 4; round++) {
+            boolean backwards = round % 2 == 1;
+            roll(0.0, 0.1);
+            for (FakeModuleIO module : io) {
+                module.turnRad = backwards ? Math.PI : 0.0;
+            }
+            roll(0.0, 0.1);
+            roll(backwards ? -2.0 : 2.0, 0.1);
+            for (FakeModuleIO module : io) {
+                module.answering = false;
+                module.late = true;
+            }
+            roll(backwards ? -2.0 : 2.0, 0.04);
+            assertEquals(driven + 0.2, drive.getPose().getX(), 1e-6, "nothing moves in the pause");
+            for (FakeModuleIO module : io) {
+                module.answering = true;
+            }
+            roll(backwards ? -2.0 : 2.0, 0.1);
+            driven += 2.0 * 0.24;
+            assertEquals(driven, drive.getPose().getX(), 1e-6);
+            assertEquals(0.0, drive.getPose().getY(), 1e-6);
+        }
+    }
+
     // --- The guard alone ----------------------------------------------------------------------
 
     private static SwerveModulePosition[] positions(double meters) {
@@ -618,6 +647,8 @@ class OdometryGuardTest {
         double turnedByWheels = 0.0;
 
         double sampleSecs = SAMPLE_SECS;
+        /** A module that dies restarts, and then counts from somewhere else: too near to look like a jump. */
+        final double[] restartedBy = new double[4];
 
         Rolling() {
             this(0b0110);
@@ -636,11 +667,13 @@ class OdometryGuardTest {
             for (int i = 0; i < 4; i++) {
                 char state = modules.charAt(i);
                 answering[i] = state == 'g' || state == 'n';
+                restartedBy[i] += state == 'd' ? 0.01 : 0.0;
                 late[i] = state == 'l';
                 // What a module that does not answer reports must not matter: here nonsense
                 raw[i] =
                         state == 'g'
-                                ? at(i, time)
+                                ? new SwerveModulePosition(
+                                        at(i, time).distance + restartedBy[i], at(i, time).angle)
                                 : new SwerveModulePosition(state == 'n' ? Double.NaN : 77.0, Rotation2d.ZERO);
             }
             SwerveModulePosition[] before = guard.positions();
@@ -867,6 +900,36 @@ class OdometryGuardTest {
             robot.sample("llll");
             robot.sample("gggg");
             assertEquals(SAMPLE_SECS, robot.missingSecs(), 1e-9, "a new pause starts from nothing");
+        }
+    }
+
+    /** One that died in a pause may have restarted: its old reading says nothing about the new one. */
+    @Test
+    void aModuleThatDiesInAPauseStartsAnew() {
+        for (int module = 0; module < 4; module++) {
+            for (boolean notANumber : new boolean[] {false, true}) {
+                for (int lateAgain = 0; lateAgain < 3; lateAgain++) {
+                    OdometryGuard guard = pausedAt(0.5, 1);
+                    boolean[] answering = new boolean[4];
+                    boolean[] late = {true, true, true, true};
+                    late[module] = false;
+                    answering[module] = notANumber;
+                    SwerveModulePosition[] raw = positions(0.5);
+                    raw[module] = new SwerveModulePosition(Double.NaN, Rotation2d.ZERO);
+                    guard.update(1.008, answering, late, raw);
+                    for (int i = 0; i < lateAgain; i++) {
+                        guard.update(1.012 + i * SAMPLE_SECS, new boolean[4], ALL, positions(0.5));
+                    }
+                    raw = positions(0.5); // the robot stood still
+                    raw[module] = new SwerveModulePosition(0.51, Rotation2d.ZERO);
+                    guard.update(1.030, ALL, NEVER_LATE, raw);
+                    assertEquals(Reject.NEW_BASELINE, guard.reject(module));
+                    assertFalse(guard.isHolding());
+                    for (SwerveModulePosition position : guard.positions()) {
+                        assertEquals(0.0, position.distance, 1e-9);
+                    }
+                }
+            }
         }
     }
 

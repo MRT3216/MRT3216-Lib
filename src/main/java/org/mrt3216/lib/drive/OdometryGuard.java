@@ -173,6 +173,10 @@ final class OdometryGuard {
         }
         BeforePause resumed = null;
         if (beforePause != null) {
+            for (int i = 0; i < modules.length; i++) {
+                // A module that was neither may have restarted: its old reading is of no use any more
+                beforePause.hasBaseline[i] &= good[i] || late[i];
+            }
             int back = countBoth(beforePause.hasBaseline, good);
             int mayComeBack = countBoth(beforePause.hasBaseline, late);
             if (back >= MIN_MODULES) {
