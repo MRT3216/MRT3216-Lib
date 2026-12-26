@@ -42,7 +42,8 @@ public final class AutoSetup {
      * middle of a path, the path controller chases the error much faster than the path was planned.
      *
      * @param maxPathSpeedMps the fastest any PathPlanner command may drive, pathfinding included; choose
-     *     it a little above the fastest planned path, such as 2.5 for paths planned at 2.0 m/s
+     *     it a little above the fastest speed of any planned path or pathfinding command, such as 2.5 for
+     *     2.0 m/s, because a command planned faster than the limit falls behind its plan
      */
     public static void configurePathPlanner(SwerveDrive drive, double maxPathSpeedMps) {
         if (!(maxPathSpeedMps > 0.0)) { // also refuses NaN
