@@ -21,9 +21,13 @@ import org.wpilib.simulation.AlertSim;
 import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.MatchSummary;
+import org.mrt3216.lib.vision.HeadingSource;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.driverstation.internal.DriverStationBackend;
+import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 
@@ -181,13 +185,54 @@ class SwerveDrivePeriodicTest {
         for (boolean driver : new boolean[] {true, false}) {
             HeadingSetInputs logged = new HeadingSetInputs();
             logged.byDriver = driver;
+            logged.byAuto = !driver;
             LogTable table = new LogTable(0);
             logged.toLog(table);
             HeadingSetInputs replayed = new HeadingSetInputs();
             replayed.byDriver = !driver;
+            replayed.byAuto = driver;
             replayed.fromLog(table);
             assertEquals(driver, replayed.byDriver);
+            assertEquals(!driver, replayed.byAuto);
         }
+    }
+
+    @Test
+    void whereTheHeadingComesFromFollowsWhoSetIt() {
+        DriverStationSim.setDsAttached(false);
+        DriverStationBackend.refreshData();
+        drive.setPose(Pose2d.ZERO);
+        assertEquals(HeadingSource.GUESS, drive.headingSource(), "the robot code's own start");
+        drive.setPoseForAuto(Pose2d.ZERO);
+        assertEquals(HeadingSource.GUESS, drive.headingSource(), "no auto runs yet");
+        DriverStationSim.setRobotMode(RobotMode.AUTONOMOUS);
+        DriverStationSim.setEnabled(true);
+        DriverStationSim.notifyNewData();
+        int pressed = drive.headingSetByDriverCount();
+        drive.setPoseForAuto(Pose2d.ZERO);
+        assertEquals(HeadingSource.AUTO, drive.headingSource());
+        assertEquals(pressed, drive.headingSetByDriverCount(), "an auto is not the driver");
+        drive.setPose(Pose2d.ZERO);
+        assertEquals(HeadingSource.DRIVER, drive.headingSource(), "the button, during auto");
+        assertEquals(pressed + 1, drive.headingSetByDriverCount());
+        assertFalse(drive.guessPose(new Pose2d(1.0, 1.0, Rotation2d.ZERO)));
+        assertEquals(Pose2d.ZERO, drive.getPose());
+        DriverStationSim.setEnabled(false);
+        DriverStationSim.notifyNewData();
+        drive.setPose(Pose2d.ZERO);
+        assertEquals(HeadingSource.DRIVER, drive.headingSource());
+        drive.turnHeading(Rotation2d.fromDegrees(5.0));
+        assertEquals(HeadingSource.CAMERAS, drive.headingSource());
+        drive.doubtHeading();
+        int byDriver = drive.headingSetByDriverCount();
+        int sets = drive.headingSetCount();
+        assertTrue(drive.guessPose(new Pose2d(1.0, 1.0, Rotation2d.ZERO)));
+        assertEquals(new Pose2d(1.0, 1.0, Rotation2d.ZERO), drive.getPose());
+        assertEquals(HeadingSource.GUESS, drive.headingSource());
+        assertEquals(byDriver, drive.headingSetByDriverCount(), "a guess is not the driver's");
+        assertEquals(sets + 1, drive.headingSetCount(), "what the cameras saw before is about another heading");
+        DriverStationSim.resetData();
+        DriverStationSim.notifyNewData();
     }
 
     @Test

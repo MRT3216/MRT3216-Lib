@@ -25,8 +25,9 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 
 ## Vision rules in short
 
-- The gyro owns heading: vision never changes it (heading std dev is infinite). The one exception, off
-  unless the robot asks for it, is `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match.
+- The gyro owns heading: vision never changes it (heading std dev is infinite). The two exceptions, off
+  unless the robot asks for them, are `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match, and
+  `Vision.correctHeadingWhileDisabled()`: while the robot is disabled and stands still, see below.
 - Multi-tag poses are trusted by `k * d^2 / n`; single-tag poses pick whichever of the two
   possible solutions matches the gyro, and are rejected if neither does.
 - Every rejected pose is logged with its reason (`Vision/Camera<i>/RejectReasons`), so a camera
@@ -34,6 +35,57 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 - A camera with `logOnly` set is processed and logged but never fused. Testy's Limelight starts
   this way so it can be compared with PhotonVision against the same ground truth.
 - Every `k` and limit is a tunable number under `/Tuning/Vision` (with tuning mode on).
+
+### Where the robot stands before a match (`StartPosition`)
+
+With `vision.correctHeadingWhileDisabled()` and a `StartPosition` whose `periodic()` runs every loop, the robot may
+be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
+
+- `GUESS`: the start of the chosen auto or, without one, facing away from our drivers. Made again when the auto or
+  the alliance changes, until the robot is first enabled.
+- `CAMERAS`: at least half a second of steady views of two or more tags, from one camera and with no other camera
+  against it. Once the robot was enabled they replace only a guess, as a camera can be knocked in a match. After a
+  restart of the code while the robot is enabled, this waits for the next disable. To correct the heading before that,
+  the robot also has to call `correctHeadingAfterRestart()`, which then works only while enabled. The cameras set the
+  heading once after such a restart, by one of the two.
+- `DRIVER`: the heading button (`drive.setPose`), also when it is pressed during auto. The cameras can't turn it. Once they agree with it, it is `DRIVER_CONFIRMED`: the light
+  can be green then, but they still can't turn it. If the robot is turned afterwards without the gyro noticing, the
+  light says `CHECK HEADING`: press the button again.
+- `AUTO`: an auto set the pose to its start. PathPlanner's autos do; an auto of your own calls `drive.setPoseForAuto`.
+
+`GUESS`, `DRIVER` and `AUTO` are meant for one alliance. If ours turns out to be the other one, such a heading no
+longer counts and becomes a new guess, but only until the robot is first enabled. After that no start is assumed until
+the code restarts: the heading stays and the light is red. In a match the robot is not at its start any more, also not
+after a restart of the code while enabled, and a Driver Station that restarts can say the wrong alliance for a while.
+
+So restart the code before each match, as a battery swap does. Without a restart, the heading of the last match stays
+and the cameras don't turn it. Then place the robot facing away from our drivers, press the heading button, and turn
+it to its start.
+
+If the code restarts while the robot is disabled in the middle of a match, that looks like before a match: the robot
+is taken to be at its auto's start. The cameras can correct the heading only while it is still disabled. In teleop the
+driver has to press the heading button.
+
+`Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there:
+
+- Green, `READY`: the cameras saw the robot in the last 2 seconds, while disabled and since the last enable, each camera
+  whose picture is used, within 1 m and 5 degrees of its start, and by its wheels and gyro it is still there. Turned
+  with the cameras covered and without the gyro noticing, it can stay green for up to 2 seconds. No view since then is
+  more than 4 degrees from our heading; after one that is, of any camera, it takes a second of good ones to be green
+  again. If our heading was set or corrected after it, or the gyro noticed a turn, half a second is enough. One camera
+  that is steadily wrong is believed. A second one that sees two tags less than about twice a second can say so too
+  late: green comes first then.
+- Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet (`CHECKING HEADING`, for
+  half a second after our heading was set, and for up to 1.5 seconds after a turn that the gyro missed), or the auto is
+  no PathPlanner auto with a start (`START NOT KNOWN`).
+- Red, `TURN TO START`: turned more than 5 degrees from its start. An auto that sets the pose to its start keeps
+  that whole angle, and so does teleop. Turn the robot.
+- Red, `CHECK HEADING`: the cameras see another heading than ours and may not change it, or ours was set for the other
+  alliance. Place the robot facing away from our drivers and press the heading button. If that does not help, a
+  camera's mount is off.
+- Also red: no alliance, no auto chosen on a field, too far from the start, or at the other end of the field.
+
+Nothing of this changes what an auto does.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

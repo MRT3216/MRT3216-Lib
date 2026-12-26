@@ -40,7 +40,12 @@ class RestartOrdersTest {
     /** When the heading is corrected, in the words of the class comments. */
     static final class Rule {
         private final List<Loop> loops = new ArrayList<>();
+        private final boolean onlyWhileEnabled;
         private boolean corrected = false;
+
+        Rule(boolean onlyWhileEnabled) {
+            this.onlyWhileEnabled = onlyWhileEnabled;
+        }
 
         /** Whether the heading is corrected in this loop. */
         boolean next(Loop loop) {
@@ -66,7 +71,7 @@ class RestartOrdersTest {
             }
             double fresh = first.now();
             for (Loop loop : loops) {
-                if (loop.setBy() != SetBy.NOBODY || loop.blocked()) {
+                if (loop.setBy() != SetBy.NOBODY || loop.blocked() || (onlyWhileEnabled && !loop.enabled())) {
                     fresh = Math.max(fresh, loop.now());
                 }
             }
@@ -121,6 +126,11 @@ class RestartOrdersTest {
      */
     @Test
     void everyOrderOfViewsAndEvents() {
+        everyOrder(true);
+        everyOrder(false);
+    }
+
+    private static void everyOrder(boolean onlyWhileEnabled) {
         Phase[] phases = Phase.values();
         int orders = (int) Math.pow(phases.length, 4);
         Map<Phase, Integer> correctedIn = new EnumMap<>(Phase.class);
@@ -130,7 +140,7 @@ class RestartOrdersTest {
             boolean enabled = start / 4 % 2 == 1;
             SetBy setBy = SetBy.values()[start / 8];
             for (int order = 0; order < orders; order++) {
-                Player player = new Player(field, enabled);
+                Player player = new Player(field, enabled, onlyWhileEnabled);
                 if (stationLater) {
                     // Enough views for a correction, all on their way until the first contact.
                     player.loop(false, setBy, false, true);
@@ -149,9 +159,10 @@ class RestartOrdersTest {
                 }
             }
         }
-        // Views alone, or views that go on in these phases, are enough; without views it never is.
+        // Views alone, or views that go on in these phases, are enough; without views never.
         assertTrue(correctedIn.get(Phase.VIEWS) > 1000, correctedIn.toString());
-        assertTrue(correctedIn.get(Phase.DISABLED) > 1000, correctedIn.toString());
+        assertTrue(correctedIn.get(Phase.CLOCK_AHEAD) > 1000, correctedIn.toString());
+        assertEquals(onlyWhileEnabled, correctedIn.get(Phase.DISABLED) == null, correctedIn.toString());
         assertEquals(null, correctedIn.get(Phase.BLOCKED), correctedIn.toString());
     }
 
@@ -160,7 +171,8 @@ class RestartOrdersTest {
         private static final double OFF_RAD = 0.7;
 
         private final RestartHeading restart = new RestartHeading();
-        private final Rule rule = new Rule();
+        private final Rule rule;
+        private final boolean onlyWhileEnabled;
         private final List<Double> onTheirWay = new ArrayList<>();
         private final boolean field;
         private boolean enabled;
@@ -168,7 +180,9 @@ class RestartOrdersTest {
         /** When a picture says it was taken, against the loop in which it arrives. */
         private double stampSecs = -0.01;
 
-        Player(boolean field, boolean enabled) {
+        Player(boolean field, boolean enabled, boolean onlyWhileEnabled) {
+            this.onlyWhileEnabled = onlyWhileEnabled;
+            rule = new Rule(onlyWhileEnabled);
             this.field = field;
             this.enabled = enabled;
         }
@@ -226,7 +240,7 @@ class RestartOrdersTest {
                             setBy,
                             blocked,
                             pictures.stream().mapToDouble(Double::doubleValue).toArray());
-            restart.update(now, loop.station(), loop.field(), loop.enabled());
+            restart.update(now, loop.station(), loop.field(), loop.enabled(), onlyWhileEnabled);
             if (setBy == SetBy.DRIVER) {
                 restart.driverSetHeading();
             }
@@ -238,7 +252,7 @@ class RestartOrdersTest {
             }
             OptionalDouble correction = restart.correction();
             if (correction.isPresent()) {
-                restart.corrected();
+                restart.camerasSetHeading();
             }
             if (rule.next(loop) != correction.isPresent()) {
                 throw new AssertionError(

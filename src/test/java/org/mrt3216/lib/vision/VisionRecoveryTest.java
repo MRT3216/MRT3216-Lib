@@ -13,6 +13,7 @@ import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
@@ -170,6 +171,16 @@ class VisionRecoveryTest {
         public boolean turnHeading(Rotation2d by) {
             headingTurns++;
             return drive.turnHeading(by);
+        }
+
+        @Override
+        public void confirmHeading() {
+            drive.confirmHeading();
+        }
+
+        @Override
+        public HeadingSource headingSource() {
+            return drive.headingSource();
         }
 
         @Override
@@ -595,7 +606,7 @@ class VisionRecoveryTest {
         restarted("restart-auto", 40.0);
         vision.correctHeadingAfterRestart();
         ticks(20, 0.0);
-        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
+        drive.setPoseForAuto(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(25.0)));
         ticks(20, 0.0);
         assertEquals(0, headingTurns, "only 0.4 s since");
         ticks(15, 0.0);
@@ -616,6 +627,9 @@ class VisionRecoveryTest {
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         VisionConsumer.HeadingControl control = consumer.headingControl().orElseThrow();
         assertFalse(control.turnHeading(Rotation2d.fromDegrees(10.0)), "nor when it is just asked");
+        HeadingSource source = drive.headingSource();
+        control.confirmHeading();
+        assertEquals(source, drive.headingSource(), "nor may it confirm the heading");
         assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9);
         gateBlocked = false;
         mayTurn = false;
@@ -628,6 +642,61 @@ class VisionRecoveryTest {
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
         ticks(60, 0.0);
         assertEquals(1, headingTurns);
+    }
+
+    /** The correction while disabled is another one: it does not allow the one after a restart. */
+    @Test
+    void aRobotThatOnlyWantsItWhileDisabledIsNotTurnedAfterARestart() {
+        noStation();
+        restarted("disabled-only", 90.0);
+        vision.correctHeadingWhileDisabled();
+        driverStation(true, true, false);
+        ticks(60, 0.0);
+        assertEquals(0, headingTurns);
+        driverStation(true, false, false);
+        ticks(60, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
+    }
+
+    /** With only the correction after a restart, a long disable in which the cameras come up is no loss. */
+    @Test
+    void aloneTheRestartIsMadeUpForWhileDisabledToo() {
+        driverStation(true, true, false);
+        restarted("alone-disabled", 90.0);
+        vision.correctHeadingAfterRestart();
+        cameras.get(0).dark = true;
+        ticks(5, 0.0);
+        driverStation(true, false, false);
+        ticks(20, 0.0);
+        cameras.get(0).dark = false;
+        ticks(60, 0.0);
+        assertEquals(1, headingTurns);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
+    }
+
+    /** Five moments from each of two cameras: together ten, but neither says it by itself. */
+    @Test
+    void whileDisabledTheRestartDoesNotAddTheCamerasUp() {
+        driverStation(true, true, false);
+        cameras.clear();
+        addCameras("add-a", "add-b");
+        facing(90.0);
+        truths.clear();
+        vision.correctHeadingAfterRestart();
+        vision.correctHeadingWhileDisabled();
+        drive.doubtHeading();
+        cameras.forEach(camera -> camera.dark = true);
+        ticks(5, 0.0);
+        for (boolean enabled : new boolean[] {false, true}) {
+            driverStation(true, enabled, false);
+            for (int i = 0; i < 60; i++) {
+                cameras.get(0).dark = i % 10 != 0;
+                cameras.get(1).dark = i % 10 != 5;
+                ticks(1, 0.0);
+            }
+            assertEquals(enabled ? 1 : 0, headingTurns, enabled ? "enabled" : "disabled");
+        }
     }
 
     /** A wrapper from before the correction, or one that forgets it: say so at boot, not in a match. */
@@ -687,7 +756,7 @@ class VisionRecoveryTest {
             vision.correctHeadingAfterRestart();
             double truth = random.nextInt(360) - 179.5;
             facing(truth);
-            RestartOrdersTest.Rule rule = new RestartOrdersTest.Rule();
+            RestartOrdersTest.Rule rule = new RestartOrdersTest.Rule(false);
             double expected = 0.0;
             boolean station = false;
             boolean field = random.nextInt(8) > 0;
@@ -715,10 +784,11 @@ class VisionRecoveryTest {
                 // Some of it happens before vision in this loop, some after it in the loop before.
                 if (random.nextInt(90) == 0) {
                     expected = random.nextInt(360) - 179.5;
-                    drive.setPose(
-                            new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected)));
+                    Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(expected));
+                    boolean forAuto = random.nextBoolean();
+                    setPose(pose, forAuto);
                     setBy =
-                            station && !(enabled && auto) || setBy == RestartOrdersTest.SetBy.DRIVER
+                            station && !forAuto || setBy == RestartOrdersTest.SetBy.DRIVER
                                     ? RestartOrdersTest.SetBy.DRIVER
                                     : RestartOrdersTest.SetBy.CODE;
                 }
@@ -755,6 +825,174 @@ class VisionRecoveryTest {
             }
         }
         assertTrue(corrected > 30 && corrected < 120, corrected + " corrected");
+    }
+
+    /** By an auto, or by the button, whatever mode the robot is in. */
+    private void setPose(Pose2d pose, boolean forAuto) {
+        if (forAuto) {
+            drive.setPoseForAuto(pose);
+        } else {
+            drive.setPose(pose);
+        }
+    }
+
+    /** A picture that arrived: when it was taken, and which way the robot faced then. */
+    private record Picture(double taken, double facingDeg) {}
+
+    /**
+     * With both corrections, the rule for the heading, written a second time as a look back: what counts are
+     * the pictures since the last thing that spoiled them.
+     */
+    private static final class BothRule {
+        final List<Picture> pictures = new ArrayList<>();
+        HeadingSource source = HeadingSource.GUESS;
+        double headingDeg = 0.0;
+        double freshEnabled = Double.NEGATIVE_INFINITY;
+        double freshDisabled = Double.NEGATIVE_INFINITY;
+        double contact = Double.NaN;
+        /** The restart in a match was not made up for yet. */
+        boolean owed = false;
+        boolean wasEnabled = false;
+        final List<String> did = new ArrayList<>();
+
+        void next(double now, boolean station, boolean field, boolean enabled, boolean set, boolean blocked) {
+            wasEnabled |= enabled;
+            if (station && Double.isNaN(contact)) {
+                contact = now;
+                owed = field && enabled;
+                freshEnabled = now;
+            }
+            owed &= now - contact <= 30.0 && !(set && source == HeadingSource.DRIVER);
+            if (set || blocked) {
+                freshEnabled = now;
+                freshDisabled = now;
+            }
+            if (enabled) {
+                freshDisabled = now;
+            } else {
+                freshEnabled = now;
+            }
+            Double seen = seenFacing(now, enabled ? freshEnabled : freshDisabled);
+            if (seen == null) {
+                return;
+            }
+            boolean right = Math.abs(Math.IEEEremainder(seen - headingDeg, 360.0)) <= 2.0;
+            boolean may =
+                    enabled
+                            ? owed && !source.isSeen()
+                            : source == HeadingSource.GUESS
+                                    || right
+                                    || (!source.isDrivers() && !wasEnabled);
+            if (may) {
+                did.add(enabled ? "enabled" : right ? "confirmed" : "disabled");
+                boolean turned = enabled || !right;
+                headingDeg = turned ? seen : headingDeg;
+                boolean drivers = source == HeadingSource.DRIVER || source == HeadingSource.DRIVER_CONFIRMED;
+                source = drivers ? HeadingSource.DRIVER_CONFIRMED : HeadingSource.CAMERAS;
+                owed = false;
+                freshEnabled = turned ? now : freshEnabled;
+                freshDisabled = turned ? now : freshDisabled;
+            }
+        }
+
+        /** Which way steady pictures say the robot faces, or null. */
+        private Double seenFacing(double now, double fresh) {
+            List<Picture> count =
+                    pictures.stream()
+                            .filter(picture -> picture.taken() > fresh && now - picture.taken() <= 1.0)
+                            .sorted(Comparator.comparingDouble(Picture::taken))
+                            .toList();
+            int moments = 0;
+            double last = Double.NEGATIVE_INFINITY;
+            for (Picture picture : count) {
+                if (picture.facingDeg() != count.get(0).facingDeg()) {
+                    return null;
+                }
+                if (picture.taken() - last >= 0.015) {
+                    moments++;
+                    last = picture.taken();
+                }
+            }
+            return moments >= 10 && last - count.get(0).taken() >= 0.5 ? count.get(0).facingDeg() : null;
+        }
+    }
+
+    /** Restart, disable, enable, auto, the driver's button, covered tags and a turned robot, in any order. */
+    @Test
+    void aWholeRobotWithBothCorrectionsFollowsTheRule() {
+        Random random = new Random(3216);
+        consumer = TagMap.gate(new Watcher(), () -> gateBlocked);
+        List<String> did = new ArrayList<>();
+        for (int start = 0; start < 200; start++) {
+            if (vision != null) {
+                CommandScheduler.getInstance().unregisterSubsystem(vision);
+            }
+            noStation();
+            cameras.clear();
+            truths.clear();
+            gateBlocked = false;
+            addCameras("both-any-" + start);
+            drive.doubtHeading();
+            vision.correctHeadingAfterRestart();
+            vision.correctHeadingWhileDisabled();
+            BothRule rule = new BothRule();
+            double truth = 10.0 * random.nextInt(36);
+            facing(truth);
+            int contact = random.nextInt(3) == 0 ? 45 : random.nextInt(5);
+            boolean field = random.nextInt(8) > 0;
+            boolean enabled = random.nextInt(4) > 0;
+            boolean auto = random.nextBoolean();
+            CameraIO camera = cameras.get(0);
+            for (int loop = 0; loop < 220; loop++) {
+                boolean station = loop >= contact;
+                if (loop > contact + 3 && random.nextInt(50) == 0) {
+                    enabled = !enabled;
+                }
+                auto ^= random.nextInt(60) == 0;
+                camera.dark ^= random.nextInt(camera.dark ? 10 : 80) == 0;
+                gateBlocked = random.nextInt(gateBlocked ? 4 : 150) == 0 != gateBlocked;
+                if (random.nextInt(120) == 0) {
+                    truth = 10.0 * random.nextInt(36); // picked up, or the camera was knocked
+                    facing(truth);
+                }
+                driverStation(station, station && enabled, auto);
+                DriverStationSim.setFmsAttached(station && field);
+                DriverStationSim.notifyNewData();
+                if (!station) {
+                    noStation();
+                }
+                boolean set = random.nextInt(150) == 0;
+                if (set) {
+                    rule.headingDeg = 10.0 * random.nextInt(36);
+                    Pose2d pose = new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(rule.headingDeg));
+                    boolean forAuto = random.nextBoolean();
+                    setPose(pose, forAuto);
+                    rule.source =
+                            !station
+                                    ? HeadingSource.GUESS
+                                    : forAuto ? HeadingSource.AUTO : HeadingSource.DRIVER;
+                }
+                SimHooks.stepTiming(0.0203);
+                double now = Timer.getTimestamp();
+                drive.periodic();
+                truths.add(new Truth(now, drive.getSimTruePose()));
+                double taken = now - camera.ageSecs;
+                if (!camera.dark && truthAt(taken).isPresent()) {
+                    double facing = truthAt(taken).get().getRotation().getDegrees();
+                    rule.pictures.add(new Picture(taken, Math.rint(facing)));
+                }
+                vision.periodic();
+                rule.next(now, station, station && field, station && enabled, set, gateBlocked);
+                String when = "start " + start + ", loop " + loop + ", " + rule.did;
+                assertEquals(rule.source, drive.headingSource(), when);
+                double off = Math.IEEEremainder(rule.headingDeg - drive.getRotation().getDegrees(), 360.0);
+                assertEquals(0.0, off, 1e-6, when);
+            }
+            did.addAll(rule.did);
+        }
+        for (String kind : new String[] {"enabled", "disabled", "confirmed"}) {
+            assertTrue(did.stream().filter(kind::equals).count() > 30, kind + " in " + did);
+        }
     }
 
     /** Frames that come later and later: 0.7 s of loops, but the pictures span only 0.46 s. */

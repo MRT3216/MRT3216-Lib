@@ -285,6 +285,7 @@ class TagMapCheckTest {
                                 new CameraConfig("tag-map-right", Transform3d.ZERO)),
                         scripted(camera, pose -> firstMap.get().apply(pose)),
                         scripted(camera, UnaryOperator.identity()));
+        MatchSummary.shared().reset(); // other tests in this process write to it too
         assertEquals("", vision.tagMapText(0));
         for (int i = 0; i < 20; i++) {
             vision.periodic();

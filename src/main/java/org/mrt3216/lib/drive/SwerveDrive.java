@@ -16,6 +16,7 @@ import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.RateHistory;
+import org.mrt3216.lib.vision.HeadingSource;
 import org.mrt3216.lib.vision.VisionConsumer;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.SubsystemBase;
@@ -118,6 +119,7 @@ public class SwerveDrive extends SubsystemBase
     private final SwerveDriveKinematics kinematics;
     private int headingSetCount = 0;
     private int headingSetByDriverCount = 0;
+    private HeadingSource headingSource = HeadingSource.GUESS;
     private final HeadingSetInputs headingSet = new HeadingSetInputs();
     private final GyroHeading gyroHeading = new GyroHeading();
     // Set by periodic when any odometry sample this loop took its yaw from the wheels.
@@ -381,6 +383,7 @@ public class SwerveDrive extends SubsystemBase
         Logger.recordOutput("SwerveChassisVelocities/Measured", getChassisVelocities());
         Logger.recordOutput("SwerveChassisVelocities/CommandedField", getCommandedFieldVelocities());
         Logger.recordOutput("Odometry/Robot", getPose());
+        Logger.recordOutput("Drive/HeadingSource", headingSource);
 
         // From logged inputs and the robot clock, so replay builds the same history.
         yawRateHistory.add(Timer.getTimestamp(), yawRateRadPerSec());
@@ -631,14 +634,56 @@ public class SwerveDrive extends SubsystemBase
     /**
      * Resets where the robot believes it is. In sim this also moves the simulated robot there, until
      * {@link #setSimTruePose} was called once: from then on the simulated robot stays where it is.
+     *
+     * <p>With a Driver Station attached this counts as the driver's word on the heading, also during auto,
+     * and no camera turns it. An auto calls {@link #setPoseForAuto} instead.
      */
     public void setPose(Pose2d pose) {
-        headingSetCount++;
-        headingSet.byDriver = RobotState.isDSAttached() && !RobotState.isAutonomousEnabled();
+        setPose(pose, false);
+    }
+
+    /** As {@link #setPose}, for an auto that puts the pose at its start. PathPlanner's autos do it by themselves. */
+    public void setPoseForAuto(Pose2d pose) {
+        setPose(pose, true);
+    }
+
+    private void setPose(Pose2d pose, boolean forAuto) {
+        headingSet.byDriver = RobotState.isDSAttached() && !forAuto;
+        headingSet.byAuto = RobotState.isDSAttached() && forAuto;
         Logger.processInputs("Drive/HeadingSet", headingSet); // so that a replay decides the same
         if (headingSet.byDriver) {
             headingSetByDriverCount++;
         }
+        HeadingSource source =
+                headingSet.byDriver
+                        ? HeadingSource.DRIVER
+                        : headingSet.byAuto ? HeadingSource.AUTO : HeadingSource.GUESS;
+        setPose(pose, source);
+    }
+
+    /**
+     * Assumes that the robot stands here, before a match: nothing has measured it. The robot code calls
+     * this, never the driver. Cameras may correct it, see {@link
+     * org.mrt3216.lib.vision.Vision#correctHeadingWhileDisabled}.
+     *
+     * @return false, and nothing changes, when something better than a guess has set the heading
+     */
+    public boolean guessPose(Pose2d pose) {
+        if (headingSource != HeadingSource.GUESS) {
+            return false;
+        }
+        setPose(pose, HeadingSource.GUESS);
+        return true;
+    }
+
+    /** What set the heading no longer counts: from now on it is a guess. */
+    public void doubtHeading() {
+        headingSource = HeadingSource.GUESS;
+    }
+
+    private void setPose(Pose2d pose, HeadingSource source) {
+        headingSetCount++;
+        headingSource = source;
         resetEstimate(pose);
         if (simTruePose != null && !simPlaced) {
             simTruePose.reset(getModulePositions(), pose);
@@ -660,7 +705,20 @@ public class SwerveDrive extends SubsystemBase
     public boolean turnHeading(Rotation2d by) {
         Pose2d pose = getPose();
         resetEstimate(new Pose2d(pose.getTranslation(), pose.getRotation().plus(by)));
+        headingSource = HeadingSource.CAMERAS;
         return true;
+    }
+
+    @Override
+    public void confirmHeading() {
+        // It stays the driver's: a camera that is knocked afterwards may not turn it.
+        headingSource =
+                headingSource.isDrivers() ? HeadingSource.DRIVER_CONFIRMED : HeadingSource.CAMERAS;
+    }
+
+    @Override
+    public HeadingSource headingSource() {
+        return headingSource;
     }
 
     @Override

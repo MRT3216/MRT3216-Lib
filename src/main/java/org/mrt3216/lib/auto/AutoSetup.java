@@ -5,10 +5,14 @@ package org.mrt3216.lib.auto;
 
 import com.pathplanner.lib.auto.AutoBuilder;
 import com.pathplanner.lib.commands.FollowPathCommand;
+import com.pathplanner.lib.commands.PathPlannerAuto;
 import com.pathplanner.lib.commands.PathfindingCommand;
 import com.pathplanner.lib.controllers.PPHolonomicDriveController;
 import com.pathplanner.lib.pathfinding.Pathfinding;
 import com.pathplanner.lib.util.PathPlannerLogging;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
 import org.mrt3216.lib.drive.SwerveConfig;
@@ -19,9 +23,13 @@ import org.wpilib.command2.CommandScheduler;
 import org.wpilib.command2.FunctionalCommand;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.tunable.Selectable;
 
 /** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
 public final class AutoSetup {
+    /** The "None" of each chooser: PathPlanner makes a new one each time. */
+    private static final List<Command> NO_AUTOS = new ArrayList<>();
+
     private AutoSetup() {}
 
     /**
@@ -36,7 +44,7 @@ public final class AutoSetup {
         SwerveConfig config = drive.getConfig();
         AutoBuilder.configure(
                 drive::getPose,
-                drive::setPose,
+                drive::setPoseForAuto,
                 drive::getChassisVelocities,
                 drive::runVelocity,
                 new PPHolonomicDriveController(
@@ -83,6 +91,20 @@ public final class AutoSetup {
      * published and logged under {@code key}. Add test routines with {@code chooser.add(...)}.
      */
     public static LoggedNetworkChooser<Command> buildAutoChooser(String key) {
-        return new LoggedNetworkChooser<>(key, AutoBuilder.buildAutoChooser());
+        Selectable<Command> chooser = AutoBuilder.buildAutoChooser();
+        NO_AUTOS.add(chooser.getSelected()); // PathPlanner's default is "None"
+        return new LoggedNetworkChooser<>(key, chooser);
+    }
+
+    /** Whether this is a real auto: not missing, and not the "None" of {@link #buildAutoChooser}. */
+    public static boolean isAuto(Command chosen) {
+        return chosen != null && NO_AUTOS.stream().noneMatch(none -> none == chosen);
+    }
+
+    /** Where a PathPlanner auto starts, for the blue alliance. Empty for any other command. */
+    public static Optional<Pose2d> blueStart(Command chosen) {
+        return chosen instanceof PathPlannerAuto auto
+                ? Optional.ofNullable(auto.getStartingPose())
+                : Optional.empty();
     }
 }
