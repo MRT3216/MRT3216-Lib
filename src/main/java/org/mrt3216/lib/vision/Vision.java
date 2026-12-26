@@ -336,7 +336,7 @@ public class Vision extends SubsystemBase {
 
     /**
      * Lets vision correct the robot's heading once if the robot code restarted during a match, even
-     * while enabled. Off unless this is called, at boot. It needs about a second of steady views of
+     * while enabled. Off unless this is called, at boot. It needs half a second of steady views of
      * two or more tags, within half a minute of the restart, and does nothing once the
      * driver or the cameras have set the heading. With {@link #correctHeadingWhileDisabled} it works only
      * while enabled. Logged under {@code Vision/RestartHeading}.
@@ -357,7 +357,7 @@ public class Vision extends SubsystemBase {
 
     /**
      * Lets vision set the robot's heading while the robot is disabled and stands still, so that it may be
-     * placed at any angle. Off unless this is called, at boot. It needs about a second of steady views of two
+     * placed at any angle. Off unless this is called, at boot. It needs half a second of steady views of two
      * or more tags, and repeats when the robot was turned by hand and the gyro missed it. It never overrules
      * a heading that the driver set, also not one that it confirmed before. Once the robot was enabled it
      * overrules only a guess. Logged under {@code Vision/DisabledHeading}, and as {@code Drive/HeadingSource}.
