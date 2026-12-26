@@ -29,6 +29,9 @@ sourceSets {
 
 apply from: new File(libDir, "mrtlib-portable.gradle")
 
+// Our own beta builds of YAMS and BLine (lib/betalibs/README.md).
+apply from: new File(libDir, "betalibs/betalibs.gradle")
+
 // 2. The robot must use the same vendor library versions the lib was written against. A mismatch
 // can compile fine and then fail at runtime on the robot, so it stops the build instead.
 def slurper = new groovy.json.JsonSlurper()

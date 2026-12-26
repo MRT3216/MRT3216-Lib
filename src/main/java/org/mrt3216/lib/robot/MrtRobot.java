@@ -20,8 +20,10 @@ import org.mrt3216.lib.util.LoggedTunableNumber;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.MatchSummaryWriter;
 import org.mrt3216.lib.util.SystemLoadMonitor;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.SchedulerEvent;
+import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.AllianceStationID;
@@ -71,10 +73,14 @@ public abstract class MrtRobot extends LoggedRobot {
             Logger.recordMetadata("RobotSerial", serial);
         }
 
+        // Dashboard values keep the names they had before 2027: /Tuning/... and the auto chooser at the
+        // top level, not under /Tunables.
+        Logger.setTunablePrefix("");
+        // The Logs site and older AdvantageScope versions read .wpilog, not the compressed .wpilogxz.
         switch (setup.mode()) {
             case REAL -> {
                 // Log to a USB stick if one is plugged in, and publish to NetworkTables
-                Logger.addDataReceiver(new WPILOGWriter());
+                Logger.addDataReceiver(new WPILOGWriter().withNoCompression());
                 Logger.addDataReceiver(new NT4Publisher());
             }
             case SIM -> Logger.addDataReceiver(new NT4Publisher());
@@ -83,7 +89,8 @@ public abstract class MrtRobot extends LoggedRobot {
                 setUseTiming(false);
                 String logPath = LogFileUtil.findReplayLog();
                 Logger.setReplaySource(new WPILOGReader(logPath));
-                Logger.addDataReceiver(new WPILOGWriter(LogFileUtil.addPathSuffix(logPath, "_sim")));
+                Logger.addDataReceiver(
+                        new WPILOGWriter(LogFileUtil.addPathSuffix(logPath, "_sim")).withNoCompression());
             }
         }
 
@@ -143,7 +150,7 @@ public abstract class MrtRobot extends LoggedRobot {
         Map<String, Integer> commandCounts = new HashMap<>();
         BiConsumer<Command, Boolean> logCommand =
                 (Command command, Boolean active) -> {
-                    String name = command.getName();
+                    String name = command.name();
                     int count = commandCounts.getOrDefault(name, 0) + (active ? 1 : -1);
                     commandCounts.put(name, count);
                     Logger.recordOutput(
@@ -151,10 +158,27 @@ public abstract class MrtRobot extends LoggedRobot {
                             active);
                     Logger.recordOutput("CommandsAll/" + name, count > 0);
                 };
-        CommandScheduler.getInstance().onCommandInitialize(command -> logCommand.accept(command, true));
-        CommandScheduler.getInstance().onCommandFinish(command -> logCommand.accept(command, false));
-        CommandScheduler.getInstance()
-                .onCommandInterrupt(command -> logCommand.accept(command, false));
+        Scheduler.getDefault()
+                .addEventListener(
+                        event -> {
+                            switch (event) {
+                                case SchedulerEvent.Scheduled e -> logCommand.accept(e.command(), true);
+                                case SchedulerEvent.Completed e -> logCommand.accept(e.command(), false);
+                                case SchedulerEvent.CompletedWithError e -> logCommand.accept(e.command(), false);
+                                case SchedulerEvent.Canceled e -> logCommand.accept(e.command(), false);
+                                // An interrupted command is also canceled; mounted and yielded are every loop.
+                                case SchedulerEvent.Interrupted e -> {}
+                                // A step could not start, so v3 cancels the whole routine and says nothing.
+                                case SchedulerEvent.ForkFailure e ->
+                                        DriverStationErrors.reportWarning(
+                                                "Command \"" + e.command().name()
+                                                        + "\" was cancelled: a step could not start. "
+                                                        + e.failures(),
+                                                false);
+                                case SchedulerEvent.Mounted e -> {}
+                                case SchedulerEvent.Yielded e -> {}
+                            }
+                        });
     }
 
     @Override
@@ -163,14 +187,14 @@ public abstract class MrtRobot extends LoggedRobot {
         LoggedTracer.reset();
         // Before any subsystem reports, so a new match's first sample is not cleared by the reset.
         readSummaryInputs();
-        // Runs the scheduler: polls buttons, runs commands and calls every subsystem's periodic().
-        CommandScheduler.getInstance().run();
+        // Runs the scheduler: polls buttons, runs commands and calls every mechanism's periodic().
+        Scheduler.getDefault().run();
         LoggedTracer.record("Commands");
         body.periodic();
         LoggedTracer.record("RobotContainer");
         // The logged timestamp, not the wall clock, so a replay sees the same loop times and hold
         // times.
-        double nowSecs = logTimestampSecs(Logger.getTimestamp());
+        double nowSecs = logTimestampSecs(Logger.getTimestampNanos());
         updateLowBattery(nowSecs);
         updateSummary(nowSecs);
         systemLoad.update();
@@ -263,29 +287,29 @@ public abstract class MrtRobot extends LoggedRobot {
     }
 
     @Override
-    public void autonomousInit() {
+    public void autonomousStart() {
         autonomousCommand = body.getAutonomousCommand();
         if (autonomousCommand != null) {
-            CommandScheduler.getInstance().schedule(autonomousCommand);
+            Scheduler.getDefault().schedule(autonomousCommand);
         }
     }
 
     @Override
-    public void teleopInit() {
+    public void teleopStart() {
         // Stop the auto when teleop starts.
         if (autonomousCommand != null) {
-            autonomousCommand.cancel();
+            Scheduler.getDefault().cancel(autonomousCommand);
         }
     }
 
     /** Utility mode (was Test mode before 2027). */
     @Override
-    public void utilityInit() {
-        CommandScheduler.getInstance().cancelAll();
+    public void utilityStart() {
+        Scheduler.getDefault().cancelAll();
     }
 
     @Override
-    public void simulationInit() {
+    public void simulationStart() {
         // Start the simulator on Blue 1 so alliance-dependent code has an alliance.
         DriverStationSim.setAllianceStationId(AllianceStationID.BLUE_1);
         DriverStationSim.notifyNewData();

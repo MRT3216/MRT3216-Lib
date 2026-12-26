@@ -5,7 +5,7 @@ package org.mrt3216.lib.vision;
 
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.Trigger;
 import org.wpilib.fields.Field;
 import org.wpilib.util.Alert;
 

@@ -173,7 +173,7 @@ class DeadSteeringTest {
             CANBus bus,
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m) {
         return new SwerveConfig(
-                bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null);
+                bus, 0, null, m, m, m, m, 4.0, 100.0, false, null);
     }
 
     @Test

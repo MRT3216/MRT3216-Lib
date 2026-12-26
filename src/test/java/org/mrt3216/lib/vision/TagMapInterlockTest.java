@@ -19,10 +19,10 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Coroutine;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.Trigger;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -93,56 +93,55 @@ class TagMapInterlockTest {
     /** Other test classes share this JVM's scheduler: start from an empty one. */
     @BeforeEach
     void freshScheduler() {
-        CommandScheduler.getInstance().cancelAll();
-        CommandScheduler.getInstance().unregisterAllSubsystems();
-        CommandScheduler.getInstance().getActiveButtonLoop().clear();
+        Scheduler.getDefault().cancelAll();
+        Scheduler.getDefault().getDefaultEventLoop().clear();
     }
 
     @AfterEach
     void clearScheduler() {
-        CommandScheduler.getInstance().cancelAll();
-        CommandScheduler.getInstance().getActiveButtonLoop().clear();
+        Scheduler.getDefault().cancelAll();
+        Scheduler.getDefault().getDefaultEventLoop().clear();
     }
 
     @Test
     void heldDriveToTagIsCancelledWhenTheFieldConnects() {
         assertTrue(HAL.initialize());
-        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Scheduler scheduler = Scheduler.getDefault();
         AtomicBoolean fms = new AtomicBoolean(false);
         AtomicBoolean xHeld = new AtomicBoolean(false);
         TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
         // Stands in for DriveToPose, bound the same way RobotContainer binds the X button.
-        Command driveToTag = Commands.idle().ignoringDisable(true);
+        Command driveToTag = Command.noRequirements(Coroutine::park).named("Drive To Tag");
         interlock.guard(new Trigger(xHeld::get)).whileTrue(driveToTag);
 
         scheduler.run();
         xHeld.set(true);
         scheduler.run();
-        assertTrue(driveToTag.isScheduled(), "X held on the practice field drives to the tag");
+        assertTrue(scheduler.isRunning(driveToTag), "X held on the practice field drives to the tag");
 
         fms.set(true);
         scheduler.run();
-        assertFalse(driveToTag.isScheduled(), "cancelled while X is still held");
+        assertFalse(scheduler.isRunning(driveToTag), "cancelled while X is still held");
 
         fms.set(false);
         scheduler.run();
-        assertFalse(driveToTag.isScheduled(), "stays off after the field connection drops");
+        assertFalse(scheduler.isRunning(driveToTag), "stays off after the field connection drops");
 
         xHeld.set(false);
         scheduler.run();
         xHeld.set(true);
         scheduler.run();
-        assertFalse(driveToTag.isScheduled(), "a fresh press cannot start it again");
+        assertFalse(scheduler.isRunning(driveToTag), "a fresh press cannot start it again");
     }
 
     @Test
     void fieldConnectionBetweenPressesStillTrips() {
         assertTrue(HAL.initialize());
-        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Scheduler scheduler = Scheduler.getDefault();
         AtomicBoolean fms = new AtomicBoolean(false);
         AtomicBoolean xHeld = new AtomicBoolean(false);
         TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
-        Command driveToTag = Commands.idle().ignoringDisable(true);
+        Command driveToTag = Command.noRequirements(Coroutine::park).named("Drive To Tag");
         interlock.guard(new Trigger(xHeld::get)).whileTrue(driveToTag);
 
         scheduler.run();
@@ -152,7 +151,7 @@ class TagMapInterlockTest {
         scheduler.run();
         xHeld.set(true);
         scheduler.run();
-        assertFalse(driveToTag.isScheduled(), "the connection was seen even with the button up");
+        assertFalse(scheduler.isRunning(driveToTag), "the connection was seen even with the button up");
         assertTrue(interlock.blocked());
     }
 

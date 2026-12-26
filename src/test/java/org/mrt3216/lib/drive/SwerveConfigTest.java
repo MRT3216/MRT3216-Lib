@@ -20,9 +20,6 @@ class SwerveConfigTest {
     private static final String[] NAMES = {
         "maxLinearSpeedMetersPerSec",
         "odometryFrequencyHz",
-        "robotMassKg",
-        "robotMoiKgMetersSq",
-        "wheelCof",
         "frontLeft.WheelRadius",
         "frontRight.WheelRadius",
         "backLeft.WheelRadius",
@@ -30,14 +27,14 @@ class SwerveConfigTest {
     };
 
     private static double[] good() {
-        return new double[] {4.5, 250.0, 50.0, 5.0, 1.5, 0.05, 0.05, 0.05, 0.05};
+        return new double[] {4.5, 250.0, 0.05, 0.05, 0.05, 0.05};
     }
 
     /** The numbers in the order of {@link #NAMES}. */
     private static SwerveConfig config(double[] v) {
         return new SwerveConfig(
-                null, 0, null, module(v[5]), module(v[6]), module(v[7]), module(v[8]), v[0], v[1], true,
-                v[2], v[3], v[4], null, null, null);
+                null, 0, null, module(v[2]), module(v[3]), module(v[4]), module(v[5]), v[0], v[1], true,
+                null);
     }
 
     private static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
@@ -74,8 +71,7 @@ class SwerveConfigTest {
     void aConfigWithoutModulesIsAllowed() {
         SwerveConfig gyroOnly =
                 new SwerveConfig(
-                        null, 7, null, null, null, null, null, 4.5, 250.0, true, 50.0, 5.0, 1.5, null, null,
-                        null);
+                        null, 7, null, null, null, null, null, 4.5, 250.0, true, null);
         assertEquals(7, gyroOnly.pigeonId());
     }
 }

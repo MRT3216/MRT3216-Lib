@@ -25,11 +25,11 @@ import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.SeparateJvm;
 import org.mrt3216.lib.util.LoggedTunableNumber;
 import org.mrt3216.lib.util.MatchSummary;
-import org.wpilib.command2.Command;
+import org.wpilib.command3.Command;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.simulation.AlertSim;
 import org.wpilib.simulation.DriverStationSim;
-import org.wpilib.simulation.RoboRioSim;
+import org.wpilib.simulation.SystemcoreSim;
 import org.wpilib.simulation.SimHooks;
 
 /**
@@ -103,8 +103,8 @@ class MrtRobotRecordReplayTest {
         private static void record() {
             HAL.initialize();
             SimHooks.pauseTiming();
-            RoboRioSim.setSerialNumber("OTHER");
-            RoboRioSim.setVInVoltage(RECORDED_VOLTS);
+            SystemcoreSim.setSerialNumber("OTHER");
+            SystemcoreSim.setVInVoltage(RECORDED_VOLTS);
             DriverStationSim.setFmsAttached(true);
             DriverStationSim.setEventName("EVENT");
             DriverStationSim.setRobotMode(org.wpilib.hardware.hal.RobotMode.AUTONOMOUS);
@@ -184,7 +184,7 @@ class MrtRobotRecordReplayTest {
             HAL.initialize();
             // A replay that waited for the clock would wait for ever.
             SimHooks.pauseTiming();
-            RoboRioSim.setVInVoltage(REPLAY_COMPUTER_VOLTS);
+            SystemcoreSim.setVInVoltage(REPLAY_COMPUTER_VOLTS);
             CompletableFuture<Throwable> result = new CompletableFuture<>();
             LogCapture log = new LogCapture();
             Logger.addDataReceiver(log);

@@ -327,7 +327,6 @@ class GyroIOPigeon2Test {
 
     private static SwerveConfig config(CANBus bus, Pigeon2Configuration pigeonConfigs) {
         return new SwerveConfig(
-                bus, PIGEON_ID, pigeonConfigs, null, null, null, null, 4.0, RATE_HZ, true, 50.0, 5.0, 1.5, null,
-                null, null);
+                bus, PIGEON_ID, pigeonConfigs, null, null, null, null, 4.0, RATE_HZ, true, null);
     }
 }

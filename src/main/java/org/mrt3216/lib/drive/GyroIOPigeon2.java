@@ -15,7 +15,7 @@ import org.mrt3216.lib.mechanisms.MotorResetMonitor;
 import org.mrt3216.lib.util.PhoenixUtil;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.LinearAcceleration;
@@ -166,7 +166,7 @@ public class GyroIOPigeon2 implements GyroIO {
                 yawFrameTimeQueue,
                 PhoenixOdometryThread.frameTime(yaw));
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
-        inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
+        inputs.yawVelocityRadPerSec = UnitConversions.degreesToRadians(yawVelocity.getValueAsDouble());
         // Mount-check signals: their status does not decide whether the gyro is connected.
         inputs.diagnosticsConnected =
                 BaseStatusSignal.refreshAll(pitch, roll, accelX, accelY, gravityX, gravityY)

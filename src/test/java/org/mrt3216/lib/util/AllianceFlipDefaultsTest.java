@@ -5,7 +5,6 @@ package org.mrt3216.lib.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.pathplanner.lib.util.FlippingUtil;
 import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -30,13 +29,11 @@ class AllianceFlipDefaultsTest {
 
         private static void check() {
             Field field = Field.loadField(Fields.FRC_2026_REBUILT_WELDED);
-            double length = AllianceFlipUtil.applyX(0.0, true);
-            double width = AllianceFlipUtil.applyY(0.0, true);
+            double length = AllianceFlipUtil.fieldLengthMeters();
+            double width = AllianceFlipUtil.fieldWidthMeters();
             assertEquals(field.getFieldLength(), length, 0.01, "length");
             assertEquals(field.getFieldWidth(), width, 0.01, "width");
-            // PathPlanner's own copy starts at the same field.
-            assertEquals(FlippingUtil.fieldSizeX, length, 0.01, "PathPlanner's length");
-            assertEquals(FlippingUtil.fieldSizeY, width, 0.01, "PathPlanner's width");
+            assertEquals(AllianceFlipUtil.Symmetry.ROTATIONAL, AllianceFlipUtil.symmetry());
         }
     }
 }

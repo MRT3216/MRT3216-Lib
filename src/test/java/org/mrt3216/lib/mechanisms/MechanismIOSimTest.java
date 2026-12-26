@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * {@link MechanismIOSim} against numbers worked out by hand. The motor has round ones: at 12 V it
@@ -25,7 +25,7 @@ class MechanismIOSimTest {
     private final MotorInputs inputs = new MotorInputs();
 
     private static MechanismIOSim io(double inertiaKgM2, double kP) {
-        DCMotor motor = new DCMotor(12.0, 7.0, 350.0, 0.0, Units.rotationsToRadians(100.0), 1);
+        DCMotor motor = new DCMotor(12.0, 7.0, 350.0, 0.0, UnitConversions.rotationsToRadians(100.0), 1);
         return new MechanismIOSim(motor, GEARING, inertiaKgM2, kP);
     }
 
@@ -55,9 +55,9 @@ class MechanismIOSimTest {
         MechanismIOSim io = io(100.0, 1.0);
         io.setVoltage(12.0);
         loops(io, 1);
-        assertEquals(0.7 * 0.02, Units.rotationsToRadians(inputs.velocityRotationsPerSec), 1e-4);
+        assertEquals(0.7 * 0.02, UnitConversions.rotationsToRadians(inputs.velocityRotationsPerSec), 1e-4);
         loops(io, 49);
-        assertEquals(0.7 * 1.0, Units.rotationsToRadians(inputs.velocityRotationsPerSec), 0.01);
+        assertEquals(0.7 * 1.0, UnitConversions.rotationsToRadians(inputs.velocityRotationsPerSec), 0.01);
     }
 
     @Test

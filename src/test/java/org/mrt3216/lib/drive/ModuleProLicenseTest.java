@@ -50,7 +50,7 @@ class ModuleProLicenseTest {
         TalonFX turn = SimulatedMotors.awaitAnswer(new TalonFX(TURN_ID, bus));
         var m = constants();
         SwerveConfig config =
-                new SwerveConfig(bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null);
+                new SwerveConfig(bus, 0, null, m, m, m, m, 4.0, 100.0, false, null);
         ModuleIOTalonFX io;
         int tries = 0;
         do { // the simulated bus can lose a rate request, as in SimulatedMotors.setRate

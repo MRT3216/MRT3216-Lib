@@ -61,6 +61,9 @@ public final class SeparateJvm {
         if (libraryPath != null) {
             command.add("-Djava.library.path=" + libraryPath);
         }
+        // Commands v3 needs these; GradleRIO passes them to tests, the simulator and the robot.
+        command.addAll(List.of("--add-opens", "java.base/jdk.internal.vm=ALL-UNNAMED"));
+        command.addAll(List.of("--add-opens", "java.base/java.lang=ALL-UNNAMED"));
         command.addAll(List.of("-cp", System.getProperty("java.class.path"), main.getName()));
         command.addAll(List.of(args));
         Path output = Files.createTempFile("separate-jvm", ".txt");

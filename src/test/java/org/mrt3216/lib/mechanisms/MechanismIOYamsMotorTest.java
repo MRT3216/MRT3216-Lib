@@ -21,16 +21,15 @@ import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.hardware.TalonFX;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.SubsystemBase;
+import org.mrt3216.lib.TestScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.system.DCMotor;
@@ -40,7 +39,7 @@ import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
 import org.wpilib.units.measure.Temperature;
 import org.wpilib.units.measure.Voltage;
-import yams.commands2.config.SmartMotorControllerConfig;
+import yams.commands3.config.SmartMotorControllerConfig;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
 import yams.core.motorcontrollers.remote.TalonFXWrapper;
@@ -84,7 +83,6 @@ class MechanismIOYamsMotorTest {
     }
 
     private TalonFX silent;
-    private final List<BenchMechanism> created = new ArrayList<>();
 
     @BeforeEach
     void enable() {
@@ -95,7 +93,7 @@ class MechanismIOYamsMotorTest {
 
     @AfterEach
     void disable() {
-        created.forEach(CommandScheduler.getInstance()::unregisterSubsystem);
+        TestScheduler.clear();
         DriverStationSim.setEnabled(false);
         DriverStationSim.notifyNewData();
     }
@@ -105,7 +103,7 @@ class MechanismIOYamsMotorTest {
     }
 
     private static SmartMotorControllerConfig config() {
-        return new SmartMotorControllerConfig(new SubsystemBase() {})
+        return new SmartMotorControllerConfig(new Mechanism() {})
                 .withGearing(10.0)
                 .withClosedLoopController(4.0, 0.0, 0.0);
     }
@@ -457,17 +455,15 @@ class MechanismIOYamsMotorTest {
                 new MechanismIOYams(
                         mechanism(talon), () -> true, () -> reset[0], rotations -> true, () -> time[0]);
         BenchMechanism bench = new BenchMechanism("Test/YamsHold", owner -> io, 0.02);
-        created.add(bench);
+        Scheduler scheduler = Scheduler.getDefault();
         Command goTo = bench.goToCommand(0.0); // where it is already
         bench.periodic();
-        goTo.initialize();
-        for (int i = 0; i < 5 && !goTo.isFinished(); i++) {
-            goTo.execute();
+        scheduler.schedule(goTo);
+        for (int i = 0; i < 6 && scheduler.isScheduledOrRunning(goTo); i++) {
             time[0] += 0.02;
-            bench.periodic();
+            scheduler.run();
         }
-        assertTrue(goTo.isFinished());
-        goTo.end(false);
+        assertFalse(scheduler.isScheduledOrRunning(goTo));
         bench.periodic();
         assertEquals(0.0, request(PositionVoltage.class, talon).Position);
 
@@ -475,8 +471,8 @@ class MechanismIOYamsMotorTest {
         bench.periodic();
         assertEquals(0.0, request(DutyCycleOut.class, talon).Output, "stopped in that very loop");
         reset[0] = false;
-        goTo.initialize();
-        goTo.execute();
+        scheduler.schedule(goTo);
+        scheduler.run();
         request(DutyCycleOut.class, talon);
         assertTrue(bench.positionLost());
     }

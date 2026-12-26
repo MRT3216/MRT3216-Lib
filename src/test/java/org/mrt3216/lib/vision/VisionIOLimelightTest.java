@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation3d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * {@link VisionIOLimelight#limelightCameraPose} turns a WPILib robot-to-camera transform into the
@@ -37,9 +37,9 @@ class VisionIOLimelightTest {
                         new Transform3d(
                                 Translation3d.ZERO,
                                 new Rotation3d(
-                                        Units.degreesToRadians(20),
-                                        Units.degreesToRadians(-10),
-                                        Units.degreesToRadians(15))));
+                                        UnitConversions.degreesToRadians(20),
+                                        UnitConversions.degreesToRadians(-10),
+                                        UnitConversions.degreesToRadians(15))));
         assertArrayEquals(new double[] {0.0, 0.0, 0.0, 20.0, 10.0, 15.0}, pose, EPS);
     }
 
@@ -50,9 +50,9 @@ class VisionIOLimelightTest {
                         new Transform3d(
                                 new Translation3d(0.25, -0.10, 0.45),
                                 new Rotation3d(
-                                        Units.degreesToRadians(5),
-                                        Units.degreesToRadians(-10),
-                                        Units.degreesToRadians(15))));
+                                        UnitConversions.degreesToRadians(5),
+                                        UnitConversions.degreesToRadians(-10),
+                                        UnitConversions.degreesToRadians(15))));
         assertArrayEquals(new double[] {0.25, 0.10, 0.45, 5.0, 10.0, 15.0}, pose, EPS);
     }
 

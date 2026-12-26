@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
 import org.littletonrobotics.junction.LogDataReceiver;
 import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.Logger;
@@ -20,7 +21,6 @@ import org.mrt3216.lib.vision.CameraConfig;
 import org.mrt3216.lib.vision.Vision;
 import org.mrt3216.lib.vision.VisionIO;
 import org.mrt3216.lib.vision.VisionParams;
-import org.wpilib.command2.CommandScheduler;
 import org.wpilib.fields.Field;
 import org.wpilib.math.geometry.Transform3d;
 
@@ -102,7 +102,7 @@ class SwerveDriveLoggingTest {
                             VisionParams.defaults(),
                             List.of(new CameraConfig("logged", Transform3d.ZERO)),
                             new VisionIO() {});
-            CommandScheduler.getInstance().unregisterSubsystem(vision);
+            TestScheduler.clear();
 
             Logger.AdvancedHooks.invokePeriodicBeforeUser();
             vision.periodic();
@@ -143,7 +143,7 @@ class SwerveDriveLoggingTest {
         var mechanism =
                 new org.mrt3216.lib.mechanisms.BenchMechanism(
                         "Test/Logged", owner -> new org.mrt3216.lib.mechanisms.MechanismIO() {}, 0.02);
-        org.wpilib.command2.CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+        TestScheduler.clear();
         return mechanism;
     }
 
@@ -163,11 +163,6 @@ class SwerveDriveLoggingTest {
                 4.0,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

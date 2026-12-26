@@ -3,86 +3,61 @@
 
 package org.mrt3216.lib.auto;
 
-import com.pathplanner.lib.auto.AutoBuilder;
-import com.pathplanner.lib.commands.FollowPathCommand;
-import com.pathplanner.lib.commands.PathfindingCommand;
-import com.pathplanner.lib.controllers.PPHolonomicDriveController;
-import com.pathplanner.lib.pathfinding.Pathfinding;
-import com.pathplanner.lib.util.PathPlannerLogging;
+import bline.commands.FollowPath;
+import bline.field.FlippingUtil;
+import bline.following.DriveType;
 import org.littletonrobotics.junction.Logger;
-import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
-import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.mrt3216.lib.util.AllianceFlipUtil;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.FunctionalCommand;
-import org.wpilib.driverstation.RobotState;
-import org.wpilib.math.geometry.Pose2d;
+import org.mrt3216.lib.util.FieldFrame;
+import org.wpilib.math.controller.PIDController;
 
-/** One-call PathPlanner setup for a {@link SwerveDrive}, plus the auto chooser. */
+/**
+ * One-call BLine setup for a {@link SwerveDrive}. BLine replaces PathPlanner, whose
+ * official library only supports Commands v2.
+ */
 public final class AutoSetup {
     private AutoSetup() {}
 
     /**
-     * Configures PathPlanner's AutoBuilder, the logged pathfinder, path logging, and schedules the
-     * warmup commands so the first auto does not stall on class loading. Call once, after the drive
-     * is built and before any {@code NamedCommands} are used.
+     * Builds the path follower for this drive and sends BLine's signals to the log. Call
+     * once, after {@link AllianceFlipUtil#configure}, then {@code paths.build(BLinePaths.load("name"))}
+     * for each {@code deploy/autos/paths} file.
      *
-     * <p>The pathfinding warmup runs only while the robot is disabled (see {@link
-     * #pathfindingWarmup}), so after a restart in a match the first path may take longer to begin.
+     * @param translationKp distance left to go (m) to speed (m/s)
+     * @param rotationKp heading error (rad) to turn rate (rad/s)
+     * @param crossTrackKp distance off the line (m) to speed back toward it (m/s)
      */
-    public static void configurePathPlanner(SwerveDrive drive) {
-        SwerveConfig config = drive.getConfig();
-        AutoBuilder.configure(
-                drive::getPose,
-                drive::setPose,
-                drive::getChassisVelocities,
-                drive::runVelocity,
-                new PPHolonomicDriveController(
-                        config.pathTranslationPid(), config.pathRotationPid()),
-                config.pathPlannerConfig(),
-                AllianceFlipUtil::shouldFlip,
-                drive);
-        Pathfinding.setPathfinder(new LocalADStarAK());
-        PathPlannerLogging.setLogActivePathCallback(
-                activePath -> Logger.recordOutput("Odometry/Trajectory", activePath.toArray(new Pose2d[0])));
-        PathPlannerLogging.setLogTargetPoseCallback(
-                targetPose -> Logger.recordOutput("Odometry/TrajectorySetpoint", targetPose));
-
-        CommandScheduler.getInstance()
-                .schedule(FollowPathCommand.warmupCommand(), pathfindingWarmup());
+    public static BLineFollower configureBLine(
+            SwerveDrive drive, double translationKp, double rotationKp, double crossTrackKp) {
+        configureFlipping();
+        FollowPath.setPoseLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        FollowPath.setTranslationListLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        FollowPath.setBooleanLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        FollowPath.setDoubleLoggingConsumer(
+                signal -> Logger.recordOutput(signal.getFirst(), signal.getSecond()));
+        return new BLineFollower(
+                new FollowPath.Builder(
+                        DriveType.SWERVE,
+                        drive,
+                        drive::getPose,
+                        drive::setPose,
+                        drive::getChassisVelocities,
+                        drive::runVelocity,
+                        new PIDController(translationKp, 0.0, 0.0),
+                        new PIDController(rotationKp, 0.0, 0.0),
+                        new PIDController(crossTrackKp, 0.0, 0.0)));
     }
 
-    /**
-     * PathPlanner's pathfinding warmup, ended as soon as the robot is enabled. There is one pathfinder
-     * for all commands, and it hands each path to whoever asks first. The warmup asks for about 5
-     * seconds, so after a code restart in a match it would take the path meant for the driver's or the
-     * auto's command, which then never drives and never ends.
-     *
-     * <p>It checks before it asks. {@code onlyWhile} would check only after the warmup had run once
-     * more, in the very loop in which the first real path can be ready.
-     */
-    private static Command pathfindingWarmup() {
-        Command warmup = PathfindingCommand.warmupCommand();
-        return new FunctionalCommand(
-                        warmup::initialize,
-                        () -> {
-                            if (RobotState.isDisabled()) {
-                                warmup.execute();
-                            }
-                        },
-                        warmup::end,
-                        () -> !RobotState.isDisabled() || warmup.isFinished())
-                .ignoringDisable(true)
-                .withName("PathfindingWarmup");
-    }
-
-    /**
-     * Builds the auto chooser from every PathPlanner auto in {@code deploy/pathplanner/autos},
-     * published and logged under {@code key}. Add test routines with {@code chooser.add(...)}.
-     */
-    public static LoggedNetworkChooser<Command> buildAutoChooser(String key) {
-        return new LoggedNetworkChooser<>(key, AutoBuilder.buildAutoChooser());
+    /** Makes BLine flip paths to the red side in WPILib's field frame. */
+    static void configureFlipping() {
+        // BLine flips a point p to (field size - p), which is right for a corner origin. With the origin
+        // at the field center the same spot on the other side is -p, which is a field size of zero.
+        boolean center = FieldFrame.CURRENT == FieldFrame.CENTER;
+        FlippingUtil.fieldSizeX = center ? 0.0 : AllianceFlipUtil.fieldLengthMeters();
+        FlippingUtil.fieldSizeY = center ? 0.0 : AllianceFlipUtil.fieldWidthMeters();
     }
 }

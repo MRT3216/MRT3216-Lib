@@ -13,10 +13,10 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
 import org.mrt3216.lib.util.MatchSummary;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.Commands;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.simulation.AlertSim;
 import org.wpilib.simulation.DriverStationSim;
@@ -91,15 +91,14 @@ class BenchMechanismCallsTest {
 
     @AfterEach
     void disable() {
-        CommandScheduler.getInstance().cancelAll();
-        CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+        TestScheduler.clear();
         DriverStationSim.setEnabled(false);
         DriverStationSim.notifyNewData();
     }
 
     private void loops(int count) {
         for (int i = 0; i < count; i++) {
-            CommandScheduler.getInstance().run();
+            Scheduler.getDefault().run();
         }
     }
 
@@ -114,7 +113,7 @@ class BenchMechanismCallsTest {
     @Test
     void openLoopSendsNothingButItsVoltage() {
         Command volts = mechanism.runVoltsCommand(6.0);
-        CommandScheduler.getInstance().schedule(volts);
+        Scheduler.getDefault().schedule(volts);
         loops(1);
         io.calls.clear();
         loops(3);
@@ -130,7 +129,7 @@ class BenchMechanismCallsTest {
     @Test
     void anEncoderOutsideTheMotorDoesNotInterruptTheVoltage() {
         io.externalEncoder = true;
-        CommandScheduler.getInstance().schedule(mechanism.runVoltsCommand(6.0));
+        Scheduler.getDefault().schedule(mechanism.runVoltsCommand(6.0));
         loops(1);
         io.calls.clear();
         loops(2);
@@ -142,11 +141,11 @@ class BenchMechanismCallsTest {
     @Test
     void aGoalIsNeverInterruptedByAStop() {
         Command goTo = mechanism.goToCommand(2.0);
-        CommandScheduler.getInstance().schedule(goTo);
+        Scheduler.getDefault().schedule(goTo);
         loops(3);
         io.position = 2.0;
         loops(5);
-        assertFalse(CommandScheduler.getInstance().isScheduled(goTo));
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(goTo));
         loops(5);
         assertTrue(mechanism.atSetpoint());
         assertEquals("position 2.0", io.calls.stream().filter(call -> call.startsWith("p")).toList().get(1));
@@ -158,7 +157,7 @@ class BenchMechanismCallsTest {
     void aNewGoalTakesOverAHeldOneWithoutAStop() {
         holdAt(2.0);
         io.calls.clear();
-        CommandScheduler.getInstance().schedule(mechanism.goToCommand(1.0));
+        Scheduler.getDefault().schedule(mechanism.goToCommand(1.0));
         loops(2);
         assertEquals(List.of("read", "periodic", "position 1.0", "read", "periodic", "position 1.0"), io.calls);
     }
@@ -166,9 +165,9 @@ class BenchMechanismCallsTest {
     private void holdAt(double rotations) {
         io.position = rotations;
         Command goTo = mechanism.goToCommand(rotations);
-        CommandScheduler.getInstance().schedule(goTo);
+        Scheduler.getDefault().schedule(goTo);
         loops(5);
-        assertFalse(CommandScheduler.getInstance().isScheduled(goTo));
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(goTo));
         assertTrue(mechanism.atSetpoint());
     }
 
@@ -178,11 +177,12 @@ class BenchMechanismCallsTest {
         io.position = 2.0;
         boolean[] arrived = {false};
         Command group =
-                Commands.sequence(
-                        mechanism.goToCommand(2.0),
-                        Commands.runOnce(() -> arrived[0] = mechanism.atSetpoint()),
-                        mechanism.runVoltsCommand(3.0));
-        CommandScheduler.getInstance().schedule(group);
+                Command.sequence(
+                                mechanism.goToCommand(2.0),
+                                Command.noRequirements(co -> arrived[0] = mechanism.atSetpoint()).named("Check"),
+                                mechanism.runVoltsCommand(3.0))
+                        .named("Goal then volts");
+        Scheduler.getDefault().schedule(group);
         for (int i = 0; i < 20 && !io.calls.contains("volts 3.0"); i++) {
             loops(1);
         }
@@ -191,7 +191,7 @@ class BenchMechanismCallsTest {
         assertFalse(mechanism.atSetpoint(), "in the loop of the voltage");
         assertTrue(Double.isNaN(mechanism.getGoalRotations()));
         loops(5);
-        assertTrue(CommandScheduler.getInstance().isScheduled(group));
+        assertTrue(Scheduler.getDefault().isScheduledOrRunning(group));
         assertFalse(mechanism.atSetpoint(), "still right where the goal was");
     }
 
@@ -218,14 +218,14 @@ class BenchMechanismCallsTest {
         loops(1);
         assertFalse(mechanism.atSetpoint(), "no goal");
         Command goTo = mechanism.goToCommand(2.0);
-        CommandScheduler.getInstance().schedule(goTo);
+        Scheduler.getDefault().schedule(goTo);
         io.position = 1.0;
         loops(5);
         assertFalse(mechanism.atSetpoint(), "a rotation away");
-        assertTrue(CommandScheduler.getInstance().isScheduled(goTo));
+        assertTrue(Scheduler.getDefault().isScheduledOrRunning(goTo));
         io.position = 2.0;
         loops(1);
-        assertFalse(CommandScheduler.getInstance().isScheduled(goTo));
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(goTo));
     }
 
     /** Such a motor needs no new readings to be there, but it does need one since the goal was set. */
@@ -235,15 +235,15 @@ class BenchMechanismCallsTest {
         io.timed = false;
         holdAt(2.0);
         Command next = mechanism.goToCommand(1.0);
-        CommandScheduler.getInstance().schedule(next);
+        Scheduler.getDefault().schedule(next);
         for (int loop = 0; loop < 5; loop++) {
             loops(1);
             assertFalse(mechanism.atSetpoint(), "still a rotation away, loop " + loop);
-            assertTrue(CommandScheduler.getInstance().isScheduled(next), "loop " + loop);
+            assertTrue(Scheduler.getDefault().isScheduledOrRunning(next), "loop " + loop);
         }
         io.position = 1.0;
         loops(1);
-        assertFalse(CommandScheduler.getInstance().isScheduled(next));
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(next));
     }
 
     @Test
@@ -303,25 +303,21 @@ class BenchMechanismCallsTest {
                         + " and how fast the motor notices a dead one is not measured yet.";
         RecordingIO otherIo = new RecordingIO();
         BenchMechanism other = new BenchMechanism("Test/OtherCalls", owner -> otherIo, TOLERANCE);
-        try {
-            otherIo.fresh = false;
-            for (int i = 0; i < BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
-                mechanism.periodic();
-                other.periodic();
-            }
-            assertTrue(isAlertOn("Test/OtherCalls" + silent));
-            assertFalse(isAlertOn("Test/Calls" + silent));
-            otherIo.externalEncoder = true;
+        otherIo.fresh = false;
+        for (int i = 0; i < BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
             mechanism.periodic();
             other.periodic();
-            assertTrue(isAlertOn("Test/OtherCalls" + outside));
-            assertFalse(isAlertOn("Test/Calls" + outside));
-            otherIo.externalEncoder = false;
-            otherIo.fresh = true;
-            other.periodic(); // alerts outlive the mechanism
-        } finally {
-            CommandScheduler.getInstance().unregisterSubsystem(other);
         }
+        assertTrue(isAlertOn("Test/OtherCalls" + silent));
+        assertFalse(isAlertOn("Test/Calls" + silent));
+        otherIo.externalEncoder = true;
+        mechanism.periodic();
+        other.periodic();
+        assertTrue(isAlertOn("Test/OtherCalls" + outside));
+        assertFalse(isAlertOn("Test/Calls" + outside));
+        otherIo.externalEncoder = false;
+        otherIo.fresh = true;
+        other.periodic(); // alerts outlive the mechanism
     }
 
     private static boolean isAlertOn(String text) {

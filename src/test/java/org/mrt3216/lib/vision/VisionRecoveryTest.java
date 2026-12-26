@@ -20,11 +20,11 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
 import org.mrt3216.lib.drive.GyroIO;
 import org.mrt3216.lib.drive.ModuleIO;
 import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
-import org.wpilib.command2.CommandScheduler;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.driverstation.internal.DriverStationBackend;
 import org.wpilib.fields.Field;
@@ -52,12 +52,12 @@ import org.wpilib.system.Timer;
 class VisionRecoveryTest {
     private static final double TICK = 0.02;
     private static final double WHEEL_RADIUS = 0.05;
-    private static final Pose2d START = new Pose2d(3.0, 4.0, Rotation2d.ZERO);
+    private static final Pose2d START = new Pose2d(-5.0, 0.0, Rotation2d.ZERO);
     private static final Rotation3d FACING_BACK = new Rotation3d(0.0, 0.0, Math.PI);
     private static final List<FieldTag> TAGS =
             List.of(
-                    new FieldTag(1, new Pose3d(7.0, 3.5, 0.5, FACING_BACK)),
-                    new FieldTag(2, new Pose3d(7.0, 4.5, 0.5, FACING_BACK)));
+                    new FieldTag(1, new Pose3d(-1.0, -0.5, 0.5, FACING_BACK)),
+                    new FieldTag(2, new Pose3d(-1.0, 0.5, 0.5, FACING_BACK)));
     private static final Field FIELD =
             new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", TAGS);
     private static final Transform3d ROBOT_TO_CAMERA =
@@ -111,7 +111,7 @@ class VisionRecoveryTest {
                 return;
             }
             Pose3d camera = new Pose3d(truth.get()).transformBy(ROBOT_TO_CAMERA);
-            Pose3d middle = new Pose3d(7.0, 4.0, 0.5, Rotation3d.ZERO);
+            Pose3d middle = new Pose3d(-1.0, 0.0, 0.5, Rotation3d.ZERO);
             Pose3d solved =
                     wrongTurn.equals(Rotation3d.ZERO)
                             ? camera
@@ -219,6 +219,7 @@ class VisionRecoveryTest {
     @BeforeEach
     void start() {
         assertTrue(HAL.initialize());
+        RobotState.observeUserProgramStarting(); // until then WPILib reports no robot mode
         SimHooks.pauseTiming();
         SimHooks.stepTiming(1.0);
         drive =
@@ -229,8 +230,7 @@ class VisionRecoveryTest {
     void stop() {
         SimHooks.resumeTiming();
         driverStation(false, false, false);
-        CommandScheduler.getInstance().unregisterSubsystem(drive);
-        CommandScheduler.getInstance().unregisterSubsystem(vision);
+        TestScheduler.clear();
     }
 
     /** Cameras by name (names are alerts too, so each test uses its own), then a settled start. */
@@ -527,7 +527,7 @@ class VisionRecoveryTest {
             assertEquals(1, headingTurns);
             assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
             assertTrue(vision.isHeadingMismatched());
-            CommandScheduler.getInstance().unregisterSubsystem(vision);
+            TestScheduler.clear();
         }
     }
 
@@ -677,7 +677,7 @@ class VisionRecoveryTest {
         int corrected = 0;
         for (int start = 0; start < 150; start++) {
             if (vision != null) {
-                CommandScheduler.getInstance().unregisterSubsystem(vision);
+                TestScheduler.clear();
             }
             noStation();
             cameras.clear();
@@ -796,11 +796,6 @@ class VisionRecoveryTest {
                 4.0,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

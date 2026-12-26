@@ -11,7 +11,7 @@ import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.networktables.DoubleArrayPublisher;
 import org.wpilib.networktables.DoubleArraySubscriber;
 import org.wpilib.networktables.DoubleSubscriber;
@@ -27,6 +27,11 @@ import org.wpilib.system.RobotController;
  * pushes the camera mount from {@link CameraConfig#robotToCamera()}, so the code is the one place
  * the mount is set. It reports MegaTag 1 and MegaTag 2 robot poses; {@link VisionProcessor} logs
  * MegaTag 1 only and treats MegaTag 2 like any other pose source.
+ *
+ * <p>Field frame: {@code botpose} and {@code botpose_orb} start at the center of the field like
+ * WPILib 2027, but their X points away from the blue wall, the opposite way. This class turns poses
+ * and the heading half a turn in each direction. <b>Not checked on a Limelight</b>: check it again
+ * when Limelight releases 2027 firmware, which may switch these topics to WPILib's new axes.
  */
 public class VisionIOLimelight implements VisionIO {
     private static final long CONNECTED_TIMEOUT_NANOS = 250_000_000L;
@@ -53,9 +58,9 @@ public class VisionIOLimelight implements VisionIO {
         hasTargetSubscriber = table.getDoubleTopic("tv").subscribe(0.0);
         txSubscriber = table.getDoubleTopic("tx").subscribe(0.0);
         tySubscriber = table.getDoubleTopic("ty").subscribe(0.0);
-        megatag1Subscriber = table.getDoubleArrayTopic("botpose_wpiblue").subscribe(new double[] {});
+        megatag1Subscriber = table.getDoubleArrayTopic("botpose").subscribe(new double[] {});
         megatag2Subscriber =
-                table.getDoubleArrayTopic("botpose_orb_wpiblue").subscribe(new double[] {});
+                table.getDoubleArrayTopic("botpose_orb").subscribe(new double[] {});
     }
 
     /**
@@ -77,19 +82,28 @@ public class VisionIOLimelight implements VisionIO {
             robotToCamera.getX(),
             -robotToCamera.getY(),
             robotToCamera.getZ(),
-            Units.radiansToDegrees(rotation.getX()),
-            -Units.radiansToDegrees(rotation.getY()),
-            Units.radiansToDegrees(rotation.getZ())
+            UnitConversions.radiansToDegrees(rotation.getX()),
+            -UnitConversions.radiansToDegrees(rotation.getY()),
+            UnitConversions.radiansToDegrees(rotation.getZ())
+        };
+    }
+
+    /** The robot heading in the Limelight's field frame, in the layout it reads. */
+    static double[] limelightOrientation(Rotation2d heading, double yawRateRadPerSec) {
+        return new double[] {
+            heading.plus(Rotation2d.PI).getDegrees(),
+            UnitConversions.radiansToDegrees(yawRateRadPerSec),
+            0.0,
+            0.0,
+            0.0,
+            0.0
         };
     }
 
     @Override
     public void setRobotOrientation(Rotation2d heading, double yawRateRadPerSec) {
         // [yaw, yawRate, pitch, pitchRate, roll, rollRate] in degrees and degrees per second
-        orientationPublisher.accept(
-                new double[] {
-                    heading.getDegrees(), Units.radiansToDegrees(yawRateRadPerSec), 0.0, 0.0, 0.0, 0.0
-                });
+        orientationPublisher.accept(limelightOrientation(heading, yawRateRadPerSec));
         // Re-sent every loop so a rebooted Limelight picks the mount up again.
         cameraPosePublisher.accept(cameraPose);
     }
@@ -162,15 +176,16 @@ public class VisionIOLimelight implements VisionIO {
                         firstTagIndex));
     }
 
-    /** Parses the 3D pose from a Limelight botpose array. */
+    /** Parses the 3D pose from a Limelight botpose array, turned into WPILib's field frame. */
     private static Pose3d parsePose(double[] raw) {
         return new Pose3d(
-                raw[0],
-                raw[1],
-                raw[2],
-                new Rotation3d(
-                        Units.degreesToRadians(raw[3]),
-                        Units.degreesToRadians(raw[4]),
-                        Units.degreesToRadians(raw[5])));
+                        raw[0],
+                        raw[1],
+                        raw[2],
+                        new Rotation3d(
+                                UnitConversions.degreesToRadians(raw[3]),
+                                UnitConversions.degreesToRadians(raw[4]),
+                                UnitConversions.degreesToRadians(raw[5])))
+                .rotateBy(new Rotation3d(0.0, 0.0, Math.PI));
     }
 }

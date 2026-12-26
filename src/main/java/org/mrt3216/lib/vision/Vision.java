@@ -25,9 +25,9 @@ import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionProcessor.Measurement;
 import org.mrt3216.lib.vision.VisionProcessor.RejectReason;
 import org.mrt3216.lib.vision.VisionProcessor.Rejection;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.fields.Field;
 import org.wpilib.math.geometry.Pose2d;
@@ -68,7 +68,7 @@ import org.wpilib.util.Alert;
  * <p>A camera that cannot be read at all (usually a different PhotonVision version on the
  * coprocessor) raises an "off" alert with the reason. Only that camera is lost.
  */
-public class Vision extends SubsystemBase {
+public class Vision implements Mechanism {
     /** Heading disagreement with multi-tag vision that raises the alert, degrees. */
     public static final double HEADING_MISMATCH_LIMIT_DEG = 5.0;
 
@@ -208,6 +208,7 @@ public class Vision extends SubsystemBase {
             errorAlerts[i] =
                     new Alert("Vision/" + cameras.get(i).name() + "/Error", "", Alert.Level.HIGH);
         }
+        Scheduler.getDefault().addPeriodic(this::periodic);
     }
 
     /** The current tunable values. */
@@ -324,11 +325,15 @@ public class Vision extends SubsystemBase {
 
     /** Runs precision mode while the returned command runs (e.g. alongside an auto-align). */
     public Command precisionModeCommand() {
-        return Commands.startEnd(() -> setPrecisionMode(true), () -> setPrecisionMode(false))
-                .withName("VisionPrecisionMode");
+        return Command.noRequirements(
+                        co -> {
+                            setPrecisionMode(true);
+                            co.park();
+                        })
+                .whenCanceled(() -> setPrecisionMode(false))
+                .named("VisionPrecisionMode");
     }
 
-    @Override
     public void periodic() {
         Rotation2d heading = consumer.getRotation();
         double yawRate = consumer.yawRateRadPerSec();
@@ -620,42 +625,40 @@ public class Vision extends SubsystemBase {
         List<Transform3d> samples = new ArrayList<>();
         CameraConfig camera = cameras.get(cameraIndex);
         String prefix = "Vision/TransformCheck/" + camera.name();
-        return Commands.sequence(
-                        Commands.runOnce(samples::clear),
-                        Commands.run(
-                                        () -> {
-                                            for (TagObservation tag : inputs[cameraIndex].tags) {
-                                                if (tag.id() == tagId) {
-                                                    samples.add(tag.bestCameraToTarget());
-                                                }
-                                            }
-                                        })
-                                .withTimeout(2.0),
-                        Commands.runOnce(
-                                () -> {
-                                    Optional<Pose3d> tagPose = field.getTagPose(tagId);
-                                    Logger.recordOutput(prefix + "/Samples", samples.size());
-                                    if (samples.isEmpty() || tagPose.isEmpty()) {
-                                        return;
-                                    }
-                                    Transform3d solved =
-                                            CameraTransformCheck.solveRobotToCamera(
-                                                    new Pose3d(measuredRobotPose.get()),
-                                                    tagPose.get(),
-                                                    CameraTransformCheck.average(samples));
-                                    Transform3d cad = camera.robotToCamera();
-                                    Logger.recordOutput(
-                                            prefix + "/Solved", new Pose3d(solved.getTranslation(), solved.getRotation()));
-                                    Logger.recordOutput(prefix + "/Cad", new Pose3d(cad.getTranslation(), cad.getRotation()));
-                                    Logger.recordOutput(
-                                            prefix + "/TranslationErrorCm",
-                                            100.0 * CameraTransformCheck.translationError(solved, cad));
-                                    Logger.recordOutput(
-                                            prefix + "/RotationErrorDeg",
-                                            Math.toDegrees(CameraTransformCheck.rotationError(solved, cad)));
-                                    Logger.recordOutput(prefix + "/SolvedMinusCad", cad.inverse().plus(solved));
-                                }))
-                .ignoringDisable(true)
-                .withName("VisionTransformCheck_" + camera.name());
+        // No requirement: v3 refuses a command that needs a mechanism while the robot is disabled.
+        return Command.noRequirements(co -> {
+                    samples.clear();
+                    Timer timer = Timer.createStarted();
+                    while (!timer.hasElapsed(2.0)) {
+                        for (TagObservation tag : inputs[cameraIndex].tags) {
+                            if (tag.id() == tagId) {
+                                samples.add(tag.bestCameraToTarget());
+                            }
+                        }
+                        co.yield();
+                    }
+                    Optional<Pose3d> tagPose = field.getTagPose(tagId);
+                    Logger.recordOutput(prefix + "/Samples", samples.size());
+                    if (samples.isEmpty() || tagPose.isEmpty()) {
+                        return;
+                    }
+                    Transform3d solved =
+                            CameraTransformCheck.solveRobotToCamera(
+                                    new Pose3d(measuredRobotPose.get()),
+                                    tagPose.get(),
+                                    CameraTransformCheck.average(samples));
+                    Transform3d cad = camera.robotToCamera();
+                    Logger.recordOutput(
+                            prefix + "/Solved", new Pose3d(solved.getTranslation(), solved.getRotation()));
+                    Logger.recordOutput(prefix + "/Cad", new Pose3d(cad.getTranslation(), cad.getRotation()));
+                    Logger.recordOutput(
+                            prefix + "/TranslationErrorCm",
+                            100.0 * CameraTransformCheck.translationError(solved, cad));
+                    Logger.recordOutput(
+                            prefix + "/RotationErrorDeg",
+                            Math.toDegrees(CameraTransformCheck.rotationError(solved, cad)));
+                    Logger.recordOutput(prefix + "/SolvedMinusCad", cad.inverse().plus(solved));
+                })
+                .named("VisionTransformCheck_" + camera.name());
     }
 }

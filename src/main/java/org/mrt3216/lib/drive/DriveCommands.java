@@ -5,6 +5,8 @@
 
 package org.mrt3216.lib.drive;
 
+import static org.wpilib.units.Units.Seconds;
+
 import java.text.DecimalFormat;
 import java.text.NumberFormat;
 import java.util.LinkedList;
@@ -14,15 +16,14 @@ import java.util.function.Supplier;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.mrt3216.lib.util.ControllerUtil;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
+import org.wpilib.command3.Command;
 import org.wpilib.math.controller.ProfiledPIDController;
 import org.wpilib.math.filter.SlewRateLimiter;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.trajectory.TrapezoidProfile;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.system.Timer;
 
 /** Teleop drive and drivetrain characterization commands shared by every swerve robot. */
@@ -77,21 +78,21 @@ public final class DriveCommands {
             DoubleSupplier xSupplier,
             DoubleSupplier ySupplier,
             DoubleSupplier omegaSupplier) {
-        return Commands.run(
-                () -> {
-                    Translation2d linear =
-                            ControllerUtil.linearVelocityFromSticks(
-                                    xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
-                    double omega =
-                            ControllerUtil.shapeRotation(omegaSupplier.getAsDouble(), config.deadband());
-                    driveFieldRelative(
-                            drive,
-                            new ChassisVelocities(
-                                    linear.getX() * drive.getMaxLinearSpeedMetersPerSec(),
-                                    linear.getY() * drive.getMaxLinearSpeedMetersPerSec(),
-                                    omega * drive.getMaxAngularSpeedRadPerSec()));
-                },
-                drive);
+        return drive.runRepeatedly(
+                        () -> {
+                            Translation2d linear =
+                                    ControllerUtil.linearVelocityFromSticks(
+                                            xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
+                            double omega =
+                                    ControllerUtil.shapeRotation(omegaSupplier.getAsDouble(), config.deadband());
+                            driveFieldRelative(
+                                    drive,
+                                    new ChassisVelocities(
+                                            linear.getX() * drive.getMaxLinearSpeedMetersPerSec(),
+                                            linear.getY() * drive.getMaxLinearSpeedMetersPerSec(),
+                                            omega * drive.getMaxAngularSpeedRadPerSec()));
+                        })
+                .named("Joystick Drive");
     }
 
     /**
@@ -115,23 +116,26 @@ public final class DriveCommands {
                                 config.angleMaxVelocity(), config.angleMaxAcceleration()));
         angleController.enableContinuousInput(-Math.PI, Math.PI);
 
-        return Commands.run(
-                        () -> {
-                            Translation2d linear =
-                                    ControllerUtil.linearVelocityFromSticks(
-                                            xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
-                            double omega =
-                                    angleController.calculate(
-                                            drive.getRotation().getRadians(), rotationSupplier.get().getRadians());
-                            driveFieldRelative(
-                                    drive,
-                                    new ChassisVelocities(
-                                            linear.getX() * drive.getMaxLinearSpeedMetersPerSec(),
-                                            linear.getY() * drive.getMaxLinearSpeedMetersPerSec(),
-                                            omega));
-                        },
-                        drive)
-                .beforeStarting(() -> angleController.reset(drive.getRotation().getRadians()));
+        return drive.run(
+                        co -> {
+                            angleController.reset(drive.getRotation().getRadians());
+                            while (true) {
+                                Translation2d linear =
+                                        ControllerUtil.linearVelocityFromSticks(
+                                                xSupplier.getAsDouble(), ySupplier.getAsDouble(), config.deadband());
+                                double omega =
+                                        angleController.calculate(
+                                                drive.getRotation().getRadians(), rotationSupplier.get().getRadians());
+                                driveFieldRelative(
+                                        drive,
+                                        new ChassisVelocities(
+                                                linear.getX() * drive.getMaxLinearSpeedMetersPerSec(),
+                                                linear.getY() * drive.getMaxLinearSpeedMetersPerSec(),
+                                                omega));
+                                co.yield();
+                            }
+                        })
+                .named("Joystick Drive At Angle");
     }
 
     /**
@@ -170,28 +174,30 @@ public final class DriveCommands {
     public static Command feedforwardCharacterization(SwerveDrive drive) {
         List<Double> velocitySamples = new LinkedList<>();
         List<Double> voltageSamples = new LinkedList<>();
-        Timer timer = new Timer();
 
-        return Commands.sequence(
-                        // Reset at the start of every run: the lists outlive one scheduling.
-                        Commands.runOnce(
-                                () -> {
-                                    velocitySamples.clear();
-                                    voltageSamples.clear();
-                                }),
-                        // Let the modules turn to zero first
-                        Commands.run(() -> drive.runCharacterization(0.0), drive).withTimeout(FF_START_DELAY),
-                        Commands.runOnce(timer::restart),
-                        Commands.run(
-                                () -> {
-                                    double voltage = timer.get() * FF_RAMP_RATE;
-                                    drive.runCharacterization(voltage);
-                                    velocitySamples.add(drive.getFFCharacterizationVelocity());
-                                    voltageSamples.add(voltage);
-                                },
-                                drive))
-                // On the whole sequence, so cancelling during the settle delay still reports.
-                .finallyDo(() -> reportFeedforward(velocitySamples, voltageSamples));
+        return drive.run(
+                        co -> {
+                            // Reset at the start of every run: the lists outlive one scheduling.
+                            velocitySamples.clear();
+                            voltageSamples.clear();
+                            // Let the modules turn to zero first
+                            Timer timer = Timer.createStarted();
+                            while (!timer.hasElapsed(FF_START_DELAY)) {
+                                drive.runCharacterization(0.0);
+                                co.yield();
+                            }
+                            timer.restart();
+                            while (true) {
+                                double voltage = timer.get() * FF_RAMP_RATE;
+                                drive.runCharacterization(voltage);
+                                velocitySamples.add(drive.getFFCharacterizationVelocity());
+                                voltageSamples.add(voltage);
+                                co.yield();
+                            }
+                        })
+                // On the whole command, so cancelling during the settle delay still reports.
+                .whenCanceled(() -> reportFeedforward(velocitySamples, voltageSamples))
+                .named("Drive FF Characterization");
     }
 
     /**
@@ -265,44 +271,43 @@ public final class DriveCommands {
         WheelRadiusState state = new WheelRadiusState();
         double driveBaseRadius = drive.getConfig().driveBaseRadiusMeters();
 
-        return Commands.parallel(
-                        Commands.sequence(
-                                Commands.runOnce(() -> limiter.reset(0.0)),
-                                Commands.run(
-                                        () ->
-                                                drive.runVelocity(
-                                                        new ChassisVelocities(
-                                                                0.0,
-                                                                0.0,
-                                                                limiter.calculate(WHEEL_RADIUS_MAX_VELOCITY))),
-                                        drive)),
-                        Commands.sequence(
-                                // Reset at the start of every run: the state outlives one scheduling.
-                                Commands.runOnce(
-                                        () -> {
-                                            state.sampled = false;
-                                            state.gyroDelta = 0.0;
-                                        }),
-                                Commands.waitSeconds(1.0),
-                                Commands.runOnce(
-                                        () -> {
-                                            state.positions = drive.getWheelRadiusCharacterizationPositions();
-                                            state.lastAngle = drive.getGyroRotation();
-                                            state.gyroDelta = 0.0;
-                                            state.gyroValid = drive.isGyroYawFromGyro();
-                                            state.sampled = true;
-                                        }),
-                                Commands.run(
-                                        () -> {
-                                            Rotation2d rotation = drive.getGyroRotation();
-                                            state.gyroDelta += Math.abs(rotation.minus(state.lastAngle).getRadians());
-                                            state.lastAngle = rotation;
-                                            // Without a gyro sample, getGyroRotation integrates the wheels,
-                                            // which would measure the wheels against themselves.
-                                            state.gyroValid &= drive.isGyroYawFromGyro();
-                                        })))
-                // On the whole group, so cancelling during the first second still reports.
-                .finallyDo(() -> reportWheelRadius(drive, state, driveBaseRadius));
+        Command spin =
+                drive.run(
+                                co -> {
+                                    limiter.reset(0.0);
+                                    while (true) {
+                                        drive.runVelocity(
+                                                new ChassisVelocities(
+                                                        0.0, 0.0, limiter.calculate(WHEEL_RADIUS_MAX_VELOCITY)));
+                                        co.yield();
+                                    }
+                                })
+                        .named("Wheel Radius Spin");
+
+        return drive.run(
+                        co -> {
+                            // Reset at the start of every run: the state outlives one scheduling.
+                            state.sampled = false;
+                            state.gyroDelta = 0.0;
+                            co.fork(spin);
+                            co.wait(Seconds.of(1.0));
+                            state.positions = drive.getWheelRadiusCharacterizationPositions();
+                            state.lastAngle = drive.getGyroRotation();
+                            state.gyroValid = drive.isGyroYawFromGyro();
+                            state.sampled = true;
+                            while (true) {
+                                co.yield();
+                                Rotation2d rotation = drive.getGyroRotation();
+                                state.gyroDelta += Math.abs(rotation.minus(state.lastAngle).getRadians());
+                                state.lastAngle = rotation;
+                                // Without a gyro sample, getGyroRotation integrates the wheels,
+                                // which would measure the wheels against themselves.
+                                state.gyroValid &= drive.isGyroYawFromGyro();
+                            }
+                        })
+                // On the whole command, so cancelling during the first second still reports.
+                .whenCanceled(() -> reportWheelRadius(drive, state, driveBaseRadius))
+                .named("Wheel Radius Characterization");
     }
 
     private static void reportWheelRadius(SwerveDrive drive, WheelRadiusState state, double driveBaseRadius) {
@@ -350,7 +355,7 @@ public final class DriveCommands {
                 "\tWheel Radius: "
                         + formatter.format(wheelRadius)
                         + " meters, "
-                        + formatter.format(Units.metersToInches(wheelRadius))
+                        + formatter.format(UnitConversions.metersToInches(wheelRadius))
                         + " inches");
     }
 
