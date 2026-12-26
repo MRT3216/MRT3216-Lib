@@ -32,7 +32,7 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  *
  * <p>When the whole bus pauses for a moment, all modules are late at once. The guard then remembers how
  * things stood before the pause and goes on as always. If two modules that were good back then are good
- * again in time, it takes one step from there, in place of what it counted since. So the whole distance is
+ * again in time, it takes one step from there, less what it counted since. So the whole distance is
  * in, whatever came back first. If they are not, nothing changes: a module that dies in the pause costs no
  * more than it would without this.
  *
@@ -99,8 +99,7 @@ final class OdometryGuard {
     private record BeforePause(
             double timestamp,
             boolean[] hasBaseline,
-            SwerveModulePosition[] lastRaw,
-            SwerveModulePosition[] fused) {}
+            SwerveModulePosition[] lastRaw) {}
 
     private final Translation2d[] modules;
     private final double maxSpeedMetersPerSec;
@@ -114,6 +113,8 @@ final class OdometryGuard {
     private double lastTimestamp = Double.NaN;
     /** How things stood when a pause began, or null when there is none. */
     private BeforePause beforePause = null;
+    /** For each module, the motion counted since then, in the robot's frame. */
+    private final Translation2d[] countedInPause;
     /** How far the robot has turned since then by what was counted, radians. */
     private double turnedInPauseRad = 0.0;
     /** When a module that was good until then was not answering: the newest ones, round and round. */
@@ -136,6 +137,7 @@ final class OdometryGuard {
         fused = new SwerveModulePosition[n];
         rejects = new Reject[n];
         rejectCounts = new long[n];
+        countedInPause = new Translation2d[n];
         for (int i = 0; i < n; i++) {
             lastRaw[i] = new SwerveModulePosition();
             fused[i] = new SwerveModulePosition();
@@ -165,7 +167,8 @@ final class OdometryGuard {
         if (beforePause == null && countBoth(hasBaseline, good) < MIN_MODULES) {
             beforePause =
                     new BeforePause(
-                            lastTimestamp, hasBaseline.clone(), lastRaw.clone(), fused.clone());
+                            lastTimestamp, hasBaseline.clone(), lastRaw.clone());
+            Arrays.fill(countedInPause, Translation2d.ZERO);
             turnedInPauseRad = 0.0;
         }
         BeforePause resumed = null;
@@ -232,10 +235,17 @@ final class OdometryGuard {
         }
         headingChangeRad = fillFromTheOthers(modules, moved);
         if (resumed != null) {
-            System.arraycopy(resumed.fused, 0, fused, 0, n);
+            // Taken off the step, never by putting old positions back: a wheel that runs backwards
+            // gets a longer distance while others stand in for it, not a shorter one
             headingChangeRad -= turnedInPauseRad;
-        } else {
+            for (int i = 0; i < n; i++) {
+                moved[i] = moved[i].minus(countedInPause[i]);
+            }
+        } else if (beforePause != null) {
             turnedInPauseRad += headingChangeRad;
+            for (int i = 0; i < n; i++) {
+                countedInPause[i] = countedInPause[i].plus(moved[i]);
+            }
         }
         for (int i = 0; i < n; i++) {
             if (rejects[i] == Reject.NONE) {

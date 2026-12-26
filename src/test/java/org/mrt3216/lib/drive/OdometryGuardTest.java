@@ -19,6 +19,8 @@ import org.wpilib.command2.CommandScheduler;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.geometry.Twist2d;
+import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.linalg.Matrix;
 import org.wpilib.math.linalg.VecBuilder;
@@ -596,16 +598,34 @@ class OdometryGuardTest {
 
     // --- A pause of the bus -------------------------------------------------------------------
 
-    /** Four wheels at speeds and angles that fit one motion of the robot, forward, left and turning. */
+    /**
+     * Four wheels at speeds and angles that fit one motion of the robot, forward, left and turning. A wheel
+     * may run backwards, as half of them do on a robot: a module reverses rather than turn half around.
+     */
     private static final class Rolling {
         static final double FORWARD = 2.5;
         static final double LEFT = 1.0;
         static final double TURN = 1.5;
+        static final SwerveDriveKinematics KINEMATICS = new SwerveDriveKinematics(MODULES);
         final OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        final int backwards; // one bit for each module
         double time = 0.0;
         double turned = 0.0;
+        /** How the guard's positions moved the robot, as the pose estimator sees it. */
+        double forward = 0.0;
+
+        double left = 0.0;
+        double turnedByWheels = 0.0;
 
         double sampleSecs = SAMPLE_SECS;
+
+        Rolling() {
+            this(0b0110);
+        }
+
+        Rolling(int backwards) {
+            this.backwards = backwards;
+        }
 
         /** The next sample: one character for each module, g good, l late, d dead, n not a number. */
         void sample(String modules) {
@@ -623,30 +643,35 @@ class OdometryGuardTest {
                                 ? at(i, time)
                                 : new SwerveModulePosition(state == 'n' ? Double.NaN : 77.0, Rotation2d.ZERO);
             }
+            SwerveModulePosition[] before = guard.positions();
             guard.update(time, answering, late, raw);
             turned += guard.headingChangeRad();
+            Twist2d moved = KINEMATICS.toTwist2d(before, guard.positions());
+            forward += moved.dx;
+            left += moved.dy;
+            turnedByWheels += moved.dtheta;
         }
 
-        static SwerveModulePosition at(int module, double time) {
+        SwerveModulePosition at(int module, double time) {
             double x = FORWARD - TURN * MODULES[module].getY();
             double y = LEFT + TURN * MODULES[module].getX();
-            return new SwerveModulePosition(Math.hypot(x, y) * time, new Rotation2d(Math.atan2(y, x)));
+            boolean reversed = (backwards >> module & 1) == 1;
+            return new SwerveModulePosition(
+                    (reversed ? -1.0 : 1.0) * Math.hypot(x, y) * time,
+                    new Rotation2d(Math.atan2(y, x) + (reversed ? Math.PI : 0.0)));
         }
 
-        /** How long a time of driving is missing in what module 0 went, seconds. */
+        /** How long a time of driving is missing, seconds. */
         double missingSecs() {
-            double speed = at(0, 1.0).distance;
-            return time - sampleSecs - guard.positions()[0].distance / speed;
+            double secs = forward / FORWARD;
+            assertEquals(LEFT * secs, left, 1e-9, "left");
+            assertEquals(TURN * secs, turnedByWheels, 1e-9, "turned by the wheels");
+            assertEquals(TURN * secs, turned, 1e-9, "turned");
+            return time - sampleSecs - secs;
         }
 
         void assertNothingLost(String what) {
-            for (int i = 0; i < 4; i++) {
-                SwerveModulePosition right = at(i, time - sampleSecs);
-                assertEquals(right.distance, guard.positions()[i].distance, 1e-9, what + ", module " + i);
-                double angle = guard.positions()[i].angle.minus(right.angle).getRadians();
-                assertEquals(0.0, angle, 1e-9, what + ", module " + i);
-            }
-            assertEquals(TURN * (time - sampleSecs), turned, 1e-9, what);
+            assertEquals(0.0, missingSecs(), 1e-9, what);
             assertFalse(guard.isHolding(), what);
         }
     }
@@ -661,7 +686,7 @@ class OdometryGuardTest {
     void whateverIsLateOrDiesNoMoreIsLostThanWithoutLookingBack() {
         int better = 0;
         for (int order = 0; order < 81 * 81 * 81 * 81; order += order < 81 * 81 * 81 ? 1 : 37) {
-            Rolling robot = new Rolling();
+            Rolling robot = new Rolling(order * 7 % 16); // every mix of wheels that run backwards
             robot.sample("gggg");
             robot.sample("gggg");
             String before = "gggg";
@@ -686,8 +711,6 @@ class OdometryGuardTest {
             double limit = allAlike ? 0.0 : lost * SAMPLE_SECS;
             assertTrue(robot.missingSecs() < limit + 1e-9, all + "lost " + robot.missingSecs());
             assertTrue(robot.missingSecs() > -1e-9, all + "counted twice");
-            double drivenSecs = robot.time - SAMPLE_SECS - robot.missingSecs();
-            assertEquals(Rolling.TURN * drivenSecs, robot.turned, 1e-9, all + "turn");
             better += robot.missingSecs() < lost * SAMPLE_SECS - 1e-9 ? 1 : 0;
         }
         assertTrue(better > 0);
@@ -769,6 +792,81 @@ class OdometryGuardTest {
             if (then.equals("gggg")) {
                 robot.assertNothingLost("the turn was not counted twice either");
             }
+        }
+    }
+
+    /** Two that miss one sample are counted again first; then the other two pause, and come back. */
+    @Test
+    void wheelsThatRunBackwardsInAPauseLoseNothing() {
+        for (int backwards = 0; backwards < 16; backwards++) {
+            Rolling robot = new Rolling(backwards);
+            for (int i = 1; i < 19; i++) {
+                robot.sample("gggg");
+            }
+            robot.sample("ggll");
+            for (int i = 0; i < 6; i++) {
+                robot.sample("llgg");
+            }
+            assertEquals(SAMPLE_SECS, robot.missingSecs(), 1e-9, "the other two count since their second");
+            robot.sample("gggg");
+            robot.assertNothingLost("backwards " + backwards);
+        }
+    }
+
+    /** The same with wheels that steer meanwhile: close, as the angles are only known at the end. */
+    @Test
+    void wheelsThatRunBackwardsInACurveEndClose() {
+        double speed = 4.5;
+        double steering = 2.0; // radians a second
+        for (int backwards = 0; backwards < 16; backwards++) {
+            OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+            SwerveModulePosition[] before = guard.positions();
+            Translation2d driven = Translation2d.ZERO;
+            Translation2d truth = Translation2d.ZERO;
+            for (int sample = 0; sample < 30; sample++) {
+                double time = sample * SAMPLE_SECS;
+                Rotation2d angle = new Rotation2d(steering * time);
+                if (sample > 0) {
+                    truth = truth.plus(new Translation2d(speed * SAMPLE_SECS, angle));
+                }
+                boolean firstOut = sample >= 20 && sample < 26;
+                boolean secondOut = sample == 19;
+                boolean[] late = {firstOut, firstOut, secondOut, secondOut};
+                boolean[] answering = {!firstOut, !firstOut, !secondOut, !secondOut};
+                SwerveModulePosition[] raw = new SwerveModulePosition[4];
+                for (int i = 0; i < 4; i++) {
+                    boolean reversed = (backwards >> i & 1) == 1;
+                    raw[i] =
+                            new SwerveModulePosition(
+                                    (reversed ? -1.0 : 1.0) * speed * time,
+                                    reversed ? angle.plus(Rotation2d.PI) : angle);
+                }
+                guard.update(1.0 + time, answering, late, raw);
+                Twist2d moved = Rolling.KINEMATICS.toTwist2d(before, guard.positions());
+                driven = driven.plus(new Translation2d(moved.dx, moved.dy));
+                before = guard.positions();
+            }
+            assertEquals(0.0, driven.getDistance(truth), 0.005, "backwards " + backwards);
+        }
+    }
+
+    /** What was counted before a reset in a pause is not taken off again after it. */
+    @Test
+    void aResetInAPauseForgetsWhatWasCountedInIt() {
+        for (int backwards = 0; backwards < 16; backwards++) {
+            Rolling robot = new Rolling(backwards);
+            robot.sample("gggg");
+            robot.sample("ggll");
+            robot.sample("llgg");
+            robot.sample("llgg");
+            robot.sample("llgg");
+            assertEquals(SAMPLE_SECS, robot.missingSecs(), 1e-9);
+            robot.guard.forgetPause();
+            robot.sample("gggg");
+            assertEquals(SAMPLE_SECS, robot.missingSecs(), 1e-9, "goes on from there");
+            robot.sample("llll");
+            robot.sample("gggg");
+            assertEquals(SAMPLE_SECS, robot.missingSecs(), 1e-9, "a new pause starts from nothing");
         }
     }
 
