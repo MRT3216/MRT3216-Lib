@@ -197,11 +197,12 @@ class OdometryGuardTest {
          */
         void pause(double metersPerSec, double seconds) {
             double start = time;
+            boolean alreadyHolding = guard.isHolding();
             for (int i = 0; i < Math.round(seconds / SAMPLE_SECS); i++) {
                 Reject reject = read(SAMPLE_SECS, meters, false);
                 boolean waits = time - start <= OdometryGuard.MAX_PAUSE_SECS;
-                assertEquals(!waits, guard.isHolding(), "the alert after " + (time - start) + " s");
-                if (waits) {
+                assertEquals(!waits || alreadyHolding, guard.isHolding(), "the alert after " + (time - start) + " s");
+                if (waits && !alreadyHolding) {
                     assertEquals(Reject.NONE, reject);
                 }
             }
@@ -631,14 +632,21 @@ class OdometryGuardTest {
                 wheels.samples(50);
                 wheels.samples(9, 0, 1, 2, 3); // a real pause long before must not help
                 wheels.samples(50);
-                wheels.samples(samples, lone);
-                double before = wheels.guard.positions()[lone].distance;
+                wheels.samples(Math.min(samples, 5), lone);
+                if (samples > 5) { // no message for more than 20 ms: late
+                    wheels.answering[lone] = false;
+                    wheels.late[lone] = true;
+                    wheels.samples(samples - 5, lone);
+                    wheels.answering[lone] = true;
+                    wheels.late[lone] = false;
+                }
                 wheels.truth[lone] += NORMAL_LIMIT + 0.001 - 4.0 * SAMPLE_SECS;
                 wheels.sample();
                 String what = "wheel " + lone + ", " + samples + " samples";
                 assertEquals(Reject.JUMP, wheels.guard.reject(lone), what);
-                double step = wheels.guard.positions()[lone].distance - before;
-                assertEquals(4.0 * SAMPLE_SECS, step, 1e-9, "the others stand in for it, " + what);
+                double others = wheels.truth[(lone + 1) % 4] - 4.0 * SAMPLE_SECS;
+                double said = wheels.guard.positions()[lone].distance;
+                assertEquals(others, said, 1e-9, "the others stand in for it, " + what);
             }
         }
     }
@@ -972,6 +980,8 @@ class OdometryGuardTest {
             OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
             SwerveModulePosition[] before = guard.positions();
             Translation2d robot = Translation2d.ZERO; // as the pose estimator does it, with a gyro
+            double startedAt = Double.NaN;
+            double path = 0.0;
             double[] last = new double[4];
             for (int sample = 0; sample < 5000; sample++) {
                 double time = sample * SAMPLE_SECS;
@@ -985,13 +995,24 @@ class OdometryGuardTest {
                     raw[i] = new SwerveModulePosition(3.0 * message, Rotation2d.ZERO);
                 }
                 guard.update(time, ALL, NONE, isNew, raw);
-                assertEquals(sample == 0, guard.isHolding(), messageSecs + " s, sample " + sample);
+                if (Double.isNaN(startedAt) && !guard.isHolding()) {
+                    startedAt = time;
+                }
+                assertTrue(sample < 12 || startedAt < 0.045, "it starts at once");
+                assertEquals(Double.isNaN(startedAt), guard.isHolding(), messageSecs + " s, " + sample);
                 SwerveModulePosition[] after = guard.positions();
                 Twist2d step = kinematics.toTwist2d(before, after);
                 before = after;
                 robot = robot.plus(new Translation2d(step.dx, step.dy));
-                double off = robot.getDistance(new Translation2d(3.0 * time, 0.0));
-                assertEquals(0.0, off, 0.03, messageSecs + " s, sample " + sample);
+                path += Math.hypot(step.dx, step.dy);
+                if (sample >= 12) {
+                    // Behind by the age of the messages, the wait for all of them, and the start: no drift
+                    double behind = 3.0 * time - robot.getX();
+                    String what = messageSecs + " s, sample " + sample + ", behind " + behind;
+                    assertTrue(behind > -0.01 && behind < 3.0 * (3.0 * messageSecs + SAMPLE_SECS), what);
+                    assertEquals(0.0, robot.getY(), 0.03, what);
+                    assertEquals(robot.getX(), path, 0.02, "back and forth, " + what);
+                }
             }
         }
     }
@@ -1006,27 +1027,45 @@ class OdometryGuardTest {
         SwerveDriveKinematics kinematics = new SwerveDriveKinematics(MODULES);
         double speed = 3.0;
         double steerRate = 8.0;
-        for (int silent : new int[] {2, 4}) {
+        for (int silent : new int[] {2, 4, -2}) { // -2: two, and late from the start
+            boolean isLate = silent < 0;
             OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
             SwerveModulePosition[] before = guard.positions();
             Translation2d robot = Translation2d.ZERO;
             double heard = 0.0;
+            SwerveModulePosition last = guard.positions()[0];
+            Translation2d went = Translation2d.ZERO; // the first wheel
+            Translation2d wentBefore = went;
             for (int sample = 0; sample < 200; sample++) {
                 double time = sample * SAMPLE_SECS;
                 boolean pause = sample > 20 && sample % 20 < 9;
                 heard = pause ? heard : time;
+                boolean[] good = new boolean[4];
+                boolean[] late = new boolean[4];
                 boolean[] isNew = new boolean[4];
                 SwerveModulePosition[] raw = new SwerveModulePosition[4];
                 for (int i = 0; i < 4; i++) {
-                    isNew[i] = !pause || i >= silent;
+                    isNew[i] = !pause || i >= Math.abs(silent);
+                    late[i] = isLate && !isNew[i];
+                    good[i] = !late[i];
                     double says = isNew[i] ? time : heard;
                     raw[i] = new SwerveModulePosition(speed * says, new Rotation2d(steerRate * says));
                 }
-                guard.update(time, ALL, NONE, isNew, raw);
+                guard.update(time, good, late, isNew, raw);
                 SwerveModulePosition[] after = guard.positions();
                 Twist2d step = kinematics.toTwist2d(before, after);
                 before = after;
                 robot = robot.plus(new Translation2d(step.dx, step.dy));
+                went = went.plus(new Translation2d(after[0].distance - last.distance, after[0].angle));
+                last = after[0];
+                if (sample > 40 && sample % 20 == 9) { // heard again: this wheel went along the chord
+                    double half = steerRate * 10 * SAMPLE_SECS / 2.0;
+                    Rotation2d halfway = new Rotation2d(steerRate * time - half);
+                    double chord = 2.0 * speed / steerRate * Math.sin(half);
+                    Translation2d wrong = went.minus(wentBefore).minus(new Translation2d(chord, halfway));
+                    assertEquals(0.0, wrong.getNorm(), 0.002, silent + " silent, sample " + sample);
+                }
+                wentBefore = sample % 20 == 19 ? went : wentBefore;
                 if (!pause) {
                     if (sample > 0 && sample % 20 != 9) { // the first after a pause goes halfway
                         assertEquals(0.0, after[0].angle.minus(raw[0].angle).getRadians(), 1e-9);
@@ -1058,7 +1097,7 @@ class OdometryGuardTest {
     }
 
     /**
-     * All distance of a pause was lost, and after it no two modules are ever heard in the same sample. They
+     * All distance of a long pause was lost, and after it no two modules are ever heard in the same sample. They
      * must start together all the same, or the position holds for good.
      */
     @Test
@@ -1071,6 +1110,8 @@ class OdometryGuardTest {
                 for (int apart = 1; apart < every; apart++) {
                     OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
                     boolean[] answering = new boolean[4];
+                    boolean[] late = new boolean[4];
+                    int[] heardAt = new int[4];
                     double[] says = new double[4];
                     int startedAt = -1;
                     double counted = 0.0;
@@ -1079,14 +1120,17 @@ class OdometryGuardTest {
                         boolean[] isNew = new boolean[4];
                         SwerveModulePosition[] raw = new SwerveModulePosition[4];
                         for (int i = 0; i < 4; i++) {
-                            answering[i] = i < alive;
                             int beat = alive == 2 ? i * apart : i;
                             boolean together = sample < 100 && sample % every == 0;
                             isNew[i] = i < alive && !pause && (together || (sample + beat) % every == 0);
+                            heardAt[i] = isNew[i] ? sample : heardAt[i];
+                            int silent = sample - heardAt[i]; // late after 20 ms, dead after 50 ms
+                            answering[i] = i < alive && silent <= 5;
+                            late[i] = i < alive && silent > 5 && silent <= 12;
                             says[i] = isNew[i] ? 3.0 * SAMPLE_SECS * sample : says[i];
                             raw[i] = new SwerveModulePosition(says[i], Rotation2d.ZERO);
                         }
-                        guard.update(sample * SAMPLE_SECS, answering, NONE, isNew, raw);
+                        guard.update(sample * SAMPLE_SECS, answering, late, isNew, raw);
                         if (sample == 119) {
                             assertTrue(guard.isHolding(), "the pause is lost");
                         } else if (sample > 119 && !guard.isHolding() && startedAt < 0) {
@@ -1097,7 +1141,7 @@ class OdometryGuardTest {
                         counted = sample == 150 ? guard.positions()[0].distance : counted;
                     }
                     String what = alive + " modules, every " + every + " samples, apart " + apart;
-                    assertTrue(startedAt > 0 && startedAt <= 120 + 2 * every, what + ": " + startedAt);
+                    assertTrue(startedAt > 0 && startedAt <= 121 + 2 * every, what + ": " + startedAt);
                     double went = guard.positions()[0].distance - counted;
                     assertEquals(3.0 * SAMPLE_SECS * 149, went, 0.1, what);
                 }
@@ -1105,26 +1149,55 @@ class OdometryGuardTest {
         }
     }
 
-    /** What started long ago does not wait for a second one: they would not say the same time. */
+    /** Two modules carry the position, and two others are only heard in the samples between. All count. */
     @Test
-    void aStartIsNotGoodForLong() {
-        for (int gap : new int[] {6, 7}) { // 24 and 28 ms
-            FourWheels wheels = new FourWheels();
-            wheels.answering[2] = wheels.answering[3] = false;
-            wheels.samples(20);
-            wheels.samples(20, 0, 1); // too long: all is lost
-            wheels.sample(1);
-            wheels.samples(gap - 1, 0, 1);
-            wheels.sample(0);
-            assertTrue(wheels.guard.isHolding());
-            assertEquals(gap == 6, bothCount(wheels), gap + " samples");
+    void modulesHeardBetweenTheOthersStartToo() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        for (int sample = 0; sample < 60; sample++) {
+            boolean[] answering = {true, true, sample >= 20, sample >= 20};
+            boolean even = sample % 2 == 0;
+            boolean[] isNew = {even, even, sample > 20 && !even, sample > 20 && !even};
+            SwerveModulePosition[] raw = new SwerveModulePosition[4];
+            for (int i = 0; i < 4; i++) {
+                int says = i < 2 == even ? sample : sample - 1;
+                raw[i] = new SwerveModulePosition(3.0 * SAMPLE_SECS * says, Rotation2d.ZERO);
+            }
+            guard.update(sample * SAMPLE_SECS, answering, NONE, isNew, raw);
+            if (sample > 24) {
+                assertEquals(Reject.NONE, guard.reject(2), "sample " + sample);
+                assertEquals(Reject.NONE, guard.reject(3), "sample " + sample);
+                assertFalse(guard.isHolding());
+            }
         }
     }
 
-    /** Whether the first two modules count when they are heard now, which takes that both had started. */
-    private static boolean bothCount(FourWheels wheels) {
-        wheels.sample();
-        return wheels.guard.reject(0) == Reject.NONE && wheels.guard.reject(1) == Reject.NONE;
+    /** Two pairs of modules disagree by some centimeters. The position must not go back and forth. */
+    @Test
+    void pairsThatDisagreeAndTakeTurnsDoNotShakeThePosition() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        SwerveDriveKinematics kinematics = new SwerveDriveKinematics(MODULES);
+        SwerveModulePosition[] before = guard.positions();
+        double path = 0.0;
+        double x = 0.0;
+        for (int sample = 0; sample < 500; sample++) {
+            SwerveModulePosition[] raw = new SwerveModulePosition[4];
+            boolean[] isNew = new boolean[4];
+            for (int i = 0; i < 4; i++) {
+                isNew[i] = sample < 20 || (i < 2) == (sample % 2 == 0);
+                double slipped = i < 2 && sample >= 100 ? 0.05 : 0.0;
+                int says = isNew[i] ? sample : sample - 1;
+                raw[i] = new SwerveModulePosition(3.0 * SAMPLE_SECS * says + slipped, Rotation2d.ZERO);
+            }
+            guard.update(sample * SAMPLE_SECS, ALL, NONE, isNew, raw);
+            SwerveModulePosition[] after = guard.positions();
+            Twist2d step = kinematics.toTwist2d(before, after);
+            before = after;
+            path += Math.hypot(step.dx, step.dy);
+            x += step.dx;
+            assertTrue(step.dx > -1e-9, "back by " + step.dx + " at " + sample);
+        }
+        assertEquals(3.0 * SAMPLE_SECS * 499, x, 0.05);
+        assertEquals(x, path, 1e-6);
     }
 
     /** All modules take turns: in one sample the drive messages come, in the next only the steering. */

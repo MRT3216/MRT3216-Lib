@@ -25,7 +25,12 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  *   <li>its wheel moved no farther than it could have, see below.
  * </ul>
  *
- * <p>A message is remembered until its module counts, so a reading may be up to 50 ms old then. What is
+ * <p>The guard waits until every module that answers has such a message, and then makes one step from all
+ * of them. That takes 20 ms at most: a module that is silent for longer is late, and the others go on
+ * without it. If it did not wait, modules whose messages come in turns would make a step each. They never
+ * agree to the last centimeter, so the position would go back and forth, with every sample.
+ *
+ * <p>A message is remembered until its module counts, so a reading may be some samples old then. What is
  * missing comes with its next one.
  *
  * <p>Two such modules are enough to know how the robot moved. The pose estimator needs four, so the
@@ -33,16 +38,17 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * where it is taken to be: its next message brings just the difference. If its wheel turned meanwhile, it
  * is taken to have gone in the direction halfway between its two angles. With fewer than two, the guard
  * waits, for at most 60 ms, as long as at least two may still say how far they went: nothing moves, and
- * the next step brings the whole distance. If not even two are left, or it takes longer, that distance is lost, the position holds (heading
- * still follows the gyro, and vision still corrects) and all start over together.
+ * the next step brings the whole distance. If not even two are left, or it takes longer, that distance
+ * is lost, the position holds (heading still follows the gyro, and vision still corrects) and all start
+ * over together.
  *
  * <p>What tells a silent motor from one at rest is the arrival of its messages, not what they say: at
  * rest it goes on sending the same position.
  *
  * <p>After a pause of the bus a step is longer than a wheel can go in one sample. It counts if it is no
  * farther than that from where the wheel's speed just before the pause would have taken it, and no
- * farther than the fastest wheel gets in the pause. While two modules are heard no step is longer than
- * a sample, so a module that was silent alone gets no more room than ever.
+ * farther than the fastest wheel gets in the pause. While two modules are heard no step is much
+ * longer than those 20 ms, so a module that was silent alone gets no more room than that, however long.
  *
  * <p>Known limit: an encoder that jumps while fewer than two modules are heard, onward and about as far as
  * its wheel would have rolled, counts. Nothing can tell it from a real pause. It is one module of four,
@@ -55,17 +61,16 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * the guard says that it holds.
  *
  * <p>Known limit: at more than about 1.5 m/s a good wheel can be taken for a jump when messages of
- * several modules go missing in turns: its reading was old when it last counted, so the next one brings more than a wheel can go in one sample. It starts anew. With
- * two others nothing is lost; without them the distance is, and the guard says that it holds.
+ * several modules go missing in turns: its reading was old when it last counted, so the next one brings
+ * more than a wheel can go in one sample. It starts anew. With two others nothing is lost; without them
+ * the distance is, and the guard says that it holds.
  *
  * <p>Known limit: during one pause an encoder starts anew and, of the other three modules, two die. Only
  * one module then knows the distance of that pause, and one is not enough, so it is lost once, in the
  * same way.
  *
- * <p>A module that jumped, or that comes back, starts at the next step, from its reading then, and counts
- * from the one after. After a loss two modules may start up to 25 ms apart, else slow messages that never
- * come together would hold the position for good. Known limit: that can cost a few centimeters once, and
- * without a gyro a false turn of up to about 0.1 rad.
+ * <p>A module that jumped, or that comes back, starts at the next step, from its last reading then, and
+ * counts from the one after. So all that are heard start together, whenever their messages come.
  *
  * <p>Pure: fed logged inputs, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -105,12 +110,6 @@ final class OdometryGuard {
      */
     static final double MAX_PAUSE_SECS = 0.06;
 
-    /**
-     * After a loss, two modules whose messages never come in the same sample must still start together: a
-     * baseline of one is good for this long. A bit more than the time between two messages at 50 a second.
-     */
-    private static final double START_SECS = 0.025;
-
     /** A wheel's speed is measured over at least this long, so timestamp jitter does not matter. */
     private static final double SPEED_WINDOW_SECS = 0.02;
 
@@ -126,8 +125,6 @@ final class OdometryGuard {
     /** Whether a message of its drive motor came since then. */
     private final boolean[] hasNews;
     private final boolean[] hasBaseline;
-    /** When it was set. */
-    private final double[] baselineTime;
     /** When the last step was counted. */
     private double lastStepTime = Double.NaN;
     /** Each wheel's speed before the last pause, and the measurement now running. */
@@ -142,7 +139,8 @@ final class OdometryGuard {
     private double lastTimestamp = Double.NaN;
     private double headingChangeRad = 0.0;
     private int usedCount = 0;
-    private boolean waiting = false;
+    /** Whether the last step was lost. */
+    private boolean holding = false;
 
     /**
      * @param modules module positions relative to the robot center
@@ -154,7 +152,6 @@ final class OdometryGuard {
         int n = modules.length;
         lastRaw = new SwerveModulePosition[n];
         hasBaseline = new boolean[n];
-        baselineTime = new double[n];
         stoodIn = new Translation2d[n];
         wasSilent = new boolean[n];
         hasNews = new boolean[n];
@@ -199,8 +196,10 @@ final class OdometryGuard {
         Translation2d[] moved = new Translation2d[n];
         usedCount = 0;
         int silent = 0;
+        boolean allHeard = true;
         for (int i = 0; i < n; i++) {
             hasNews[i] |= isNew[i];
+            allHeard &= !answering[i] || hasNews[i];
             Reject reject = Reject.NONE;
             if (!answering[i] && !late[i]) {
                 reject = Reject.NOT_ANSWERING;
@@ -232,11 +231,12 @@ final class OdometryGuard {
 
         headingChangeRad = 0.0;
         boolean known = usedCount >= MIN_MODULES;
-        waiting = !known && usedCount + silent >= MIN_MODULES && stepSecs <= MAX_PAUSE_SECS;
-        if (waiting) {
+        boolean worthWaiting = !allHeard || !known && usedCount + silent >= MIN_MODULES;
+        if (worthWaiting && stepSecs <= MAX_PAUSE_SECS) {
             Arrays.fill(wasSilent, true);
             return; // every baseline stays: the next step brings all of the distance
         }
+        holding = !known;
         boolean[] measured = new boolean[n];
         for (int i = 0; i < n; i++) {
             measured[i] = moved[i] != null;
@@ -255,12 +255,8 @@ final class OdometryGuard {
                 wasSilent[i] = true;
                 continue;
             }
-            if (!known && hasBaseline[i] && !measured[i] && timestamp - baselineTime[i] <= START_SECS) {
-                continue; // its baseline is from just now, good enough to go on together with the next one
-            }
-            // A module that starts needs a reading from this moment: the others go on from here too
-            hasBaseline[i] = measured[i] && known || answering[i] && isNew[i] && isFinite(raw[i]);
-            baselineTime[i] = timestamp;
+            // A module that starts needs a reading as new as the others': they go on from here too
+            hasBaseline[i] = answering[i] && hasNews[i] && isFinite(raw[i]);
             lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
             stoodIn[i] = Translation2d.ZERO;
             wasSilent[i] = false;
@@ -448,11 +444,11 @@ final class OdometryGuard {
     }
 
     /**
-     * Whether too few modules counted in the last sample to know how the robot moved. Not while it only
-     * waits for a late one: then nothing is lost yet.
+     * Whether too few modules counted in the last step to know how the robot moved. While it only waits
+     * this stays as it was: nothing more is lost yet, and what was lost has not started again.
      */
     boolean isHolding() {
-        return usedCount < MIN_MODULES && !waiting;
+        return holding;
     }
 
     /** Why a module did not count in the last sample. */

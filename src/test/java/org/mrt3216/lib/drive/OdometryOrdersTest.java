@@ -74,8 +74,6 @@ class OdometryOrdersTest {
         /** Where each module got, in robot directions. */
         final Translation2d[] went = new Translation2d[4];
         final double[] lastHeard = new double[4];
-        /** When it last counted or started. */
-        final double[] startedAt = {-1.0, -1.0, -1.0, -1.0};
         /** What it said when it last counted, and where the guard had it then and one sample ago. */
         final double[] said = new double[4];
         final Translation2d[] wentThen = new Translation2d[4];
@@ -106,11 +104,18 @@ class OdometryOrdersTest {
 
         /** The same with every module dead that would be silent for longer than a reading may be old. */
         void sampleWithAge(State[] states) {
+            sampleWithAge(states, false);
+        }
+
+        /** @param lateToo whether one that only repeats itself is late after 20 ms, as on a robot */
+        void sampleWithAge(State[] states, boolean lateToo) {
             State[] aged = states.clone();
             for (int i = 0; i < 4; i++) {
                 double age = time + sampleSecs - lastHeard[i];
                 if (aged[i] != State.HEARD && age > PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
                     aged[i] = State.DEAD;
+                } else if (lateToo && aged[i] == State.REPEATS && age > 0.02) {
+                    aged[i] = State.LATE;
                 }
             }
             sample(aged);
@@ -150,12 +155,11 @@ class OdometryOrdersTest {
 
         /**
          * The rule: a module knows how far it went since the last counted step, unless it died or its
-         * encoder started anew since. While two know, nothing may get lost, and a step counts as soon as
-         * two of them were heard since the last one. With fewer, or when that takes too long, the time
-         * since the last step is lost, once.
+         * encoder started anew since. While two know, nothing may get lost. A step waits until every module
+         * that answers was heard since the last one, and at least two that know. With fewer than two, or
+         * when that takes too long, the time since the last step is lost, once.
          *
-         * <p>After a loss, a module goes on from where it last counted or started if that is no more than 25 ms
-         * ago. So two that are never heard together can start.
+         * <p>Every module that was heard goes on from a step, or starts with it.
          *
          * <p>Known limit: a good wheel whose reading is farther than a wheel can go in one sample from
          * where the guard has it may be taken for a jump. Never a nearer one. It then starts anew.
@@ -163,6 +167,7 @@ class OdometryOrdersTest {
         void expect(State[] states) {
             int know = 0;
             int heard = 0;
+            boolean allHeard = true;
             for (int i = 0; i < 4; i++) {
                 boolean anew = states[i] == State.HEARD && restarted[i];
                 if (guard.reject(i) == Reject.JUMP && !anew) {
@@ -178,29 +183,28 @@ class OdometryOrdersTest {
                 restarted[i] &= !anew;
                 news[i] |= states[i] == State.HEARD;
                 boolean good = states[i] == State.HEARD || states[i] == State.REPEATS;
+                allHeard &= !good || news[i];
                 know += knows[i] ? 1 : 0;
                 heard += knows[i] && news[i] && good ? 1 : 0;
             }
-            lost = know < 2 || (heard < 2 && time - lastStep > OdometryGuard.MAX_PAUSE_SECS);
-            if (!lost && heard < 2) {
-                return; // wait
+            boolean waits = !allHeard || (heard < 2 && know >= 2);
+            if (waits && time - lastStep <= OdometryGuard.MAX_PAUSE_SECS) {
+                return; // the alert stays as it was
             }
+            lost = heard < 2;
             double stepSecs = time - lastStep;
             drivenSecs += lost ? 0.0 : stepSecs;
             lastStep = time;
             for (int i = 0; i < 4; i++) {
                 boolean good = states[i] == State.HEARD || states[i] == State.REPEATS;
-                if (lost && knows[i] && !(news[i] && good) && time - startedAt[i] <= 0.025) {
-                    continue;
-                }
                 boolean counts = knows[i] && news[i] && good && !lost;
-                startedAt[i] = counts || lost || !knows[i] ? time : startedAt[i];
                 if (counts || lost || !knows[i]) {
                     said[i] = reported[i];
                     wentThen[i] = went[i];
                 }
+                boolean starts = news[i] && good;
                 news[i] &= !(counts || lost || !knows[i]);
-                knows[i] = (knows[i] && !lost) || states[i] == State.HEARD;
+                knows[i] = (knows[i] && !lost) || starts;
             }
         }
 
@@ -311,7 +315,7 @@ class OdometryOrdersTest {
                 }
                 what.append(' ').append(Arrays.toString(states)).append(length);
                 for (int i = 0; i < length; i++) {
-                    robot.sampleWithAge(states);
+                    robot.sampleWithAge(states, run % 2 == 0);
                     robot.check(what.toString());
                 }
             }
@@ -321,7 +325,8 @@ class OdometryOrdersTest {
         for (int fast = 0; fast < 3; fast++) {
             assertEquals(0, refused[0][fast] + refused[1][fast], "refused at " + speeds[fast] + " m/s");
         }
-        assertTrue(refused[0][5] < 200, "at top speed, 250 samples a second: " + refused[0][5]);
+        // About 18 in 100 of these made-up orders, 0 with evenly lost messages: the known limit
+        assertTrue(refused[0][5] < 400, "at top speed, 250 samples a second: " + refused[0][5]);
     }
 
     /**
@@ -382,6 +387,7 @@ class OdometryOrdersTest {
     @Test
     void anOldSteeringAngleMovesNothing() {
         for (boolean late : new boolean[] {false, true}) {
+            int counted = 0;
             OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
             for (int sample = 1; sample <= 20; sample++) {
                 boolean old = sample > 10;
@@ -391,7 +397,7 @@ class OdometryOrdersTest {
                     Rotation2d angle = old && i >= 2 ? Rotation2d.fromDegrees(-90.0) : Rotation2d.ZERO;
                     raw[i] = new SwerveModulePosition(0.016 * (late || !old || i < 2 ? sample : 10), angle);
                 }
-                boolean good = !(old && late);
+                boolean good = !(old && (late || sample > 15)); // late after 20 ms
                 guard.update(
                         sample * SAMPLE_SECS,
                         new boolean[] {true, true, good, good},
@@ -399,9 +405,11 @@ class OdometryOrdersTest {
                         new boolean[] {true, true, late || !old, late || !old},
                         raw);
                 assertEquals(0.0, guard.headingChangeRad(), 1e-9);
+                boolean waits = old && good;
+                counted = waits ? counted : sample - 1;
                 for (int i = 0; i < 4; i++) {
                     SwerveModulePosition now = guard.positions()[i];
-                    assertEquals(0.016 * (sample - 1), now.distance, 1e-9, i + " at " + sample);
+                    assertEquals(0.016 * counted, now.distance, 1e-9, i + " at " + sample);
                     assertEquals(0.0, now.angle.getRadians(), 1e-9, i + " at " + sample);
                 }
             }
@@ -409,11 +417,11 @@ class OdometryOrdersTest {
     }
 
     /**
-     * An encoder that jumps while two others are heard: what counts of it is never more than the limit
-     * of a single normal step (0.12 m), whoever is silent and for how long.
+     * An encoder that jumps while two others are heard: the guard waits for it for 20 ms, and then goes on
+     * without it. So its room is that of a step so long and no more, however long it is silent.
      */
     @Test
-    void whileTwoAreHeardAJumpGetsNoMoreRoomThanEver() {
+    void whileTwoAreHeardAJumpGetsNoMoreRoomThanAStepOf20Ms() {
         for (int silent = 1; silent <= 12; silent++) {
             for (double sampleSecs : new double[] {0.004, 0.01, 0.014}) {
                 for (double jump : new double[] {-0.15, -0.121, -0.119, 0.119, 0.121, 0.15, 0.3}) {
@@ -423,17 +431,23 @@ class OdometryOrdersTest {
                     }
                     State[] alone = {State.REPEATS, State.HEARD, State.HEARD, State.REPEATS};
                     for (int i = 0; i < silent; i++) {
-                        robot.sample(alone);
+                        robot.sampleWithAge(alone, true);
                     }
                     robot.offset[0] = jump;
+                    boolean died = robot.guard.reject(0) == Reject.NOT_ANSWERING;
+                    assertTrue(!died || silent * sampleSecs > 0.039, "not dead before 40 ms");
+                    double stepSecs = robot.time + sampleSecs - robot.lastStep;
+                    assertTrue(stepSecs < 0.02 + sampleSecs + 1e-9, "it waits no longer: " + stepSecs);
                     robot.sample(ALL_HEARD);
-                    // The step itself, 4 m/s for one sample, is part of what may not be too long
-                    double step = 4.0 * sampleSecs + jump;
-                    boolean tooFar = Math.abs(step) > 0.12;
+                    // The step itself, 4 m/s, is part of what may not be too long
+                    double step = 4.0 * stepSecs + jump;
+                    boolean fits = Math.abs(jump) <= 0.12 && Math.abs(step) <= 5.0 * stepSecs + 0.02;
+                    boolean tooFar = Math.abs(step) > 0.12 && !fits;
                     String what = silent + " samples of " + sampleSecs + ", " + jump;
-                    assertEquals(tooFar ? Reject.JUMP : Reject.NONE, robot.guard.reject(0), what);
+                    Reject alive = tooFar ? Reject.JUMP : Reject.NONE;
+                    assertEquals(died ? Reject.NEW_BASELINE : alive, robot.guard.reject(0), what);
                     double off = robot.guard.positions()[1].distance - 4.0 * (robot.time - sampleSecs);
-                    assertTrue(Math.abs(off) < 1e-6 || !tooFar, what);
+                    assertTrue(Math.abs(off) < 1e-6 || !(tooFar || died), what);
                 }
             }
         }
