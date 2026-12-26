@@ -304,33 +304,8 @@ class OdometryGuardTest {
     }
 
     private static boolean isHeldAlertOn() {
-        return isAlertOn("Too few swerve modules");
-    }
-
-    private static boolean isLossyAlertOn() {
-        return isAlertOn("Swerve modules keep missing messages");
-    }
-
-    private static boolean isAlertOn(String start) {
-        return Arrays.stream(AlertSim.getActive()).anyMatch(alert -> alert.text.startsWith(start));
-    }
-
-    /** One module drops out in every loop: the others stand in, but a little is lost each time. */
-    @Test
-    void modulesThatKeepMissingMessagesRaiseAnAlert() {
-        start();
-        roll(2.0, 0.2);
-        assertFalse(isLossyAlertOn());
-        io[2].late = true;
-        io[2].firstGoodSample = 2;
-        roll(2.0, 0.22);
-        assertFalse(isLossyAlertOn(), "eleven times");
-        roll(2.0, 0.02);
-        assertTrue(isLossyAlertOn(), "twelve times");
-        assertFalse(isHeldAlertOn(), "the position still moves");
-        io[2].firstGoodSample = 0;
-        roll(2.0, 1.2);
-        assertFalse(isLossyAlertOn(), "goes out by itself");
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(alert -> alert.text.startsWith("Too few swerve modules"));
     }
 
     @Test
@@ -632,31 +607,43 @@ class OdometryGuardTest {
         }
     }
 
-    /** Every module good or late in each of four samples, in every order, with none, one or two dead. */
+    /**
+     * Every module good, late or dead in each of four samples, in every order. Without skipping, a sample
+     * counts when two modules are good that were good in the one before, and else its time is lost. The
+     * guard never loses more than that, and nothing in a pause that begins and ends for all at once.
+     */
     @Test
-    void inWhateverOrderModulesAreLateNothingIsLost() {
-        for (String dead : new String[] {"....", "d...", ".d.d", "dd.."}) {
-            for (int order = 0; order < 1 << 16; order++) {
-                Rolling robot = new Rolling();
-                robot.sample("gggg");
-                robot.sample("gggg");
-                StringBuilder all = new StringBuilder(dead);
-                for (int sample = 0; sample < 5; sample++) {
-                    char[] now = "gggg".toCharArray(); // the fifth: everyone is back
-                    for (int i = 0; i < 4; i++) {
-                        if (dead.charAt(i) == 'd') {
-                            now[i] = 'd';
-                        } else if (sample < 4 && (order >> (4 * sample + i) & 1) != 0) {
-                            now[i] = 'l';
-                        }
-                    }
-                    robot.sample(new String(now));
-                    all.append(' ').append(now);
-                    assertFalse(robot.guard.isHolding(), all.toString());
+    void whateverIsLateOrDiesNoMoreIsLostThanWithoutSkipping() {
+        int better = 0;
+        for (int order = 0; order < 81 * 81 * 81 * 81; order += order % 7 == 0 ? 1 : 6) {
+            Rolling robot = new Rolling();
+            robot.sample("gggg");
+            robot.sample("gggg");
+            String before = "gggg";
+            StringBuilder all = new StringBuilder();
+            int lost = 0;
+            boolean allAlike = true;
+            int rest = order;
+            for (int sample = 0; sample < 6; sample++) {
+                char[] now = new char[4];
+                int both = 0;
+                for (int i = 0; i < 4; i++) {
+                    now[i] = sample < 4 ? "gld".charAt(rest % 3) : 'g'; // then everyone is back
+                    rest /= sample < 4 ? 3 : 1;
+                    both += now[i] == 'g' && before.charAt(i) == 'g' ? 1 : 0;
+                    allAlike &= now[i] == now[0] && now[i] != 'd';
                 }
-                robot.assertNothingLost(all.toString());
+                lost += both >= 2 ? 0 : 1;
+                before = new String(now);
+                all.append(before).append(' ');
+                robot.sample(before);
             }
+            double limit = allAlike ? 0.0 : lost * SAMPLE_SECS;
+            assertTrue(robot.missingSecs() < limit + 1e-9, all + "lost " + robot.missingSecs());
+            assertTrue(robot.missingSecs() > -1e-9, all + "counted twice");
+            better += robot.missingSecs() < lost * SAMPLE_SECS - 1e-9 ? 1 : 0;
         }
+        assertTrue(better > 0);
     }
 
     /** As long as readings can be late, and no longer: then the position holds, and says so. */
@@ -713,6 +700,23 @@ class OdometryGuardTest {
         assertTrue(robot.guard.isHolding());
     }
 
+    /** One module was out when the pause began. It is back, one other is, and two have died. */
+    @Test
+    void whenTwoAreBackNobodyWaitsForTheDead() {
+        Rolling robot = new Rolling();
+        robot.sample("gggg");
+        robot.sample("gggg");
+        robot.sample("lggg");
+        robot.sample("llll");
+        robot.sample("llll");
+        assertFalse(robot.guard.isHolding());
+        robot.sample("ggll"); // 2 and 3 may be dead: nobody can know yet
+        assertTrue(robot.guard.isHolding());
+        robot.sample("ggll");
+        assertFalse(robot.guard.isHolding(), "the two that are back go on alone");
+        assertEquals(3 * SAMPLE_SECS, robot.missingSecs(), 1e-9);
+    }
+
     /** Two good modules show how the robot moves: nobody waits for the others. */
     @Test
     void whileTwoAreGoodNobodyWaits() {
@@ -726,74 +730,110 @@ class OdometryGuardTest {
         assertEquals(40, robot.guard.rejectCount(1));
     }
 
-    /** Twelve times in a second, whichever modules it is, and only while that is a second ago at most. */
+    /** A pause makes a step long. One wheel that says it went farther than the others jumped. */
     @Test
-    void modulesThatDropOutTooOftenLoseDistance() {
-        for (double sampleSecs : new double[] {0.004, 0.015, 0.045, 0.047}) {
-            Rolling robot = new Rolling();
-            robot.sampleSecs = sampleSecs;
-            robot.sample("gggg");
-            assertFalse(robot.guard.isLosingDistance());
-            for (int i = 1; i <= 40; i++) {
-                robot.sample(new String[] {"lggg", "gdgg", "ggdg"}[i % 3]);
-                assertFalse(robot.guard.isHolding());
-                // The twelfth last one was eleven dropouts of two samples ago
-                boolean often = i >= 12 && 11 * 2 * sampleSecs <= 1.0;
-                assertEquals(often, robot.guard.isLosingDistance(), i + " times, " + sampleSecs);
-                robot.sample("gggg");
-            }
-            for (int i = 1; i * sampleSecs < 1.0; i++) {
-                robot.sample("gggg");
-            }
-            assertFalse(robot.guard.isLosingDistance(), "over");
-        }
-    }
-
-    /** What stays silent, or is only skipped, is no reason for that alert. */
-    @Test
-    void aDeadModuleOrAShortPauseDoesNotCountAsDroppingOutOften() {
-        Rolling robot = new Rolling();
-        robot.sample("gggg");
-        for (int i = 0; i < 300; i++) {
-            robot.sample(i % 2 == 0 ? "gldg" : "gddg");
-            assertFalse(robot.guard.isLosingDistance());
-        }
-        robot = new Rolling();
-        robot.sample("gggg");
-        for (int pause = 0; pause < 3; pause++) {
-            // Modules go silent one after the other, and come back in turns
-            for (String now : "glgg gllg gllg llll llll llll llll gllg gggl gggg gggg".split(" ")) {
-                robot.sample(now);
-                assertFalse(robot.guard.isLosingDistance(), "pause " + pause);
-            }
-        }
-        robot = new Rolling();
-        robot.sample("gggg");
-        for (int i = 0; i < 100; i++) {
-            robot.sample("llll");
-            robot.sample("gggg");
-            assertFalse(robot.guard.isLosingDistance(), "skipped, so nothing is lost");
-        }
-        robot.assertNothingLost("skipped every second sample");
-    }
-
-    /** After a pause a wheel may have gone as far as in its whole time, and no farther. */
-    @Test
-    void aJumpAfterAPauseGetsTheRoomOfThatPauseOnly() {
-        for (int late = 0; late <= 14; late++) {
-            double secs = Math.max(0.02, (late + 1) * SAMPLE_SECS);
-            double room = MAX_SPEED * 1.25 * secs + 0.02;
-            for (double jump : new double[] {room - 0.001, room + 0.001, -room + 0.001, -room - 0.001}) {
-                OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
-                guard.update(1.0, ALL, NEVER_LATE, positions(0.5));
-                for (int i = 1; i <= late; i++) {
-                    guard.update(1.0 + i * SAMPLE_SECS, new boolean[4], ALL, positions(0.5));
+    void aJumpDuringAPauseIsSeenByTheOtherWheels() {
+        for (double others : new double[] {0.0, 0.05, -0.05}) {
+            for (boolean allGood : new boolean[] {true, false}) {
+                // While one is missing, only what a wheel can do in 36 ms
+                double room = allGood ? 1.5 * Math.abs(others) + 0.02 : MAX_SPEED * 1.25 * 0.036 + 0.02;
+                for (double travel : new double[] {room - 0.001, room + 0.001, 0.001 - room, -0.001 - room}) {
+                    OdometryGuard guard = pausedAt(0.5, 8);
+                    SwerveModulePosition[] raw = positions(0.5 + others);
+                    raw[1] = new SwerveModulePosition(0.5 + travel, Rotation2d.ZERO);
+                    guard.update(1.036, new boolean[] {true, true, true, allGood}, NEVER_LATE, raw);
+                    Reject wanted = Math.abs(travel) < room ? Reject.NONE : Reject.JUMP;
+                    assertEquals(wanted, guard.reject(1), others + " others, " + travel);
+                    assertEquals(Reject.NONE, guard.reject(0));
+                    // Only that one step: the next has the usual room again
+                    raw[1] = new SwerveModulePosition(0.5 + travel + 0.1, Rotation2d.ZERO);
+                    guard.update(1.040, ALL, NEVER_LATE, raw);
+                    assertEquals(Reject.NONE, guard.reject(1));
                 }
-                SwerveModulePosition[] raw = positions(0.5);
-                raw[1] = new SwerveModulePosition(0.5 + jump, Rotation2d.ZERO);
-                guard.update(1.0 + (late + 1) * SAMPLE_SECS, ALL, NEVER_LATE, raw);
-                Reject wanted = Math.abs(jump) < room ? Reject.NONE : Reject.JUMP;
-                assertEquals(wanted, guard.reject(1), late + " late samples, " + jump);
+            }
+        }
+    }
+
+    /** A module that only starts anew after the pause cannot say how far the others went. */
+    @Test
+    void aModuleThatWasOutBeforeThePauseIsStillMissingRightAfterIt() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(1.0, ALL, NEVER_LATE, positions(0.5));
+        guard.update(1.004, new boolean[] {false, true, true, true}, NEVER_LATE, positions(0.5));
+        for (int i = 2; i <= 8; i++) {
+            guard.update(1.0 + i * SAMPLE_SECS, new boolean[4], ALL, positions(0.5));
+        }
+        SwerveModulePosition[] raw = positions(0.5);
+        raw[1] = new SwerveModulePosition(0.6, Rotation2d.ZERO);
+        guard.update(1.036, ALL, NEVER_LATE, raw);
+        assertEquals(Reject.NEW_BASELINE, guard.reject(0));
+        assertEquals(Reject.NONE, guard.reject(1));
+    }
+
+    /** Two wheels, or all that jump together, have only the limit of what a wheel can do in that time. */
+    @Test
+    void afterAPauseNoWheelWentFartherThanItCan() {
+        for (int late = 5; late <= 14; late++) {
+            double room = MAX_SPEED * 1.25 * (late + 1) * SAMPLE_SECS + 0.02;
+            for (int good = 2; good <= 4; good++) {
+                for (double travel : new double[] {room - 0.001, room + 0.001}) {
+                    OdometryGuard guard = pausedAt(0.5, late);
+                    boolean[] answering = {true, true, good > 2, good > 3};
+                    guard.update(
+                            1.0 + (late + 1) * SAMPLE_SECS, answering, NEVER_LATE, positions(0.5 + travel));
+                    Reject wanted = travel < room ? Reject.NONE : Reject.JUMP;
+                    assertEquals(wanted, guard.reject(1), late + " late samples, " + travel);
+                    assertEquals(travel > room, guard.isHolding());
+                }
+            }
+            OdometryGuard guard = pausedAt(0.5, late); // one of two stands still: which one is wrong?
+            SwerveModulePosition[] raw = positions(0.5);
+            raw[1] = new SwerveModulePosition(0.5 + room - 0.001, Rotation2d.ZERO);
+            guard.update(
+                    1.0 + (late + 1) * SAMPLE_SECS, new boolean[] {true, true, false, false}, NEVER_LATE, raw);
+            assertEquals(Reject.NONE, guard.reject(1));
+        }
+    }
+
+    /** All wheels at {@code meters} at 1 s, and late for so many samples after it. */
+    private static OdometryGuard pausedAt(double meters, int late) {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(1.0, ALL, NEVER_LATE, positions(meters));
+        for (int i = 1; i <= late; i++) {
+            guard.update(1.0 + i * SAMPLE_SECS, new boolean[4], ALL, positions(meters));
+        }
+        return guard;
+    }
+
+    /** Driving and turning at once makes one wheel much faster than another. None of that is a jump. */
+    @Test
+    void noWayOfDrivingLooksLikeAJumpAfterAPause() {
+        for (int out = -1; out < 4; out++) {
+            for (int late = 1; late <= 9; late++) {
+                for (double wheelTurn = -2.0; wheelTurn <= 2.0; wheelTurn += 0.25) {
+                    for (int direction = 0; direction < 24; direction++) {
+                        double turn = wheelTurn / MODULES[0].getNorm();
+                        Translation2d drive =
+                                new Translation2d(4.0 - Math.abs(wheelTurn), Rotation2d.fromDegrees(15 * direction));
+                        OdometryGuard guard = pausedAt(0.0, late);
+                        double secs = (late + 1) * SAMPLE_SECS;
+                        SwerveModulePosition[] raw = new SwerveModulePosition[4];
+                        boolean[] answering = new boolean[4];
+                        for (int i = 0; i < 4; i++) {
+                            double x = drive.getX() - turn * MODULES[i].getY();
+                            double y = drive.getY() + turn * MODULES[i].getX();
+                            raw[i] =
+                                    new SwerveModulePosition(
+                                            Math.hypot(x, y) * secs, new Rotation2d(Math.atan2(y, x)));
+                            answering[i] = i != out;
+                        }
+                        guard.update(1.0 + secs, answering, NEVER_LATE, raw);
+                        for (int i = 0; i < 4; i++) {
+                            Reject wanted = i == out ? Reject.NOT_ANSWERING : Reject.NONE;
+                            assertEquals(wanted, guard.reject(i), out + " out, " + drive + ", " + turn);
+                        }
+                    }
+                }
             }
         }
     }
