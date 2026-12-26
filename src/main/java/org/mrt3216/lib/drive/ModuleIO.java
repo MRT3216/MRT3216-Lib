@@ -46,12 +46,22 @@ public interface ModuleIO {
         public int turnFaultField = 0;
         /** True for the loop in which the turn motor reported a reboot. */
         public boolean turnResetOccurred = false;
+        /** The turn motor's own encoder, in module rotations. It does not know where zero is. */
+        public double turnRotorRotations = 0.0;
+        /**
+         * The turn motor cannot point the wheel, or nobody knows where it points: its CANcoder is
+         * dead. The wheel must not be driven (see {@link SteerFallback}). False from an IO that
+         * cannot tell.
+         */
+        public boolean turnSteeringLost = false;
+        /** The CANcoder is dead and the turn motor steers by its own encoder instead. */
+        public boolean turnOnMotorEncoder = false;
         /** The same as {@link #driveProLicenseMissing}, for the turn motor (FOC and fused CANcoder). */
         public boolean turnProLicenseMissing = false;
 
         /**
          * For each odometry sample, whether both motors' positions were arriving when it was taken,
-         * with no debounce. {@link OdometryGuard} leaves the module out of the samples that are
+         * with no debounce, and the module's angle was real. {@link OdometryGuard} leaves the module out of the samples that are
          * false. A sample with no entry counts as good: an IO that cannot tell, or a log from before
          * this field existed.
          */

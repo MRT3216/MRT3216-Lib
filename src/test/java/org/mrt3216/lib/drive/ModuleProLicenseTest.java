@@ -103,8 +103,8 @@ class ModuleProLicenseTest {
                         },
                         2,
                         constants());
-        Alert drive = alert(2, 5);
-        Alert turn = alert(2, 6);
+        Alert drive = alert(2, 7);
+        Alert turn = alert(2, 8);
         assertTrue(drive.getText().startsWith("Drive motor on module 2 has no Phoenix Pro license"));
         assertTrue(turn.getText().startsWith("Turn motor on module 2 has no Phoenix Pro license"));
         for (boolean[] now : new boolean[][] {{true, false}, {false, true}, {true, true}, {false, false}}) {

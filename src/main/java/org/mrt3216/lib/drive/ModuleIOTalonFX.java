@@ -9,9 +9,12 @@ import static org.mrt3216.lib.util.PhoenixUtil.tryUntilOk;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.FeedbackConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.CoastOut;
+import com.ctre.phoenix6.controls.NeutralOut;
 import com.ctre.phoenix6.controls.PositionTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.TorqueCurrentFOC;
@@ -22,16 +25,19 @@ import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.ctre.phoenix6.signals.InvertedValue;
+import com.ctre.phoenix6.signals.MagnetHealthValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.ctre.phoenix6.signals.SensorDirectionValue;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Queue;
+import java.util.concurrent.atomic.AtomicReference;
 import org.mrt3216.lib.mechanisms.MotorResetMonitor;
 import org.mrt3216.lib.mechanisms.ProLicense;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.filter.Debouncer;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.util.Units;
+import org.wpilib.system.Timer;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
@@ -49,6 +55,8 @@ import org.wpilib.units.measure.Voltage;
  * adds it to the drive velocity it commands, the same way CTRE's own swerve does. The correction is
  * made here, on the hardware side, so the logged inputs are already corrected and replay is exact.
  *
+ * <p>Dead steer CANcoder: the steer motor changes to its own encoder, see {@link SteerFallback}.
+ *
  * <p>Current limits: the drive stator limit is the module's slip current. The supply limit is left
  * as the robot's {@code DriveMotorInitialConfigs} set it; Phoenix 6 defaults to 70 A, dropping to
  * 40 A after 1 s.
@@ -60,10 +68,11 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     // Hardware objects
     private final TalonFX driveTalon;
-    private final TalonFX turnTalon;
+    final TalonFX turnTalon; // not private: a test looks at what it was last told
     private final CANcoder cancoder;
 
     private final CoastOut coastRequest = new CoastOut();
+    private final NeutralOut neutralRequest = new NeutralOut();
 
     // Voltage control requests
     private final VoltageOut voltageRequest = new VoltageOut(0);
@@ -101,6 +110,29 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final StatusSignal<Current> turnSupplyCurrent;
     private final StatusSignal<Temperature> turnTemperature;
     private final StatusSignal<Integer> turnFaultField;
+    private final StatusSignal<Angle> turnRotorPosition;
+    private final StatusSignal<AngularVelocity> turnRotorVelocity;
+    private final StatusSignal<Boolean> turnSensorFault;
+    private final StatusSignal<MagnetHealthValue> turnMagnetHealth;
+
+    // What to do when the steer CANcoder dies
+    private final SteerFallback steerFallback = new SteerFallback();
+    private final FeedbackConfigs cancoderFeedback;
+    private final FeedbackConfigs motorFeedback;
+    /** Angle last asked of the steer motor, rotations; NaN when it is not told an angle. */
+    private double turnTarget = Double.NaN;
+
+    /** How an encoder change ended, and when, on the clock of Phoenix's messages. */
+    private record EncoderChange(boolean worked, double atSecs) {}
+
+    /** An encoder change that just ended, from its thread to the main loop. */
+    private final AtomicReference<EncoderChange> endedEncoderChange = new AtomicReference<>();
+
+    /** An encoder change waits this long for the motor's reply, and is tried 5 times. */
+    private static final double CHANGE_TIMEOUT_SECS = 0.1;
+
+    /** Older readings of the steer motor and the CANcoder say nothing about where the wheel points now. */
+    private static final double MAX_CHECK_AGE_SECS = 0.1;
 
     // Every request above asks for FOC (Phoenix 6 turns it on unless told not to), so both motors
     // always use Phoenix Pro.
@@ -127,6 +159,8 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final double couplingRatio;
     // Module angle (continuous rotations) when coupling tracking started; NaN until then
     private double couplingStartTurnRotations = Double.NaN;
+    private final TurnCount loopTurns = new TurnCount();
+    private final TurnCount sampleTurns = new TurnCount();
 
     /**
      * @param config drivetrain config (supplies the CAN bus and odometry rate)
@@ -136,6 +170,15 @@ public class ModuleIOTalonFX implements ModuleIO {
             SwerveConfig config,
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
                     constants) {
+        this(config, constants, PhoenixOdometryThread.getInstance());
+    }
+
+    /** For tests, which read a thread of their own by hand. */
+    ModuleIOTalonFX(
+            SwerveConfig config,
+            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+                    constants,
+            PhoenixOdometryThread odometryThread) {
         this.constants = constants;
         this.odometryFrequencyHz = config.odometryFrequencyHz();
         this.couplingRatio = couplingRatio(constants.CouplingGearRatio, constants.DriveMotorGearRatio);
@@ -181,6 +224,14 @@ public class ModuleIOTalonFX implements ModuleIO {
                                     + constants.FeedbackSource);
                 };
         turnConfig.Feedback.RotorToSensorRatio = constants.SteerMotorGearRatio;
+        cancoderFeedback = turnConfig.Feedback.clone();
+        motorFeedback =
+                turnConfig
+                        .Feedback
+                        .clone()
+                        .withFeedbackSensorSource(FeedbackSensorSourceValue.RotorSensor)
+                        .withRotorToSensorRatio(1.0)
+                        .withSensorToMechanismRatio(constants.SteerMotorGearRatio);
         turnConfig.MotionMagic.MotionMagicCruiseVelocity = 100.0 / constants.SteerMotorGearRatio;
         turnConfig.MotionMagic.MotionMagicAcceleration =
                 turnConfig.MotionMagic.MotionMagicCruiseVelocity / 0.100;
@@ -209,7 +260,6 @@ public class ModuleIOTalonFX implements ModuleIO {
                 () -> cancoder.getConfigurator().apply(cancoderConfig, 0.25));
 
         // Register with the odometry thread
-        PhoenixOdometryThread odometryThread = PhoenixOdometryThread.getInstance();
         odometryThread.configure(config.odometryFrequencyHz(), config.canFd());
         timestampQueue = odometryThread.makeTimestampQueue();
 
@@ -238,6 +288,10 @@ public class ModuleIOTalonFX implements ModuleIO {
         turnSupplyCurrent = turnTalon.getSupplyCurrent();
         turnTemperature = turnTalon.getDeviceTemp();
         turnFaultField = turnTalon.getFaultField();
+        turnRotorPosition = turnTalon.getRotorPosition();
+        turnRotorVelocity = turnTalon.getRotorVelocity();
+        turnSensorFault = turnTalon.getFault_RemoteSensorDataInvalid();
+        turnMagnetHealth = cancoder.getMagnetHealth();
         turnLicense = new ProLicense(turnTalon);
 
         applyStatusRates();
@@ -259,7 +313,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                 turnAbsolutePosition,
                 turnVelocity,
                 turnAppliedVolts,
-                turnCurrent);
+                turnCurrent,
+                turnRotorPosition,
+                turnRotorVelocity,
+                turnSensorFault);
         // Health signals (supply current, temperature, faults, license) change slowly: 10 Hz is plenty
         BaseStatusSignal.setUpdateFrequencyForAll(
                 HEALTH_SIGNAL_HZ,
@@ -270,7 +327,8 @@ public class ModuleIOTalonFX implements ModuleIO {
                 driveFaultField,
                 turnSupplyCurrent,
                 turnTemperature,
-                turnFaultField);
+                turnFaultField,
+                turnMagnetHealth);
         driveTalon.optimizeBusUtilization();
         turnTalon.optimizeBusUtilization();
     }
@@ -289,7 +347,10 @@ public class ModuleIOTalonFX implements ModuleIO {
                 driveFaultField,
                 turnSupplyCurrent,
                 turnTemperature,
-                turnFaultField);
+                turnFaultField,
+                turnMagnetHealth);
+        // On their own too: a lost one must not mark the motor disconnected
+        BaseStatusSignal.refreshAll(turnRotorPosition, turnRotorVelocity, turnSensorFault);
 
         // A reboot resets position and the status rates. Report it in the logged inputs, and put the
         // rates back once the robot is disabled.
@@ -308,10 +369,29 @@ public class ModuleIOTalonFX implements ModuleIO {
             applyStatusRates();
         }
 
-        // Start coupling tracking at the first good steer reading, so the drive position does not
-        // jump at boot by however far the module happened to be turned.
-        if (Double.isNaN(couplingStartTurnRotations) && turnStatus.isOK()) {
-            couplingStartTurnRotations = turnPosition.getValueAsDouble();
+        inputs.turnEncoderConnected = turnEncoderConnectedDebounce.calculate(turnEncoderStatus.isOK());
+        updateSteerFallback(
+                // Phoenix calls the last message of a silent motor OK for a good while
+                turnStatus.isOK()
+                        && PhoenixOdometryThread.isArriving(turnPosition, MAX_CHECK_AGE_SECS),
+                PhoenixOdometryThread.isArriving(turnRotorPosition, MAX_CHECK_AGE_SECS)
+                        && PhoenixOdometryThread.isArriving(turnRotorVelocity, MAX_CHECK_AGE_SECS)
+                        && PhoenixOdometryThread.isArriving(turnSensorFault, MAX_CHECK_AGE_SECS),
+                turnReset,
+                PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_CHECK_AGE_SECS),
+                inputs);
+        // The motor reports angle 0 while it has no CANcoder: say where the wheel really points
+        double turnRotations = turnPosition.getValueAsDouble() + steerFallback.motorShift();
+        double turnRotationsFromRotor = steerFallback.angleFrom(inputs.turnRotorRotations);
+        if (inputs.turnSteeringLost && !Double.isNaN(turnRotationsFromRotor)) {
+            turnRotations = turnRotationsFromRotor;
+        }
+
+        // Start coupling tracking at the first steer angle known to be right, so the drive position does
+        // not jump at boot by however far the module happened to be turned. A motor whose CANcoder comes
+        // later than itself says 0 at first.
+        if (Double.isNaN(couplingStartTurnRotations) && !inputs.turnSteeringLost) {
+            couplingStartTurnRotations = turnRotations;
         }
 
         // Drive inputs
@@ -319,7 +399,11 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.drivePositionRad =
                 Units.rotationsToRadians(
                         uncoupledDriveRotations(
-                                drivePosition.getValueAsDouble(), turnPosition.getValueAsDouble()));
+                                drivePosition.getValueAsDouble(),
+                                loopTurns.follow(
+                                        turnRotations,
+                                        !inputs.turnSteeringLost,
+                                        steerFallback.countStart())));
         inputs.driveVelocityRadPerSec =
                 Units.rotationsToRadians(
                         uncoupledDriveVelocity(
@@ -335,9 +419,8 @@ public class ModuleIOTalonFX implements ModuleIO {
 
         // Turn inputs
         inputs.turnConnected = turnConnectedDebounce.calculate(turnStatus.isOK());
-        inputs.turnEncoderConnected = turnEncoderConnectedDebounce.calculate(turnEncoderStatus.isOK());
         inputs.turnAbsolutePosition = Rotation2d.fromRotations(turnAbsolutePosition.getValueAsDouble());
-        inputs.turnPosition = Rotation2d.fromRotations(turnPosition.getValueAsDouble());
+        inputs.turnPosition = Rotation2d.fromRotations(turnRotations);
         inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());
         inputs.turnAppliedVolts = turnAppliedVolts.getValueAsDouble();
         inputs.turnCurrentAmps = turnCurrent.getValueAsDouble();
@@ -350,24 +433,110 @@ public class ModuleIOTalonFX implements ModuleIO {
         // drive and turn sample i were read together.
         inputs.odometryTimestamps =
                 timestampQueue.stream().mapToDouble((Double value) -> value).toArray();
-        double[] turnRotations = turnPositionQueue.stream().mapToDouble(Double::doubleValue).toArray();
+        double[] turnSamples = turnPositionQueue.stream()
+                        .mapToDouble(rotations -> rotations + steerFallback.motorShift())
+                        .toArray();
+        inputs.odometryValid = new boolean[odometryValidQueue.size()];
+        for (int i = 0; i < inputs.odometryValid.length; i++) {
+            inputs.odometryValid[i] =
+                    odometryValidQueue.remove() && steerFallback.isOdometryTrusted();
+        }
         double[] driveRotations =
                 drivePositionQueue.stream().mapToDouble(Double::doubleValue).toArray();
-        int sampleCount = Math.min(turnRotations.length, driveRotations.length);
+        int sampleCount = Math.min(turnSamples.length, driveRotations.length);
         inputs.odometryDrivePositionsRad = new double[sampleCount];
         inputs.odometryTurnPositions = new Rotation2d[sampleCount];
         for (int i = 0; i < sampleCount; i++) {
             inputs.odometryDrivePositionsRad[i] =
-                    Units.rotationsToRadians(uncoupledDriveRotations(driveRotations[i], turnRotations[i]));
-            inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnRotations[i]);
-        }
-        inputs.odometryValid = new boolean[odometryValidQueue.size()];
-        for (int i = 0; i < inputs.odometryValid.length; i++) {
-            inputs.odometryValid[i] = odometryValidQueue.remove();
+                    Units.rotationsToRadians(
+                            uncoupledDriveRotations(
+                                    driveRotations[i],
+                                    sampleTurns.follow(
+                                            turnSamples[i],
+                                            i >= inputs.odometryValid.length || inputs.odometryValid[i],
+                                            steerFallback.countStart())));
+            inputs.odometryTurnPositions[i] = Rotation2d.fromRotations(turnSamples[i]);
         }
         timestampQueue.clear();
         drivePositionQueue.clear();
         turnPositionQueue.clear();
+    }
+
+    /** Feeds {@link SteerFallback} and starts what it asks for. */
+    private void updateSteerFallback(
+            boolean motorAnswering,
+            boolean checksAnswering,
+            boolean motorReset,
+            boolean encoderAnswering,
+            ModuleIOInputs inputs) {
+        double now = Timer.getMonotonicTimestamp();
+        EncoderChange ended = endedEncoderChange.getAndSet(null);
+        if (ended != null) {
+            steerFallback.finished(now, ended.worked(), ended.atSecs());
+        }
+        // All angles moved on to the same moment: their messages are sent separately
+        double position =
+                BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnPosition, turnVelocity);
+        double encoderAngle =
+                BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAbsolutePosition, turnVelocity);
+        double rotor =
+                BaseStatusSignal.getLatencyCompensatedValueAsDouble(
+                                turnRotorPosition, turnRotorVelocity)
+                        / constants.SteerMotorGearRatio;
+        SteerFallback.Action action =
+                steerFallback.update(
+                        now,
+                        new SteerFallback.Reading(
+                                motorAnswering,
+                                checksAnswering,
+                                motorReset,
+                                turnSensorFault.getValue(),
+                                encoderAnswering,
+                                // The last word counts: a missed message says nothing good
+                                turnMagnetHealth.getValue() == MagnetHealthValue.Magnet_Red,
+                                encoderAngle,
+                                position,
+                                PhoenixOdometryThread.frameTime(turnPosition),
+                                rotor,
+                                turnRotorVelocity.getValueAsDouble() / constants.SteerMotorGearRatio,
+                                turnAppliedVolts.getValueAsDouble(),
+                                turnTarget,
+                                RobotState.isDisabled()));
+        switch (action) {
+            case NONE -> {}
+            case USE_MOTOR_ENCODER -> startEncoderChange(motorFeedback);
+            case USE_CANCODER -> startEncoderChange(cancoderFeedback);
+        }
+        inputs.turnRotorRotations = rotor;
+        inputs.turnSteeringLost = steerFallback.isSteeringLost();
+        inputs.turnOnMotorEncoder = steerFallback.isOnMotorEncoder();
+    }
+
+    /** Changes the steer motor's encoder on another thread: that waits for the motor's replies. */
+    private void startEncoderChange(FeedbackConfigs feedback) {
+        // Its angle jumps, so the motor must not steer until it reports the new one
+        turnTalon.setControl(neutralRequest);
+        Thread thread =
+                new Thread(
+                        () -> {
+                            boolean worked = false;
+                            try {
+                                worked =
+                                        tryUntilOk(
+                                                        5,
+                                                        () ->
+                                                                turnTalon
+                                                                        .getConfigurator()
+                                                                        .apply(feedback, CHANGE_TIMEOUT_SECS))
+                                                .isOK();
+                            } finally {
+                                endedEncoderChange.set(
+                                        new EncoderChange(worked, Utils.getCurrentTimeSeconds()));
+                            }
+                        },
+                        "SteerEncoderChange" + constants.SteerMotorId);
+        thread.setDaemon(true);
+        thread.start();
     }
 
     /**
@@ -379,6 +548,38 @@ public class ModuleIOTalonFX implements ModuleIO {
      */
     static double couplingRatio(double couplingGearRatio, double driveGearRatio) {
         return couplingGearRatio / driveGearRatio;
+    }
+
+    /**
+     * How far the module turned, for the coupling. After a reboot or a change of encoder the motor may
+     * count the same angle from another whole turn. The wheel did not turn then, so that must not look as if
+     * the drive motor had been turned with it: of that one step only what is left without whole turns
+     * counts. After a silence the motor still knows every turn it was pushed, so they all count.
+     */
+    static final class TurnCount {
+        private double last = Double.NaN;
+        private double turned = 0.0;
+        private int countStart = 0;
+
+        /**
+         * @param rotations the module angle now
+         * @param right whether that is known to be right; if not, the next right one is compared with
+         *     the last right one
+         * @param countStart {@link SteerFallback#countStart}
+         * @return the angle, counted on from the first right one
+         */
+        double follow(double rotations, boolean right, int countStart) {
+            if (right) {
+                double step = rotations - last;
+                if (countStart != this.countStart) {
+                    step = Math.IEEEremainder(step, 1.0);
+                }
+                turned = Double.isNaN(last) ? rotations : turned + step;
+                last = rotations;
+                this.countStart = countStart;
+            }
+            return turned;
+        }
     }
 
     /** Drive position in wheel rotations with the coupling from steering since startup removed. */
@@ -438,6 +639,11 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void setTurnOpenLoop(double output) {
+        turnTarget = Double.NaN;
+        if (steerFallback.isChanging()) {
+            turnTalon.setControl(neutralRequest);
+            return;
+        }
         turnTalon.setControl(
                 switch (constants.SteerMotorClosedLoopOutput) {
                     case Voltage -> voltageRequest.withOutput(output);
@@ -462,11 +668,16 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void setTurnPosition(Rotation2d rotation) {
+        turnTarget = rotation.getRotations();
+        if (steerFallback.isSteeringLost()) {
+            turnTalon.setControl(neutralRequest); // its angle is wrong: it would turn anywhere
+            return;
+        }
+        double motorTarget = turnTarget - steerFallback.motorShift();
         turnTalon.setControl(
                 switch (constants.SteerMotorClosedLoopOutput) {
-                    case Voltage -> positionVoltageRequest.withPosition(rotation.getRotations());
-                    case TorqueCurrentFOC -> positionTorqueCurrentRequest.withPosition(
-                            rotation.getRotations());
+                    case Voltage -> positionVoltageRequest.withPosition(motorTarget);
+                    case TorqueCurrentFOC -> positionTorqueCurrentRequest.withPosition(motorTarget);
                 });
     }
 }

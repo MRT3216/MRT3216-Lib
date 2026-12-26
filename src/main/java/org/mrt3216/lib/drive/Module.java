@@ -30,12 +30,12 @@ public class Module {
     /**
      * Alerts are shared per module index across the whole JVM (alert IDs are global), so a test
      * can build more than one drive. [module index][drive, turn, encoder, drive reset,
-     * turn reset, drive license, turn license]
+     * turn reset, steering lost, on motor encoder, drive license, turn license]
      */
     private static final Alert[][] alerts = makeAlerts();
 
     private static Alert[][] makeAlerts() {
-        Alert[][] a = new Alert[4][7];
+        Alert[][] a = new Alert[4][9];
         for (int i = 0; i < 4; i++) {
             a[i][0] =
                     new Alert(
@@ -66,13 +66,28 @@ public class Module {
                             Alert.Level.HIGH);
             a[i][5] =
                     new Alert(
+                            "Drive/Module" + i + "/SteeringLost",
+                            "Module "
+                                    + i
+                                    + " cannot steer: no angle from its turn encoder. Its wheel rolls freely.",
+                            Alert.Level.HIGH);
+            a[i][6] =
+                    new Alert(
+                            "Drive/Module" + i + "/OnMotorEncoder",
+                            "Module "
+                                    + i
+                                    + " lost its turn encoder and steers by the motor's own. Fix the encoder"
+                                    + " before the next match.",
+                            Alert.Level.HIGH);
+            a[i][7] =
+                    new Alert(
                             "Drive/Module" + i + "/DriveProLicenseMissing",
                             "Drive motor on module "
                                     + i
                                     + " has no Phoenix Pro license. Without it there is no FOC: the motor is"
                                     + " weaker, or does not run in torque-current control.",
                             Alert.Level.MEDIUM);
-            a[i][6] =
+            a[i][8] =
                     new Alert(
                             "Drive/Module" + i + "/TurnProLicenseMissing",
                             "Turn motor on module "
@@ -135,8 +150,10 @@ public class Module {
         turnReset.update(inputs.turnResetOccurred);
         alerts[index][3].set(driveReset.positionLost());
         alerts[index][4].set(turnReset.positionLost());
-        alerts[index][5].set(inputs.driveProLicenseMissing);
-        alerts[index][6].set(inputs.turnProLicenseMissing);
+        alerts[index][5].set(inputs.turnSteeringLost);
+        alerts[index][6].set(inputs.turnOnMotorEncoder);
+        alerts[index][7].set(inputs.driveProLicenseMissing);
+        alerts[index][8].set(inputs.turnProLicenseMissing);
     }
 
     /** Supply (battery side) current of the drive motor, amps, from the logged inputs. */
@@ -150,9 +167,9 @@ public class Module {
     }
 
     /**
-     * Runs the module at the given setpoint. A module whose turn motor does not answer points
-     * wherever it was left, so driving its wheel would push the robot the wrong way: the wheel rolls
-     * freely instead, until the motor answers again.
+     * Runs the module at the given setpoint. A module whose turn motor does not answer, or lost the
+     * angle it steers by, points wherever it was left, so driving its wheel would push the robot the
+     * wrong way: the wheel rolls freely instead, until it can steer again.
      *
      * @return the optimized, cosine-scaled setpoint actually sent to the motors
      */
@@ -160,7 +177,7 @@ public class Module {
         SwerveModuleVelocity optimized =
                 setpoint.optimize(getAngle()).cosineScale(inputs.turnPosition);
         io.setTurnPosition(optimized.angle);
-        if (!inputs.turnConnected) {
+        if (!canSteer()) {
             io.coastDrive();
             return new SwerveModuleVelocity(0.0, optimized.angle);
         }
@@ -168,10 +185,14 @@ public class Module {
         return optimized;
     }
 
+    private boolean canSteer() {
+        return inputs.turnConnected && !inputs.turnSteeringLost;
+    }
+
     /** Runs the drive motor open loop while holding the module at zero degrees. */
     public void runCharacterization(double output) {
         io.setTurnPosition(Rotation2d.ZERO);
-        if (!inputs.turnConnected) {
+        if (!canSteer()) {
             io.coastDrive();
             return;
         }
