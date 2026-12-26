@@ -74,6 +74,8 @@ driver has to press the heading button.
   1 m and 5 degrees of its start, and by its wheels and gyro it is still there. With the cameras covered it is green for
   another half a second at most. One camera that is steadily wrong is believed. A second one that sees two tags less
   than about twice a second can say so too late: green comes first then.
+  Before you trust green, check that every camera sees tags: if the good one is covered, a knocked one has nothing
+  against it.
 - Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure now (`CHECKING HEADING`:
   after anything that turned the robot or its heading, for up to 1.5 seconds if the gyro missed it, and when someone
   stands in front of the cameras), or the auto is no PathPlanner auto with a start (`START NOT KNOWN`).
