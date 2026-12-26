@@ -585,7 +585,6 @@ public class Vision extends SubsystemBase {
     private void headingTurned() {
         headingCheck.clear();
         restartHeading.camerasSetHeading();
-        restartHeading.startOver();
         disabledHeading.startOver();
     }
 

@@ -609,6 +609,25 @@ class VisionRecoveryTest {
         assertEquals(40.0, drive.getRotation().getDegrees(), 1e-6);
     }
 
+    /** There is nothing to make up for any more, so a camera that is knocked later may not turn it. */
+    @Test
+    void aHeadingFoundRightAfterARestartIsNotCorrectedLater() {
+        driverStation(true, true, true);
+        restarted("restart-right", 40.0);
+        vision.correctHeadingAfterRestart();
+        vision.correctHeadingWhileDisabled();
+        ticks(5, 0.0);
+        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(40.0)));
+        for (boolean enabled : new boolean[] {false, true}) {
+            driverStation(true, enabled, true);
+            ticks(60, 0.0);
+            assertEquals(HeadingSource.AUTO, drive.headingSource());
+            assertEquals(40.0, drive.getRotation().getDegrees(), 1e-6);
+            facing(70.0);
+        }
+        assertEquals(0, headingTurns);
+    }
+
     /** As a robot with a practice tag map is wired. While blocked the map is wrong, and so is this. */
     @Test
     void theTagMapGatePassesTheCorrectionOnUnlessItIsBlocked() {
