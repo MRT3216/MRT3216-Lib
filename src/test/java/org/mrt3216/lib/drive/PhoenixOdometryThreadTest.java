@@ -142,6 +142,7 @@ class PhoenixOdometryThreadTest {
             long start = System.nanoTime();
             while (System.nanoTime() - start < 1_000_000_000L
                     || (liveSamples < 50 && System.nanoTime() - start < 10_000_000_000L)) {
+                double before = Timer.getMonotonicTimestamp();
                 direct.refresh(false);
                 if (direct.getStatus().isOK()
                         && direct.getTimestamp().getLatency()
@@ -158,7 +159,8 @@ class PhoenixOdometryThreadTest {
                         && liveAge <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS) {
                     assertTrue(liveWasGood, "the quiet motor spoiled the other, " + liveAge + " s old");
                 }
-                double age = Timer.getMonotonicTimestamp() - timestamps.remove();
+                // From before the sample: a stall of this computer after it does not make it older.
+                double age = before - timestamps.remove();
                 assertTrue(age < 0.1, "a sample was stamped " + age + " s in the past");
             }
             assertTrue(liveSamples >= 50, "only " + liveSamples + " good samples of the live motor");
