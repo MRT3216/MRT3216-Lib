@@ -80,12 +80,14 @@ class VisionRecoveryTest {
 
     private static final class ScriptedGyroIO implements GyroIO {
         Rotation2d yaw = Rotation2d.ZERO;
+        double radPerSec = 0.0;
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = true;
             inputs.odometryYawTimestamps = new double[] {Timer.getTimestamp()};
             inputs.odometryYawPositions = new Rotation2d[] {yaw};
+            inputs.yawVelocityRadPerSec = radPerSec;
         }
     }
 
@@ -371,6 +373,7 @@ class VisionRecoveryTest {
         for (int i = 0; i < count; i++) {
             Rotation2d by = Rotation2d.fromDegrees(degreesPerTick);
             gyro.yaw = gyro.yaw.plus(by);
+            gyro.radPerSec = by.getRadians() / TICK;
             Pose2d truth = drive.getSimTruePose();
             drive.setSimTruePose(new Pose2d(truth.getTranslation(), truth.getRotation().plus(by)));
             ticks(1, 0.0);
@@ -399,6 +402,18 @@ class VisionRecoveryTest {
         setHeadingOff(40.0);
         turnTicks(20, 2.0);
         assertTrue(vision.isHeadingMismatched(), "a wrong reset while turning");
+    }
+
+    /** Views during a fast turn are left out, so this only shows after it. */
+    @Test
+    void aWrongResetInAFastTurnIsReportedOnceItSlowsDown() {
+        withCameras("heading-set-fast-turn");
+        turnTicks(10, 5.0); // 4.4 rad/s
+        setHeadingOff(40.0);
+        turnTicks(50, 5.0);
+        assertFalse(vision.isHeadingMismatched(), "no view counted so far");
+        turnTicks(20, 2.0);
+        assertTrue(vision.isHeadingMismatched());
     }
 
     /** Then a set heading goes unseen, so the warning ends with the views, as it did before #187. */

@@ -473,7 +473,9 @@ public class Vision extends SubsystemBase {
 
     /**
      * Feeds multi-tag solves (whose yaw does not depend on the gyro) to the heading check, with those
-     * refused only for their heading: when the robot's heading is wrong, those are the evidence.
+     * refused only for their heading: when the robot's heading is wrong, those are the evidence. Views
+     * during a turn faster than the limit stay out on purpose, because their time is not exact enough: a
+     * wrong heading set in such a turn is reported once the turn slows down.
      */
     private void addHeadingSamples(VisionProcessor.Result result) {
         for (Measurement measurement : result.accepted()) {
