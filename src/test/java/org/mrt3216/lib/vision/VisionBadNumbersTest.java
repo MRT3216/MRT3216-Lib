@@ -216,8 +216,9 @@ class VisionBadNumbersTest {
                 assertRefused(RejectReason.BAD_STD_DEV, result, "trust " + k);
             }
             // With the floor in place these are as good as the floor.
-            assertUsed(
-                    ROBOT, run(CAMERA, multiTag(ROBOT), STRAIGHT, trust(k, k, k, k, 0.03), false), "trust " + k);
+            Result floored = run(CAMERA, multiTag(ROBOT), STRAIGHT, trust(k, k, k, k, 0.03), false);
+            assertUsed(ROBOT, floored, "trust " + k);
+            assertEquals(0.03, floored.accepted().get(0).stdDevXY(), 1e-9, "trust " + k);
         }
     }
 

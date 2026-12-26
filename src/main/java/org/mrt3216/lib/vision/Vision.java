@@ -75,7 +75,8 @@ public class Vision extends SubsystemBase {
     /**
      * After multi-tag solves agreed with the robot's heading, how long a solve that contradicts it is
      * refused, seconds. If they contradict it for longer, the heading is as likely to be the wrong
-     * one, so their positions count again (with the heading alert on).
+     * one, so their positions count again (with the heading alert on). Setting the heading ends it at
+     * once, unless the drive has no {@link VisionConsumer#headingControl} to tell us.
      */
     static final double HEADING_TRUST_SECS = 10.0;
 
@@ -500,6 +501,15 @@ public class Vision extends SubsystemBase {
                         });
     }
 
+    /**
+     * The heading was changed: what earlier views said about it, wrong or right, is about the old one.
+     * Until new ones agree, a solve that contradicts the new heading may be the one that is right.
+     */
+    private void forgetHeadingEvidence(double now) {
+        headingCheck.clear(now);
+        lastHeadingAgreement = Double.NEGATIVE_INFINITY;
+    }
+
     /** Before this loop's frames: what earlier ones said is about the heading before it was set. */
     private void noticeHeadingSet(double now) {
         consumer
@@ -508,7 +518,7 @@ public class Vision extends SubsystemBase {
                         control -> {
                             if (control.headingSetCount() != checkedHeadingSetCount) {
                                 checkedHeadingSetCount = control.headingSetCount();
-                                headingCheck.clear(now);
+                                forgetHeadingEvidence(now);
                             }
                         });
     }
@@ -541,7 +551,7 @@ public class Vision extends SubsystemBase {
         if (correction.isPresent()
                 && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
             restartHeading.corrected();
-            headingCheck.clear(now);
+            forgetHeadingEvidence(now);
             Logger.recordOutput(
                     "Vision/RestartHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
         }

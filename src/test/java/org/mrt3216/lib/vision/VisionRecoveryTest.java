@@ -368,6 +368,30 @@ class VisionRecoveryTest {
         }
     }
 
+    /** The cameras agreed with the old heading. That is no reason to refuse them about a new, wrong one. */
+    @Test
+    void afterAWrongResetTheCamerasStillCorrectThePosition() {
+        withCameras("heading-set-wrong");
+        CameraIO camera = cameras.get(0);
+        // Until the heading is set, a solve that contradicts it is refused.
+        camera.wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2.0);
+        fused.clear();
+        ticks(10, 0.0);
+        assertEquals(0, fused.size(), "the heading is trusted");
+        camera.wrongTurn = Rotation3d.ZERO;
+        ticks(5, 0.0);
+
+        Pose2d truth = drive.getSimTruePose();
+        drive.setPose(
+                new Pose2d(
+                        truth.getX() + 1.0, truth.getY(), truth.getRotation().plus(Rotation2d.fromDegrees(90.0))));
+        fused.clear();
+        ticks(20, 0.0);
+        assertTrue(fused.size() >= 17, "only " + fused.size() + " of 20 views were used");
+        assertTrue(error() < 0.5, "still off by " + error() + " m");
+        assertTrue(vision.isHeadingMismatched(), "and the driver is told");
+    }
+
     /** Turns the robot in place, by this much each tick. */
     private void turnTicks(int count, double degreesPerTick) {
         for (int i = 0; i < count; i++) {
@@ -476,19 +500,17 @@ class VisionRecoveryTest {
         assertEquals(1, fused.size(), "the next good frame must be fused");
     }
 
-    /** A robot heading that goes wrong is reported at once, and positions count again by themselves. */
     /**
-     * The cameras agree with the heading, then see nothing, and the driver resets the heading wrongly
-     * meanwhile. Ten seconds after the last frame that agreed, positions count again.
+     * The cameras agree with the heading, then see nothing, and contradict it when they are back.
+     * Nobody set the heading, so it is trusted until ten seconds after the last frame that agreed.
      */
     @Test
     void trustInTheHeadingRunsFromTheLastFrameThatAgreed() {
-        withCameras("dark-reset");
+        withCameras("dark-then-wrong");
         double lastFrame = Timer.getTimestamp() - cameras.get(0).ageSecs;
         cameras.get(0).dark = true;
-        ticks(5, 0.0);
-        drive.setPose(new Pose2d(START.getTranslation(), Rotation2d.fromDegrees(90.0)));
-        ticks(60, 0.0);
+        ticks(65, 0.0);
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
         cameras.get(0).dark = false;
         fused.clear();
         while (Timer.getTimestamp() + TICK < lastFrame + 9.99) {
@@ -500,6 +522,7 @@ class VisionRecoveryTest {
         assertFalse(fused.isEmpty(), "old frames kept the trust going");
     }
 
+    /** A robot heading that goes wrong is reported at once, and positions count again by themselves. */
     @Test
     void aWrongRobotHeadingRaisesTheCheckAndPositionsCountAgainLater() {
         withCameras("wrong-heading");
@@ -661,6 +684,26 @@ class VisionRecoveryTest {
             assertFalse(vision.isHeadingMismatched(), "tick " + i + " after the correction");
             turnTicks(1, 2.0);
         }
+    }
+
+    /** The correction changes the heading too, so an agreement with the one before it ends. */
+    @Test
+    void afterACorrectionViewsThatContradictItAreUsed() {
+        noStation();
+        restarted("restart-trust", 0.0);
+        vision.correctHeadingAfterRestart();
+        ticks(25, 0.0); // they agree
+        facing(90.0);
+        driverStation(true, true, false);
+        for (int i = 0; i < 75 && headingTurns == 0; i++) {
+            ticks(1, 0.0);
+        }
+        assertEquals(1, headingTurns);
+        facing(180.0);
+        ticks(2, 0.0); // frames already in flight
+        fused.clear();
+        ticks(10, 0.0);
+        assertEquals(10, fused.size());
     }
 
     @Test
