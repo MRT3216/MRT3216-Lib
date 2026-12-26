@@ -78,12 +78,14 @@ class VisionRecoveryTest {
         }
     }
 
-    private static final class FixedGyroIO implements GyroIO {
+    private static final class ScriptedGyroIO implements GyroIO {
+        Rotation2d yaw = Rotation2d.ZERO;
+
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = true;
             inputs.odometryYawTimestamps = new double[] {Timer.getTimestamp()};
-            inputs.odometryYawPositions = new Rotation2d[] {Rotation2d.ZERO};
+            inputs.odometryYawPositions = new Rotation2d[] {yaw};
         }
     }
 
@@ -206,6 +208,7 @@ class VisionRecoveryTest {
     private record Truth(double timestamp, Pose2d pose) {}
 
     private final WheelIO[] wheels = {new WheelIO(), new WheelIO(), new WheelIO(), new WheelIO()};
+    private final ScriptedGyroIO gyro = new ScriptedGyroIO();
     private final List<Double> fused = new ArrayList<>();
     private final List<Truth> truths = new ArrayList<>();
     private final List<CameraIO> cameras = new ArrayList<>();
@@ -222,7 +225,7 @@ class VisionRecoveryTest {
         SimHooks.pauseTiming();
         SimHooks.stepTiming(1.0);
         drive =
-                new SwerveDrive(config(), new FixedGyroIO(), wheels[0], wheels[1], wheels[2], wheels[3]);
+                new SwerveDrive(config(), gyro, wheels[0], wheels[1], wheels[2], wheels[3]);
     }
 
     @AfterEach
@@ -361,6 +364,41 @@ class VisionRecoveryTest {
             ticks(1, 0.0);
             assertFalse(vision.isHeadingMismatched(), "tick " + i + " after a good reset");
         }
+    }
+
+    /** Turns the robot in place, by this much each tick. */
+    private void turnTicks(int count, double degreesPerTick) {
+        for (int i = 0; i < count; i++) {
+            Rotation2d by = Rotation2d.fromDegrees(degreesPerTick);
+            gyro.yaw = gyro.yaw.plus(by);
+            Pose2d truth = drive.getSimTruePose();
+            drive.setSimTruePose(new Pose2d(truth.getTranslation(), truth.getRotation().plus(by)));
+            ticks(1, 0.0);
+        }
+    }
+
+    /**
+     * A view from before the reset that arrives after it shows where the robot faced then. The heading
+     * from back then is gone, and against the new one the turn since would look like a wrong reset.
+     */
+    @Test
+    void aGoodResetWhileTurningIsNotReportedAsWrong() {
+        withCameras("heading-set-turning");
+        cameras.get(0).ageSecs = 0.15;
+        for (boolean goesOnTurning : new boolean[] {true, false}) {
+            turnTicks(25, 2.0);
+            setHeadingOff(0.0);
+            for (int i = 0; i < 50; i++) {
+                turnTicks(1, goesOnTurning ? 2.0 : 0.0);
+                assertFalse(
+                        vision.isHeadingMismatched(), "tick " + i + ", goes on turning: " + goesOnTurning);
+            }
+        }
+        // The later views do count.
+        turnTicks(25, 2.0);
+        setHeadingOff(40.0);
+        turnTicks(20, 2.0);
+        assertTrue(vision.isHeadingMismatched(), "a wrong reset while turning");
     }
 
     /** Then a set heading goes unseen, so the warning ends with the views, as it did before #187. */
@@ -590,6 +628,23 @@ class VisionRecoveryTest {
             assertEquals(turned, drive.getRotation().getDegrees(), 1e-6);
             assertTrue(vision.isHeadingMismatched());
             CommandScheduler.getInstance().unregisterSubsystem(vision);
+        }
+    }
+
+    /** Views from before the correction that arrive after it do not count against the new heading. */
+    @Test
+    void aCorrectionWhileTurningIsNotReportedAsWrong() {
+        driverStation(true, true, false);
+        restarted("restart-turning", 90.0);
+        cameras.get(0).ageSecs = 0.15;
+        vision.correctHeadingAfterRestart();
+        for (int i = 0; i < 75 && headingTurns == 0; i++) {
+            turnTicks(1, 2.0);
+        }
+        assertEquals(1, headingTurns);
+        for (int i = 0; i < 50; i++) {
+            assertFalse(vision.isHeadingMismatched(), "tick " + i + " after the correction");
+            turnTicks(1, 2.0);
         }
     }
 

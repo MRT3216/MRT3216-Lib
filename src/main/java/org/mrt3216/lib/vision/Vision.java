@@ -343,7 +343,7 @@ public class Vision extends SubsystemBase {
         double now = Timer.getTimestamp();
         VisionParams params = currentParams();
         updateRestart(now);
-        noticeHeadingSet();
+        noticeHeadingSet(now);
         boolean headingTrusted = now - lastHeadingAgreement <= HEADING_TRUST_SECS;
         List<Measurement> toFuse = new ArrayList<>();
         List<Pose3d> allTagPoses = new ArrayList<>();
@@ -442,7 +442,7 @@ public class Vision extends SubsystemBase {
                     measurement.pose().toPose2d(), measurement.timestamp(), measurement.stdDevs());
         }
 
-        updateRestartHeading();
+        updateRestartHeading(now);
         updateHeadingCheck(now);
 
         Logger.recordOutput("Vision/Summary/TagPoses", allTagPoses.toArray(new Pose3d[0]));
@@ -499,14 +499,14 @@ public class Vision extends SubsystemBase {
     }
 
     /** Before this loop's frames: what earlier ones said is about the heading before it was set. */
-    private void noticeHeadingSet() {
+    private void noticeHeadingSet(double now) {
         consumer
                 .headingControl()
                 .ifPresent(
                         control -> {
                             if (control.headingSetCount() != checkedHeadingSetCount) {
                                 checkedHeadingSetCount = control.headingSetCount();
-                                headingCheck.clear();
+                                headingCheck.clear(now);
                             }
                         });
     }
@@ -533,13 +533,13 @@ public class Vision extends SubsystemBase {
         }
     }
 
-    private void updateRestartHeading() {
+    private void updateRestartHeading(double now) {
         OptionalDouble correction =
                 headingControl.isPresent() ? restartHeading.correction() : OptionalDouble.empty();
         if (correction.isPresent()
                 && headingControl.get().turnHeading(new Rotation2d(correction.getAsDouble()))) {
             restartHeading.corrected();
-            headingCheck.clear();
+            headingCheck.clear(now);
             Logger.recordOutput(
                     "Vision/RestartHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
         }

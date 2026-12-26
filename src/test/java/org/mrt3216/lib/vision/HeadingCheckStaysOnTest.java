@@ -60,10 +60,10 @@ class HeadingCheckStaysOnTest {
     void fewBadSolvesDecideNothingInAnyOrder() {
         see(180.0, 2.0, -2.0, 1.0, -1.0, 0.0);
         assertEquals(1.0, Math.abs(medianDeg()), 1e-6);
-        check.clear();
+        check.clear(now);
         see(180.0, -178.0, 90.0, 1.0, 1.0, 1.0, 1.0);
         assertEquals(1.0, medianDeg(), 1e-6);
-        check.clear();
+        check.clear(now);
         see(0.0, 2.0, 90.0, 179.0, -179.0, 179.0, -179.0);
         assertTrue(Math.abs(medianDeg()) >= 179.0 - 1e-6, "median " + medianDeg());
     }
@@ -72,7 +72,7 @@ class HeadingCheckStaysOnTest {
     void theMedianIsTheSameWhereverTheErrorsAre() {
         double[] around = {-3.0, 4.0, -1.0, 2.0, 0.0, 1.0, -4.0};
         for (int turn = -180; turn < 180; turn += 7) {
-            check.clear();
+            check.clear(now);
             for (double error : around) {
                 see(turn + error);
             }
@@ -90,13 +90,13 @@ class HeadingCheckStaysOnTest {
         assertEquals(6, check.sampleCount());
         assertTrue(check.isMismatched(LIMIT));
         assertEquals(-12.0, medianDeg(), 1e-6);
-        check.clear();
+        check.clear(now);
         see(-8.0, 8.0, -8.0, 8.0, -8.0, 8.0);
         assertTrue(check.isMismatched(LIMIT), "halfway between them is not what any camera saw");
 
         Random random = new Random(3216);
         for (int run = 0; run < 2000; run++) {
-            check.clear();
+            check.clear(now);
             int views = 5 + random.nextInt(8);
             for (int i = 0; i < views; i++) {
                 double off = 5.1 + random.nextDouble() * 174.9;
@@ -155,11 +155,25 @@ class HeadingCheckStaysOnTest {
     void settingTheHeadingEndsIt() {
         see(69.0, 69.0, 69.0, 69.0, 69.0, 69.0);
         seeNothing(2.0);
-        check.clear();
+        check.clear(now);
         assertFalse(check.isMismatched(LIMIT));
         assertTrue(Double.isNaN(check.medianErrorRad()));
         seeNothing(2.0);
         assertFalse(check.isMismatched(LIMIT));
+    }
+
+    /** They arrive later than the reset, so clearing what is there is not enough. */
+    @Test
+    void solvesFromBeforeTheHeadingWasSetDoNotCount() {
+        see(0.0);
+        check.clear(now);
+        for (int i = 0; i < 10; i++) {
+            check.addSample(now - 0.02 * i, Math.toRadians(30.0), 0.0);
+        }
+        assertEquals(0, check.sampleCount());
+        see(30.0, 30.0, 30.0, 30.0, 30.0);
+        assertEquals(5, check.sampleCount());
+        assertTrue(check.isMismatched(LIMIT));
     }
 
     /** Vision refuses solves by this: a time to trust the heading may only come from enough views. */

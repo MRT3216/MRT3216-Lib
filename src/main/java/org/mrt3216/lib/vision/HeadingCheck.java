@@ -32,6 +32,8 @@ public final class HeadingCheck {
     private final double windowSecs;
     private final int minSamples;
     private final Deque<Sample> samples = new ArrayDeque<>();
+    /** Solves up to this time are not counted: the heading was set since. */
+    private double clearedAtSecs = Double.NEGATIVE_INFINITY;
     /** The median when there were last enough samples, NaN before that. */
     private double lastMedianRad = Double.NaN;
     /** The median of {@link #samples} once it was asked for, NaN when they changed since. */
@@ -60,8 +62,9 @@ public final class HeadingCheck {
      */
     public void addSample(double timestamp, double visionYawRad, double robotYawRad) {
         double errorRad = MathUtil.angleModulus(visionYawRad - robotYawRad);
-        // One without a time would never age out.
-        if (Double.isFinite(errorRad) && Double.isFinite(timestamp)) {
+        // One without a time would never age out. One from before clear() still arrives after it: nobody
+        // knows the new heading back then, so the turn since would look like an error.
+        if (Double.isFinite(errorRad) && Double.isFinite(timestamp) && timestamp > clearedAtSecs) {
             samples.addLast(new Sample(timestamp, errorRad));
             windowMedianRad = Double.NaN;
         }
@@ -78,9 +81,12 @@ public final class HeadingCheck {
 
     /**
      * Forgets every sample and the last median, when the robot's heading was changed: they say how far
-     * off it was.
+     * off it was. Solves captured up to now are not counted either when they arrive later.
+     *
+     * @param now the current time, seconds
      */
-    public void clear() {
+    public void clear(double now) {
+        clearedAtSecs = now;
         samples.clear();
         lastMedianRad = Double.NaN;
     }
