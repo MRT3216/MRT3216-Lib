@@ -3,6 +3,7 @@
 
 package org.mrt3216.lib.vision;
 
+import java.util.Arrays;
 import java.util.OptionalDouble;
 
 /**
@@ -11,6 +12,7 @@ import java.util.OptionalDouble;
  *
  * <p>One camera has to see enough steady views by itself ({@link AgreedHeading}), and not one view of any
  * other camera may be far from it. If cameras disagree, nobody can tell which is right, so nothing happens.
+ * If the heading came from one of them before the other saw the tags, it no longer counts.
  * Nor does one say that a heading is right while a view of the last second is far from it. A turn that
  * the gyro notices throws away every view from before its end, however late it arrives: half a second of new
  * steady views makes a heading right again. All of those are newer than a far view from during the turn, so
@@ -19,7 +21,7 @@ import java.util.OptionalDouble;
  * every heading but a guess once the robot was enabled: a camera can be knocked in a match, and then agrees
  * with itself, while the gyro has kept a heading that was right.
  *
- * <p>What this can't notice: one camera whose mount is off, with no other camera that sees two tags. Its
+ * <p>What this can't notice: one camera whose mount is off, while no other camera sees two tags. Its
  * views are as steady as those of a good one, and a robot placed as crooked looks the same to it. The heading
  * is then off by as much as the mount, until the driver or an auto sets it. Nothing on a robot that stands
  * still could tell: its gyro does not know where it was put.
@@ -43,6 +45,8 @@ final class DisabledHeading {
         WAITING,
         /** Two cameras disagree with each other. */
         CAMERAS_DISAGREE,
+        /** They do so steadily, and the heading we have is from one of them. */
+        DOUBTED,
         /** The cameras say how far off the heading is. */
         AGREED
     }
@@ -96,7 +100,31 @@ final class DisabledHeading {
         boolean stays =
                 source == HeadingSource.DRIVER || (wasEnabled && source != HeadingSource.GUESS);
         state = look(stays);
+        // Not for a single far view, which good cameras have too.
+        if (state == State.CAMERAS_DISAGREE
+                && source == HeadingSource.CAMERAS
+                && !wasEnabled
+                && areSteadilyApart()) {
+            state = State.DOUBTED;
+        }
         return state;
+    }
+
+    private boolean areSteadilyApart() {
+        double[] agreed =
+                Arrays.stream(cameras)
+                        .map(AgreedHeading::correction)
+                        .filter(OptionalDouble::isPresent)
+                        .mapToDouble(OptionalDouble::getAsDouble)
+                        .toArray();
+        for (double one : agreed) {
+            for (double other : agreed) {
+                if (Math.abs(Math.IEEEremainder(one - other, 2.0 * Math.PI)) > MAX_CAMERA_DIFFERENCE_RAD) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private State look(boolean stays) {

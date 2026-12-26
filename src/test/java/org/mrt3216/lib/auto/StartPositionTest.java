@@ -296,6 +296,41 @@ class StartPositionTest {
         }
     }
 
+    /** The other one saw no tags at first. Once both do, nobody knows which is right, and the assumption counts again. */
+    @Test
+    void aHeadingFromAKnockedCameraEndsWhenTheOtherOneSeesTags() {
+        for (int choice = 0; choice < 16; choice++) {
+            boolean fromKnocked = choice % 2 == 0;
+            boolean enabled = choice / 2 % 2 == 1;
+            boolean red = choice / 4 % 2 == 1;
+            int knocked = choice / 8;
+            boot(2);
+            truth = new Pose2d(startOn(red).getTranslation(), startOn(red).getRotation().plus(Rotation2d.fromDegrees(3.0)));
+            cameras.get(knocked).wrongDeg = 10.0;
+            Camera late = cameras.get(fromKnocked ? 1 - knocked : knocked);
+            late.covered = true;
+            station(stationOn(red));
+            loops(75);
+            Pose2d first =
+                    new Pose2d(
+                            truth.getTranslation(),
+                            truth.getRotation().plus(Rotation2d.fromDegrees(fromKnocked ? 10.0 : 0.0)));
+            assertAt(first, HeadingSource.CAMERAS, "" + choice);
+            teleop(enabled);
+            loops(1);
+            teleop(false);
+            loops(1);
+            late.covered = false;
+            loops(1);
+            late.covered = true;
+            loops(20);
+            assertAt(first, HeadingSource.CAMERAS, choice + ", one view is not enough");
+            late.covered = false;
+            loops(100);
+            assertAt(enabled ? first : startOn(red), enabled ? HeadingSource.CAMERAS : HeadingSource.GUESS, "" + choice);
+        }
+    }
+
     /** Before the first enable the cameras follow it, whichever of them sees the tags. */
     @Test
     void turnedWithoutTheGyroNoticingItIsFoundAgain() {
@@ -461,6 +496,10 @@ class StartPositionTest {
 
         void settle() {
             wasEnabled |= enabled;
+            guessedFrom = source == HeadingSource.CAMERAS ? "" : guessedFrom;
+            if (!wasEnabled && !covered && disagree && source == HeadingSource.CAMERAS) {
+                source = HeadingSource.GUESS;
+            }
             if (!wasEnabled && red != null && source != HeadingSource.CAMERAS) {
                 boolean other = setForRed != null && !setForRed.equals(red);
                 String basis = red + " " + autoDeg;

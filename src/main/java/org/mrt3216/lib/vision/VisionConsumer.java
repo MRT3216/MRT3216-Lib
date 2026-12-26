@@ -52,6 +52,9 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
          */
         boolean mayTurnHeading();
 
+        /** What set the heading no longer counts: from now on it is a guess. */
+        void doubtHeading();
+
         /** Where the robot's heading comes from. */
         HeadingSource headingSource();
 

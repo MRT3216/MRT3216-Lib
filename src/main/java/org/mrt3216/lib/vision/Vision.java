@@ -568,7 +568,10 @@ public class Vision extends SubsystemBase {
             return;
         }
         VisionConsumer.HeadingControl control = headingControl.get();
-        if (disabledHeading.decide(control.headingSource(), wasEnabled) == DisabledHeading.State.AGREED) {
+        DisabledHeading.State state = disabledHeading.decide(control.headingSource(), wasEnabled);
+        if (state == DisabledHeading.State.DOUBTED) {
+            control.doubtHeading();
+        } else if (state == DisabledHeading.State.AGREED) {
             OptionalDouble correction = disabledHeading.correction();
             if (correction.isEmpty() && control.headingSource() != HeadingSource.GUESS) {
                 restartHeading.camerasSetHeading();
@@ -578,7 +581,7 @@ public class Vision extends SubsystemBase {
                         "Vision/DisabledHeading/CorrectionDeg", Math.toDegrees(correction.orElse(0.0)));
             }
         }
-        Logger.recordOutput("Vision/DisabledHeading/State", disabledHeading.state().name());
+        Logger.recordOutput("Vision/DisabledHeading/State", state.name());
     }
 
     /** What was seen so far says how far off the heading was. */

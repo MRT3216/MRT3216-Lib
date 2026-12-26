@@ -54,7 +54,7 @@ be placed at any angle. `Drive/HeadingSource` says where its heading comes from:
 - `AUTO`: any `drive.setPose` while auto is enabled, as PathPlanner's autos do at their start.
 
 `GUESS`, `DRIVER` and `AUTO` are meant for one alliance. If ours turns out to be the other one, such a heading no
-longer counts and becomes a new guess, but only until the robot is first enabled. After that no start is assumed until
+longer counts and becomes a new guess, also one that the driver set with the button, but only until the robot is first enabled. After that no start is assumed until
 the code restarts: the heading stays. In a match the robot is not at its start any more, also not
 after a restart of the code while enabled, and a Driver Station that restarts can say the wrong alliance for a while.
 
@@ -66,9 +66,11 @@ If the code restarts while the robot is disabled in the middle of a match, that 
 is taken to be at its auto's start. The cameras can correct the heading only while it is still disabled. In teleop the
 driver has to press the heading button.
 
-One camera whose mount is off is believed when no other camera sees two tags: the heading is then off by as much, until
-the driver or an auto sets it. A second camera that sees two tags at least twice a second prevents that. So before a
-match, check that every camera sees tags, and check the mounts after a hard hit.
+One camera whose mount is off is believed while no other camera sees two tags: the heading is then off by as much, until
+the driver or an auto sets it. If a second camera then sees two tags steadily too (ten views in a second), before the
+robot is first enabled, and says another heading, neither counts: it is a `GUESS` again, made as before. Robot code without a
+`StartPosition` makes no new guess, and keeps the wrong heading as a `GUESS`. So before a match, check that every camera
+sees tags, and check the mounts after a hard hit.
 
 Nothing of this changes what an auto does: one that sets the pose to its start still does, wherever the robot stands.
 

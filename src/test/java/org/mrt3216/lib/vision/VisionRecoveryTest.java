@@ -174,6 +174,11 @@ class VisionRecoveryTest {
         }
 
         @Override
+        public void doubtHeading() {
+            drive.doubtHeading();
+        }
+
+        @Override
         public HeadingSource headingSource() {
             return drive.headingSource();
         }
@@ -653,6 +658,9 @@ class VisionRecoveryTest {
         assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
         ticks(60, 0.0);
         assertEquals(1, headingTurns);
+        assertEquals(HeadingSource.CAMERAS, control.headingSource());
+        control.doubtHeading();
+        assertEquals(HeadingSource.GUESS, drive.headingSource());
     }
 
     /** The correction while disabled is another one: it does not allow the one after a restart. */

@@ -25,7 +25,8 @@ import org.wpilib.math.geometry.Pose2d;
  * field is back.
  *
  * <p>A heading that anyone but the cameras set is meant for the alliance of that moment, so if that turns
- * out to be another one before the first enable, it no longer counts and a new guess replaces it.
+ * out to be another one before the first enable, it no longer counts and a new guess replaces it. The same
+ * goes for one from the cameras when they turn out to disagree.
  *
  * <p>Call {@link #periodic} every loop, from the robot's own {@code periodic()}. It reads only what is
  * logged, so a replay does the same. The drive logs {@code Drive/HeadingSource}.
@@ -72,15 +73,18 @@ public final class StartPosition {
         }
     }
 
-    /** Whether our heading was set for the other alliance. The cameras' own is the same for both. */
+    /** Whether our heading was set for the other alliance. Not asked of the cameras' own, which is the same for both. */
     private boolean isForAnother(Optional<Alliance> alliance) {
         return alliance.isPresent()
                 && setFor.isPresent()
-                && alliance.get() != setFor.get()
-                && drive.headingSource() != HeadingSource.CAMERAS;
+                && alliance.get() != setFor.get();
     }
 
     private void guess(Basis basis) {
+        if (drive.headingSource() == HeadingSource.CAMERAS) {
+            guessedFrom = Optional.empty(); // guessed again if the cameras turn out to disagree
+            return;
+        }
         if (isForAnother(Optional.of(basis.alliance()))) {
             // On purpose, also for the driver's: a heading set for blue is half a turn off for red.
             drive.doubtHeading();

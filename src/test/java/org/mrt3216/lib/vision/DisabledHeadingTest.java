@@ -66,7 +66,7 @@ class DisabledHeadingTest {
      */
     @Test
     void severalCamerasInAnyOrderFollowTheRule() {
-        double[] offs = {0.0, 1.8, 2.1, 3.7, 4.1, 5.5, 179.0, -1.8, -2.1, -3.7, -5.5};
+        double[] offs = {0.0, 1.8, 2.1, 3.7, 4.1, 5.5, 179.0, -1.8, -2.1, -3.7, -5.5, -179.5};
         int choices = 2 * offs.length + 1; // steady, a single view, or none
         int[] seen = new int[State.values().length];
         for (int choice = 0; choice < choices * choices * choices; choice++) {
@@ -90,7 +90,7 @@ class DisabledHeadingTest {
                     }
                 }
             }
-            boolean apart = steady.stream().anyMatch(a -> all.stream().anyMatch(b -> Math.abs(a - b) > 4.0));
+            boolean apart = steady.stream().anyMatch(a -> all.stream().anyMatch(b -> Math.abs(Math.IEEEremainder(a - b, 360.0)) > 4.0));
             double closest = steady.stream().min(Comparator.comparingDouble(Math::abs)).orElse(Double.NaN);
             boolean right = Math.abs(closest) <= 2.0 && all.stream().allMatch(off -> Math.abs(off) <= 4.0);
             for (HeadingSource source : new HeadingSource[] {HeadingSource.GUESS, HeadingSource.DRIVER}) {
@@ -102,6 +102,16 @@ class DisabledHeadingTest {
                 double turn = Math.toDegrees(heading.correction().orElse(0.0));
                 assertEquals(expected == State.AGREED && !right ? closest : 0.0, turn, 1e-6, story);
                 seen[expected.ordinal()]++;
+            }
+            boolean steadilyApart = steady.stream().anyMatch(a -> steady.stream().anyMatch(b -> Math.abs(Math.IEEEremainder(a - b, 360.0)) > 4.0));
+            for (boolean enabled : new boolean[] {false, true}) {
+                for (HeadingSource source : HeadingSource.values()) {
+                    boolean doubted = steadilyApart && !enabled && source == HeadingSource.CAMERAS;
+                    State state = heading.decide(source, enabled);
+                    assertEquals(doubted, state == State.DOUBTED, steady + " " + source + " " + enabled);
+                    assertEquals(apart && !doubted, state == State.CAMERAS_DISAGREE, all + " " + source);
+                    seen[state.ordinal()]++;
+                }
             }
         }
         for (State state : State.values()) {

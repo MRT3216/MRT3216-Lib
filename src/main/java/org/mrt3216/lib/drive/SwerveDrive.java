@@ -668,7 +668,7 @@ public class SwerveDrive extends SubsystemBase
         return true;
     }
 
-    /** What set the heading no longer counts: from now on it is a guess. */
+    @Override
     public void doubtHeading() {
         headingSource = HeadingSource.GUESS;
     }

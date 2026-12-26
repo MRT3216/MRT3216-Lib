@@ -182,6 +182,11 @@ public record TagMap(Field field, String name, boolean practice, Optional<String
                 }
 
                 @Override
+                public void doubtHeading() {
+                    control.doubtHeading();
+                }
+
+                @Override
                 public HeadingSource headingSource() {
                     return control.headingSource();
                 }
