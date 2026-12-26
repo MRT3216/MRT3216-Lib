@@ -24,6 +24,7 @@ import com.ctre.phoenix6.sim.ChassisReference;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants.SteerFeedbackType;
 import com.ctre.phoenix6.unmanaged.Unmanaged;
+import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
@@ -52,7 +53,9 @@ class SteerFallbackSimTest {
     /** Drive motor rotations for each turn of the steering. */
     private static final double COUPLING = 3.5;
 
-    private static int nextId = 1; // no other test uses 1 to 8 and 21 to 28
+    private static int nextId = 1; // 1 to 8, again and again: each test closes its motors
+
+    private static Rig running;
 
     /** The module, and a steering that turns as its motor says. */
     private static final class Rig {
@@ -60,6 +63,7 @@ class SteerFallbackSimTest {
         final TalonFX steer;
         final CANcoder cancoder;
         final Module module;
+        final ModuleIOTalonFX io;
         final ModuleIO.ModuleIOInputs seen = new ModuleIO.ModuleIOInputs();
         final double motorSign;
         double angle; // where the wheel really points, rotations
@@ -92,13 +96,16 @@ class SteerFallbackSimTest {
         Rig(boolean inverted, double startAngle, SteerFeedbackType feedback) {
             CANBus bus = new CANBus("");
             int id = nextId;
-            nextId = id == 7 ? 21 : id + 2;
+            nextId = id == 7 ? 1 : id + 2;
             motorSign = inverted ? -1.0 : 1.0;
             angle = startAngle;
             this.startAngle = startAngle;
             target = startAngle;
             drive = SimulatedMotors.awaitAnswer(new TalonFX(id, bus));
             steer = SimulatedMotors.awaitAnswer(new TalonFX(id + 1, bus));
+            // A simulated motor goes on with the last command of an earlier test that used its id
+            drive.setControl(new NeutralOut().withUpdateFreqHz(0));
+            steer.setControl(new NeutralOut().withUpdateFreqHz(0));
             cancoder = new CANcoder(id, bus);
             moveSteering();
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
@@ -179,6 +186,27 @@ class SteerFallbackSimTest {
                         }
                     };
             module = new Module(spy, 0, m);
+            this.io = io;
+            running = this;
+        }
+
+        /**
+         * Stops the motors and closes every handle. Without both, Phoenix goes on sending the last command,
+         * and a later test's motor with the same id obeys it, on any bus.
+         */
+        void close() throws Exception {
+            for (String name : new String[] {"driveTalon", "turnTalon", "cancoder"}) {
+                Field device = ModuleIOTalonFX.class.getDeclaredField(name);
+                device.setAccessible(true);
+                Object handle = device.get(io);
+                if (handle instanceof TalonFX motor) {
+                    motor.setControl(new NeutralOut().withUpdateFreqHz(0));
+                }
+                ((AutoCloseable) handle).close();
+            }
+            drive.close();
+            steer.close();
+            cancoder.close();
         }
 
         double offTarget() {
@@ -383,8 +411,9 @@ class SteerFallbackSimTest {
     }
 
     @AfterEach
-    void disable() {
+    void stop() throws Exception {
         enable(false);
+        running.close();
     }
 
     @Test
