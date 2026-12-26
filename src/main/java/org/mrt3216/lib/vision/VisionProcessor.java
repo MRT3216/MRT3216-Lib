@@ -39,7 +39,8 @@ import org.wpilib.math.util.MathUtil;
  *       more than {@code maxHeadingErrorRad} off, or the tag is beyond the camera's range.
  *   <li>Limelight MegaTag 2 is treated like multi-tag with {@code kMegatag2}; MegaTag 1 is logged
  *       only.
- *   <li>Position std dev never goes below {@code minStdDevMeters}.
+ *   <li>Position std dev never goes below {@code minStdDevMeters}. Reject it if it is still not a
+ *       number above zero: the trust values are live on the dashboard while tuning.
  *   <li>Heading std dev is always infinite. The gyro owns heading.
  *   <li>Always reject: a time, pose, tag distance or ambiguity that is not a real number (one NaN in
  *       the pose estimator stays there until the next pose reset), no tags, a tag outside the allowed set,
@@ -72,7 +73,9 @@ public final class VisionProcessor {
         /** Multi-tag: mean tag distance above {@code maxMultiTagDistanceMeters}. */
         MULTITAG_TOO_FAR,
         /** Multi-tag: reprojection error above {@code maxMultiTagReprojectionError}. */
-        MULTITAG_REPROJECTION
+        MULTITAG_REPROJECTION,
+        /** The std dev is not a number above zero: a trust value in {@link VisionParams} is wrong. */
+        BAD_STD_DEV
     }
 
     /** Which rule produced a measurement. */
@@ -315,6 +318,11 @@ public final class VisionProcessor {
                 && reprojectionError > params.maxMultiTagReprojectionError()) {
             reason = RejectReason.MULTITAG_REPROJECTION;
         }
+        double stdDev =
+                stdDevXY(params.kMultiTag(), averageDistance, used.size(), camera, params);
+        if (reason == null && !isUsable(stdDev)) {
+            reason = RejectReason.BAD_STD_DEV;
+        }
         // Last, so HEADING_MISMATCH means the solve was good in every other way.
         if (reason == null
                 && headingTrusted
@@ -327,8 +335,6 @@ public final class VisionProcessor {
             rejected.add(new Rejection(cameraIndex, frame.timestamp(), pose, reason, reprojectionError));
             return;
         }
-        double stdDev =
-                stdDevXY(params.kMultiTag(), averageDistance, used.size(), camera, params);
         accepted.add(
                 new Measurement(
                         cameraIndex,
@@ -441,12 +447,17 @@ public final class VisionProcessor {
 
         boolean precise = precisionMode && camera.allowConstrained();
         double k = precise ? params.kPrecise() : params.kSingleTag();
+        double stdDev = stdDevXY(k, distance, 1, camera, params);
+        if (!isUsable(stdDev)) {
+            rejected.add(new Rejection(cameraIndex, timestamp, chosen, RejectReason.BAD_STD_DEV));
+            return;
+        }
         accepted.add(
                 new Measurement(
                         cameraIndex,
                         timestamp,
                         chosen,
-                        stdDevXY(k, distance, 1, camera, params),
+                        stdDev,
                         precise ? SourceType.PRECISE_SINGLE_TAG : SourceType.SINGLE_TAG,
                         1,
                         distance));
@@ -481,21 +492,25 @@ public final class VisionProcessor {
         if (reason == null) {
             reason = checkPose(pose, params);
         }
-        if (reason == null && !Double.isFinite(observation.averageTagDistance())) {
+        double distance = observation.averageTagDistance();
+        if (reason == null && !Double.isFinite(distance)) {
             reason = RejectReason.NOT_FINITE;
+        }
+        double stdDev =
+                stdDevXY(params.kMegatag2(), distance, observation.tagCount(), camera, params);
+        if (reason == null && !isUsable(stdDev)) {
+            reason = RejectReason.BAD_STD_DEV;
         }
         if (reason != null) {
             rejected.add(new Rejection(cameraIndex, timestamp, observation.tagCount() > 0 ? pose : null, reason));
             return;
         }
-        double distance = observation.averageTagDistance();
         accepted.add(
                 new Measurement(
                         cameraIndex,
                         timestamp,
                         pose,
-                        stdDevXY(
-                                params.kMegatag2(), distance, observation.tagCount(), camera, params),
+                        stdDev,
                         SourceType.MEGATAG_2,
                         observation.tagCount(),
                         distance));
@@ -510,6 +525,11 @@ public final class VisionProcessor {
         double raw =
                 k * distanceMeters * distanceMeters / Math.max(1, tagCount) * camera.stdDevFactor();
         return Math.max(params.minStdDevMeters(), raw);
+    }
+
+    /** Whether the pose estimator can take this std dev: with a NaN the pose becomes NaN and stays it. */
+    private static boolean isUsable(double stdDev) {
+        return Double.isFinite(stdDev) && stdDev > 0.0;
     }
 
     /** Timing and motion checks that apply to a whole frame. */
