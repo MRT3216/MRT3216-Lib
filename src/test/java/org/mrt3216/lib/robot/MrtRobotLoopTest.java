@@ -109,15 +109,16 @@ class MrtRobotLoopTest {
         static TestRobot start() {
             HAL.initialize();
             SimHooks.pauseTiming();
-            // startCompetition does this; until then the mode reads as UNKNOWN.
-            RobotState.observeUserProgramStarting();
             SystemcoreSim.setSerialNumber("OTHER");
             SystemcoreSim.setVInVoltage(12.5);
             DriverStationSim.setDsAttached(true);
             DriverStationSim.notifyNewData();
             LogCapture log = new LogCapture();
             Logger.addDataReceiver(log);
-            return new TestRobot(log);
+            TestRobot robot = new TestRobot(log);
+            // startCompetition does this, after the constructor; until then the mode reads as UNKNOWN.
+            RobotState.observeUserProgramStarting();
+            return robot;
         }
 
         @Override

@@ -219,7 +219,7 @@ class VisionRecoveryTest {
     @BeforeEach
     void start() {
         assertTrue(HAL.initialize());
-        RobotState.observeUserProgramStarting(); // until then WPILib reports no robot mode
+        RobotState.clearUserProgramStarted(); // built before the program starts, as on a robot
         SimHooks.pauseTiming();
         SimHooks.stepTiming(1.0);
         drive =
@@ -253,6 +253,7 @@ class VisionRecoveryTest {
                         VisionParams.defaults(),
                         Arrays.stream(names).map(name -> new CameraConfig(name, ROBOT_TO_CAMERA)).toList(),
                         cameras.toArray(new VisionIO[0]));
+        RobotState.observeUserProgramStarting(); // until then WPILib reports no robot mode
         drive.periodic();
         drive.setSimTruePose(START);
         drive.setPose(START);

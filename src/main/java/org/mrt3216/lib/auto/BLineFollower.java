@@ -14,6 +14,10 @@ import org.mrt3216.lib.util.AllianceFlipUtil;
  * <p>BLine's own flip is always half a turn about the field center, whatever its {@code
  * FlippingUtil.symmetryType} says. That is wrong on a mirrored field, so there the path is also
  * reflected across the width: the two together are the mirror image.
+ *
+ * <p>A command that an event marker starts ({@link FollowPath#registerEventTrigger(String,
+ * org.wpilib.command3.Command)}) keeps running when the path ends or is cancelled, unlike with
+ * PathPlanner. The auto has to end it: cancel it after the path, and in {@code whenCanceled}.
  */
 public final class BLineFollower {
     private final FollowPath.Builder builder;
