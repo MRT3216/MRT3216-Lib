@@ -387,9 +387,10 @@ public class ModuleIOTalonFX implements ModuleIO {
             turnRotations = turnRotationsFromRotor;
         }
 
-        // Start coupling tracking at the first good steer reading, so the drive position does not
-        // jump at boot by however far the module happened to be turned.
-        if (Double.isNaN(couplingStartTurnRotations) && turnStatus.isOK()) {
+        // Start coupling tracking at the first steer angle known to be right, so the drive position does
+        // not jump at boot by however far the module happened to be turned. A motor whose CANcoder comes
+        // later than itself says 0 at first.
+        if (Double.isNaN(couplingStartTurnRotations) && !inputs.turnSteeringLost) {
             couplingStartTurnRotations = turnRotations;
         }
 

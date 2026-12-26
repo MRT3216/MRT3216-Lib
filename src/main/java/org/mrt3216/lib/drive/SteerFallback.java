@@ -281,10 +281,13 @@ final class SteerFallback {
             case TO_CANCODER -> {}
         }
         lost = mode != Mode.MOTOR && mode != Mode.CANCODER;
-        // No CANcoder to ask here, so without its own encoder nothing shows that the angle is right
-        unchecked =
-                mode == Mode.MOTOR
-                        && !(r.onOwnEncoder() && now - maybeRebootedAt >= REPORT_SECS);
+        if (mode == Mode.MOTOR) {
+            // No CANcoder to ask here, so without its own encoder nothing shows that the angle is right.
+            // Every loop in which that is not heard starts the wait anew: a silent motor never gets to drive
+            boolean heardForLongEnough = now - maybeRebootedAt >= REPORT_SECS;
+            boolean angleIsRight = r.onOwnEncoder() && heardForLongEnough;
+            unchecked = !angleIsRight;
+        }
         trusted = !lost && !unchecked;
         return Action.NONE;
     }

@@ -1022,9 +1022,8 @@ class SteerFallbackTest {
         }
     }
 
-    /** The same through a whole module: what it tells its motors in the very loop things go wrong. */
-    @Test
-    void aModuleDrivesOnlyWhileItsSteeringCanBeChecked() {
+    /** One loop of a whole module that is told to drive. It says what it told its drive motor. */
+    private Supplier<String> moduleLoop() {
         String[] told = {""};
         ModuleIO io =
                 new ModuleIO() {
@@ -1052,12 +1051,46 @@ class SteerFallbackTest {
                 new SwerveModuleConstants<>();
         m.WheelRadius = 0.05;
         Module module = new Module(io, 0, m);
-        Supplier<String> step =
-                () -> {
-                    module.periodic();
-                    module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.fromRotations(0.4)));
-                    return told[0];
-                };
+        return () -> {
+            module.periodic();
+            module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.fromRotations(0.4)));
+            return told[0];
+        };
+    }
+
+    /**
+     * On its own encoder the motor goes silent, or only its rotor and fault do, with its last readings
+     * agreeing. The wheel is free in every loop for as long as that lasts, and drives a quarter second after.
+     */
+    @Test
+    void onItsOwnEncoderASilentMotorsWheelStaysFreeForAsLongAsItIsSilent() {
+        for (boolean onlyTheChecks : new boolean[] {false, true}) {
+            fallback = new SteerFallback();
+            encoder = true;
+            fault = false;
+            position = angle;
+            onMotorEncoder();
+            Supplier<String> step = moduleLoop();
+            assertEquals("drive", step.get());
+            answering = onlyTheChecks;
+            checks = false;
+            for (int i = 0; i < 250; i++) {
+                assertEquals("coast", step.get(), "loop " + i);
+                assertFalse(fallback.isOdometryTrusted());
+            }
+            answering = checks = true;
+            for (int i = 0; i < 12; i++) {
+                assertEquals("coast", step.get(), "it can have rebooted, loop " + i);
+            }
+            step.get();
+            assertEquals("drive", step.get());
+        }
+    }
+
+    /** The same through a whole module: what it tells its motors in the very loop things go wrong. */
+    @Test
+    void aModuleDrivesOnlyWhileItsSteeringCanBeChecked() {
+        Supplier<String> step = moduleLoop();
         for (int i = 0; i < 30; i++) {
             assertEquals("drive", step.get());
         }
@@ -1092,7 +1125,6 @@ class SteerFallbackTest {
         answering = checks = true;
         position = angle;
         assertEquals("drive", step.get());
-        module.stop();
     }
 
     private enum Event {

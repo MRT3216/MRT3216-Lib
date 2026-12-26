@@ -24,6 +24,8 @@ import com.ctre.phoenix6.sim.ChassisReference;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants.SteerFeedbackType;
 import com.ctre.phoenix6.unmanaged.Unmanaged;
+import java.util.Arrays;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -34,6 +36,8 @@ import org.wpilib.driverstation.internal.DriverStationBackend;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.simulation.DriverStationSim;
 
@@ -48,7 +52,7 @@ class SteerFallbackSimTest {
     /** Drive motor rotations for each turn of the steering. */
     private static final double COUPLING = 3.5;
 
-    private static int nextId = 1; // no other test uses 1 to 8 and 21 to 26
+    private static int nextId = 1; // no other test uses 1 to 8 and 21 to 28
 
     /** The module, and a steering that turns as its motor says. */
     private static final class Rig {
@@ -76,6 +80,14 @@ class SteerFallbackSimTest {
         final double startAngle;
         double pushedPerSec = Double.NaN; // a motor without power does not hold its wheel
         int goodSamplesWhileLost = 0;
+        /** What a robot with four of this module makes of its samples. */
+        final OdometryGuard guard = new OdometryGuard(SQUARE, 4.0);
+        static final Translation2d[] SQUARE = {
+            new Translation2d(0.3, 0.3),
+            new Translation2d(0.3, -0.3),
+            new Translation2d(-0.3, 0.3),
+            new Translation2d(-0.3, -0.3)
+        };
 
         Rig(boolean inverted, double startAngle, SteerFeedbackType feedback) {
             CANBus bus = new CANBus("");
@@ -123,6 +135,15 @@ class SteerFallbackSimTest {
                             seen.turnPosition = inputs.turnPosition;
                             seen.drivePositionRad = inputs.drivePositionRad;
                             for (int i = 0; i < inputs.odometryValid.length; i++) {
+                                boolean[] good = new boolean[4];
+                                Arrays.fill(good, inputs.odometryValid[i]);
+                                SwerveModulePosition[] raw = new SwerveModulePosition[4];
+                                Arrays.fill(
+                                        raw,
+                                        new SwerveModulePosition(
+                                                inputs.odometryDrivePositionsRad[i] * 0.05,
+                                                inputs.odometryTurnPositions[i]));
+                                guard.update(inputs.odometryTimestamps[i], good, raw);
                                 if (inputs.odometryValid[i]) {
                                     lastSample = inputs.odometryTurnPositions[i].getRotations();
                                     lastDistance = inputs.odometryDrivePositionsRad[i];
@@ -268,6 +289,16 @@ class SteerFallbackSimTest {
                     }) {
                 SimulatedMotors.setRate(signal, silent ? 0.0 : 100.0);
             }
+        }
+
+        void awaitMotorAtZero() {
+            long end = System.nanoTime() + 5_000_000_000L;
+            do {
+                assertTrue(System.nanoTime() < end, "the motor still says " + steer.getPosition());
+                Unmanaged.feedEnable(1000);
+                moveSteering();
+                LockSupport.parkNanos(4_000_000L);
+            } while (steer.getPosition().getValueAsDouble() != 0.0);
         }
 
         void silenceCancoder(boolean silent) {
@@ -433,6 +464,31 @@ class SteerFallbackSimTest {
         rig.steersTo(0.3, "on the CANcoder again");
         assertFalse(rig.seen.turnSteeringLost);
         assertFalse(rig.seen.turnOnMotorEncoder);
+    }
+
+    /**
+     * At power-up the steer motor answers before its CANcoder does, and says 0. When the real angle comes,
+     * the wheel did not roll: not in the drive position, nor in the first good samples, nor for the robot.
+     */
+    @Test
+    void aCancoderThatStartsLaterThanItsMotorIsNoDistance() {
+        enable(true);
+        Rig rig = new Rig(false, 0.4, SteerFeedbackType.FusedCANcoder);
+        rig.silenceCancoder(true);
+        rig.pushedPerSec = 0.0;
+        rig.awaitMotorAtZero(); // before the robot's first loop
+        rig.run(0.5);
+        assertTrue(rig.seen.turnSteeringLost, "without its CANcoder nobody knows the angle");
+        double before = Rig.turnsOf(rig.seen.drivePositionRad);
+        rig.silenceCancoder(false);
+        assertTrue(rig.run(3.0, () -> !rig.seen.turnSteeringLost), "its angle is known");
+        assertTrue(Math.abs(rig.saidWrong()) < CLOSE, "off by " + rig.saidWrong());
+        assertEquals(before, Rig.turnsOf(rig.seen.drivePositionRad), 0.01, "in the first loop");
+        rig.run(0.3);
+        assertEquals(before, Rig.turnsOf(rig.seen.drivePositionRad), 0.01, "and after it");
+        assertEquals(before, rig.distanceWrong(), 0.01, "in the odometry's samples");
+        assertFalse(rig.guard.isHolding());
+        assertEquals(0.0, rig.guard.positions()[0].distance, 0.001, "the robot stands still");
     }
 
     /** A steer motor that reboots or loses power does not hold its wheel, and cannot say where it points. */
