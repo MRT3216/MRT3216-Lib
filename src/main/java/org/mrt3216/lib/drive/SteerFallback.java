@@ -43,6 +43,10 @@ package org.mrt3216.lib.drive;
  * <p>Known limit: a made-up angle within 18 degrees of the real one is not seen by itself. The wheel
  * then steers that far off until the fault or the idle motor gives it away.
  *
+ * <p>Known limit: a CANcoder that dies while its wheel is turning is noticed about 0.1 s later. Until then
+ * the wheel still drives, and the reported angle falls behind the real one: by 19 to 22 degrees in
+ * simulation, at about 100 degrees a second.
+ *
  * <p>Known limit: a motor that reboots on its own encoder, and reports that more than a quarter second
  * after its first new angle, drives its wheel by a wrong angle until the report. A reboot without 0.1 s of
  * silence is only seen by its report.
