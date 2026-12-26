@@ -69,10 +69,11 @@ driver has to press the heading button.
 `Dashboard/Start/Color` and `Message` tell the drive team whether auto can start from there:
 
 - Green, `READY`: the cameras saw the robot in the last 2 seconds, while disabled and since the last enable, each camera
-  whose picture is used, within 1 m and 5 degrees of its start, and by its wheels and gyro it is still there. Turned with
-  the cameras covered and without the gyro noticing, it can stay green for up to 2 seconds. No view since then is more
-  than 4 degrees from our heading; after one that is, of any camera, it takes a second of good ones to be green again.
-  One camera that is steadily wrong is believed.
+  whose picture is used, within 1 m and 5 degrees of its start, and by its wheels and gyro it is still there. Turned
+  with the cameras covered and without the gyro noticing, it can stay green for up to 2 seconds. No view since then is
+  more than 4 degrees from our heading; after one that is, of any camera, it takes a second of good ones to be green
+  again. One camera that is steadily wrong is believed. A second one that sees two tags less than about twice a second
+  can say so too late: green comes first then.
 - Yellow: nobody has checked (`NO TAG SEEN`, `CAMERAS DISAGREE`), the cameras are not sure yet
   (`CHECKING HEADING`, about a second after the robot was turned), or the auto is no PathPlanner auto with a start
   (`START NOT KNOWN`).

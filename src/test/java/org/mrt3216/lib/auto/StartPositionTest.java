@@ -465,16 +465,22 @@ class StartPositionTest {
     /** Until the first enable the heading follows the nearest camera, but the light goes by the other one too. */
     @Test
     void everyCameraHasToSeeTheRobotAtItsStart() {
-        for (int near = 0; near < 2; near++) {
+        for (int choice = 0; choice < 2 * 43; choice++) {
+            int near = choice % 2;
+            // The other camera sees the tags in every loop, or in every 2nd, 5th, 10th or 25th, from each loop on.
+            int every = choice < 2 ? 1 : choice < 6 ? 2 : choice < 16 ? 5 : choice < 36 ? 10 : 25;
             boot(2);
             truth = BLUE_START;
             cameras.get(near).wrongDeg = 1.9;
             cameras.get(1 - near).wrongDeg = 5.5;
             station(AllianceStationID.BLUE_1);
             for (int i = 0; i < 100; i++) {
+                cameras.get(1 - near).covered = (i + choice / 2) % every != 0;
                 loops(1);
-                assertFalse(startPosition.light().message().equals("READY"), near + " in loop " + i);
+                assertFalse(startPosition.light().message().equals("READY"), choice + " in loop " + i);
             }
+            cameras.get(1 - near).covered = false;
+            loops(1);
             assertAt(new Pose2d(2.0, 3.0, Rotation2d.fromDegrees(31.9)), HeadingSource.CAMERAS, "TURN TO START");
             cameras.get(1 - near).covered = true;
             loops(98);
@@ -743,7 +749,7 @@ class StartPositionTest {
                     default -> {
                         cameras.get(0).covered = false;
                         rule.covered = false;
-                        loops(40);
+                        loops(60); // turned, and seen again
                         rule.settle();
                         cover();
                         rule.covered = true;
@@ -851,7 +857,7 @@ class StartPositionTest {
                         }
                     }
                 }
-                loops(75);
+                loops(85);
                 rule.settle();
                 assertFollows(rule, story.toString());
                 ready += !rule.enabled && startPosition.light().message().equals("READY") ? 1 : 0;
