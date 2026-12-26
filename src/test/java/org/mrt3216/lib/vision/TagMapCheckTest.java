@@ -387,4 +387,133 @@ class TagMapCheckTest {
         check.update(inputs);
         assertEquals(0, check.sampleCount());
     }
+
+    /** Two tags a frame placed from the coprocessor's map, both right or both wrong. */
+    private void exactFrames(int count, boolean wrong) {
+        singleTarget = false;
+        Pose3d camera = new Pose3d(5.0, 4.0, 0.4, Rotation3d.ZERO);
+        for (int i = 0; i < count; i++) {
+            check.update(frame(camera, wrong ? shifted(1.0, 0.0) : UnaryOperator.identity(), 1, 2));
+        }
+    }
+
+    @Test
+    void aVerdictNeedsTwentySightings() {
+        exactFrames(9, true);
+        assertEquals(18, check.sampleCount());
+        assertFalse(check.isMismatched());
+        exactFrames(1, true);
+        assertTrue(check.isMismatched());
+    }
+
+    /** More than half of the last 50 sightings, so a fixed map is believed within seconds. */
+    @Test
+    void theVerdictIsThatOfMostOfTheLastFiftySightings() {
+        exactFrames(12, true);
+        exactFrames(12, false);
+        assertEquals(48, check.sampleCount());
+        assertFalse(check.isMismatched(), "24 of 48 is not most");
+        exactFrames(1, true);
+        assertEquals(50, check.sampleCount());
+        assertTrue(check.isMismatched(), "26 of 50, and right ones among them");
+        exactFrames(1, false);
+        assertEquals(50, check.sampleCount(), "the oldest two are dropped");
+        assertFalse(check.isMismatched(), "24 of 50");
+    }
+
+    @Test
+    void onlyTheTagsThatDisagreeAreNamed() {
+        singleTarget = false;
+        Pose3d camera = new Pose3d(5.0, 4.0, 0.4, Rotation3d.ZERO);
+        // Tag 2 alone was moved, on a map that is right about tag 1.
+        UnaryOperator<Pose3d> tag2Moved =
+                pose -> pose.getY() == 4.5 ? shifted(0.0, 0.5).apply(pose) : pose;
+        for (int i = 0; i < 20; i++) {
+            check.update(frame(camera, tag2Moved, 1, 2));
+        }
+        assertEquals(Set.of(2), check.wrongTags());
+    }
+
+    @Test
+    void theErrorShownIsTheMiddleOneOfThoseThatHaveOne() {
+        singleTarget = false;
+        Pose3d camera = new Pose3d(5.0, 4.0, 0.4, Rotation3d.ZERO);
+        for (double offBy : new double[] {0.9, 0.1, 0.4}) {
+            check.update(frame(camera, shifted(offBy, 0.0), 1));
+        }
+        assertEquals(0.4, check.medianErrorMeters(), 1e-9);
+        // Tags the robot's map does not have are off by no known distance.
+        check.update(frame(camera, UnaryOperator.identity(), 21));
+        check.update(frame(camera, UnaryOperator.identity(), 22));
+        assertEquals(5, check.sampleCount());
+        assertEquals(0.4, check.medianErrorMeters(), 1e-9);
+    }
+
+    /** 2 cm and 1 degree, written out: beyond rounding, and enough to notice a remeasured tag. */
+    @Test
+    void theLimitsForATagPlacedFromTheMap() {
+        assertFalse(tagSeen(2.0, 0.019, false, true, true).orElseThrow().wrong());
+        assertTrue(tagSeen(2.0, 0.021, false, true, true).orElseThrow().wrong());
+
+        Pose3d camera = new Pose3d(5.0, 4.0, 0.4, Rotation3d.ZERO);
+        for (double degrees : new double[] {-1.1, -0.9, 0.9, 1.1}) {
+            Pose3d theirs =
+                    TAGS.get(0)
+                            .getPose()
+                            .transformBy(
+                                    new Transform3d(
+                                            Translation3d.ZERO,
+                                            new Rotation3d(0.0, 0.0, Math.toRadians(degrees))));
+            Transform3d placed = new Transform3d(camera, theirs);
+            var frame =
+                    new FrameObservation(
+                            1.0, true, new Transform3d(camera.getTranslation(), camera.getRotation()), 0.3);
+            var tag = new TagObservation(0, 1, placed, placed, 0.0, true);
+            assertEquals(
+                    Math.abs(degrees) > 1.0,
+                    TagMapCheck.sample(field(TAGS), frame, tag).orElseThrow().wrong(),
+                    degrees + " degrees");
+        }
+    }
+
+    /** For a tag solved from the image: 5 m at most, and 0.3 m plus a tenth of the distance. */
+    @Test
+    void theLimitsForATagSolvedFromTheImage() {
+        assertTrue(tagSeen(5.0, 0.0, true, true, true).isPresent());
+        assertTrue(tagSeen(5.01, 0.0, true, true, true).isEmpty());
+        for (double meters : new double[] {1.0, 2.0, 4.0}) {
+            double limit = 0.3 + 0.1 * meters;
+            assertFalse(tagSeen(meters, limit - 0.01, true, true, true).orElseThrow().wrong());
+            assertTrue(tagSeen(meters, limit + 0.01, true, true, true).orElseThrow().wrong());
+        }
+    }
+
+    /** One bad index from a camera must not stop the robot code. */
+    @Test
+    void aTagOfNoFrameIsPassedOver() {
+        Transform3d seen = new Transform3d(new Translation3d(2.0, 0.0, 0.0), FACING_BACK);
+        VisionIOInputs inputs = frame(new Pose3d(6.0, 3.5, 0.5, Rotation3d.ZERO), UnaryOperator.identity(), 1);
+        inputs.tags =
+                new TagObservation[] {
+                    new TagObservation(-1, 1, seen, seen, 0.1, true),
+                    new TagObservation(1, 1, seen, seen, 0.1, true),
+                    inputs.tags[0]
+                };
+        check.update(inputs);
+        assertEquals(1, check.sampleCount());
+    }
+
+    /** A camera place that is not a number says nothing, neither right nor wrong. */
+    @Test
+    void aFrameWithoutARealCameraPlaceSaysNothing() {
+        Transform3d seen = new Transform3d(new Translation3d(2.0, 0.0, 0.0), FACING_BACK);
+        for (double bad : new double[] {Double.NaN, Double.POSITIVE_INFINITY}) {
+            var frame =
+                    new FrameObservation(
+                            1.0, true, new Transform3d(new Translation3d(bad, 3.5, 0.5), Rotation3d.ZERO), 0.3);
+            assertTrue(
+                    TagMapCheck.sample(field(TAGS), frame, new TagObservation(0, 1, seen, seen, 0.1, true))
+                            .isEmpty());
+        }
+    }
 }
