@@ -63,7 +63,9 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * same way.
  *
  * <p>A module that jumped, or that comes back, starts at the next step, from its reading then, and counts
- * from the one after.
+ * from the one after. After a loss two modules may start up to 25 ms apart, else slow messages that never
+ * come together would hold the position for good. Known limit: that can cost a few centimeters once, and
+ * without a gyro a false turn of up to about 0.1 rad.
  *
  * <p>Pure: fed logged inputs, no clock or hardware, so it is unit tested and replays exactly.
  */
@@ -103,6 +105,12 @@ final class OdometryGuard {
      */
     static final double MAX_PAUSE_SECS = 0.06;
 
+    /**
+     * After a loss, two modules whose messages never come in the same sample must still start together: a
+     * baseline of one is good for this long. A bit more than the time between two messages at 50 a second.
+     */
+    private static final double START_SECS = 0.025;
+
     /** A wheel's speed is measured over at least this long, so timestamp jitter does not matter. */
     private static final double SPEED_WINDOW_SECS = 0.02;
 
@@ -118,6 +126,8 @@ final class OdometryGuard {
     /** Whether a message of its drive motor came since then. */
     private final boolean[] hasNews;
     private final boolean[] hasBaseline;
+    /** When it was set. */
+    private final double[] baselineTime;
     /** When the last step was counted. */
     private double lastStepTime = Double.NaN;
     /** Each wheel's speed before the last pause, and the measurement now running. */
@@ -144,6 +154,7 @@ final class OdometryGuard {
         int n = modules.length;
         lastRaw = new SwerveModulePosition[n];
         hasBaseline = new boolean[n];
+        baselineTime = new double[n];
         stoodIn = new Translation2d[n];
         wasSilent = new boolean[n];
         hasNews = new boolean[n];
@@ -244,8 +255,12 @@ final class OdometryGuard {
                 wasSilent[i] = true;
                 continue;
             }
+            if (!known && hasBaseline[i] && !measured[i] && timestamp - baselineTime[i] <= START_SECS) {
+                continue; // its baseline is from just now, good enough to go on together with the next one
+            }
             // A module that starts needs a reading from this moment: the others go on from here too
             hasBaseline[i] = measured[i] && known || answering[i] && isNew[i] && isFinite(raw[i]);
+            baselineTime[i] = timestamp;
             lastRaw[i] = new SwerveModulePosition(raw[i].distance, raw[i].angle);
             stoodIn[i] = Translation2d.ZERO;
             wasSilent[i] = false;

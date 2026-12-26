@@ -926,7 +926,7 @@ class OdometryGuardTest {
             for (int i = 0; i < samples; i++) {
                 sampleWithLate(wheels, new boolean[] {true, true, true, true});
             }
-            boolean gaveUp = samples * SAMPLE_SECS > OdometryGuard.MAX_PAUSE_SECS - 1e-9;
+            boolean gaveUp = samples == 15; // 60 ms
             assertEquals(gaveUp, wheels.guard.isHolding(), samples + " samples");
             double before = wheels.guard.positions()[2].distance;
             wheels.truth[2] = -0.25;
@@ -1055,6 +1055,76 @@ class OdometryGuardTest {
                 assertEquals(angle.getRadians(), guard.positions()[2].angle.getRadians(), 1e-9);
             }
         }
+    }
+
+    /**
+     * All distance of a pause was lost, and after it no two modules are ever heard in the same sample. They
+     * must start together all the same, or the position holds for good.
+     */
+    @Test
+    void afterALossModulesThatAreNeverHeardTogetherStartAgain() {
+        for (int every : new int[] {2, 3, 5}) { // samples from one message to the next: up to 20 ms
+            for (int alive : new int[] {2, 4}) {
+                if (alive > every) {
+                    continue; // then two do come together
+                }
+                for (int apart = 1; apart < every; apart++) {
+                    OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+                    boolean[] answering = new boolean[4];
+                    double[] says = new double[4];
+                    int startedAt = -1;
+                    double counted = 0.0;
+                    for (int sample = 0; sample < 300; sample++) {
+                        boolean pause = sample >= 100 && sample < 120; // too long for the guard to wait
+                        boolean[] isNew = new boolean[4];
+                        SwerveModulePosition[] raw = new SwerveModulePosition[4];
+                        for (int i = 0; i < 4; i++) {
+                            answering[i] = i < alive;
+                            int beat = alive == 2 ? i * apart : i;
+                            boolean together = sample < 100 && sample % every == 0;
+                            isNew[i] = i < alive && !pause && (together || (sample + beat) % every == 0);
+                            says[i] = isNew[i] ? 3.0 * SAMPLE_SECS * sample : says[i];
+                            raw[i] = new SwerveModulePosition(says[i], Rotation2d.ZERO);
+                        }
+                        guard.update(sample * SAMPLE_SECS, answering, NONE, isNew, raw);
+                        if (sample == 119) {
+                            assertTrue(guard.isHolding(), "the pause is lost");
+                        } else if (sample > 119 && !guard.isHolding() && startedAt < 0) {
+                            startedAt = sample;
+                        } else if (startedAt > 0 && sample > startedAt) {
+                            assertFalse(guard.isHolding(), "it goes on, sample " + sample);
+                        }
+                        counted = sample == 150 ? guard.positions()[0].distance : counted;
+                    }
+                    String what = alive + " modules, every " + every + " samples, apart " + apart;
+                    assertTrue(startedAt > 0 && startedAt <= 120 + 2 * every, what + ": " + startedAt);
+                    double went = guard.positions()[0].distance - counted;
+                    assertEquals(3.0 * SAMPLE_SECS * 149, went, 0.1, what);
+                }
+            }
+        }
+    }
+
+    /** What started long ago does not wait for a second one: they would not say the same time. */
+    @Test
+    void aStartIsNotGoodForLong() {
+        for (int gap : new int[] {6, 7}) { // 24 and 28 ms
+            FourWheels wheels = new FourWheels();
+            wheels.answering[2] = wheels.answering[3] = false;
+            wheels.samples(20);
+            wheels.samples(20, 0, 1); // too long: all is lost
+            wheels.sample(1);
+            wheels.samples(gap - 1, 0, 1);
+            wheels.sample(0);
+            assertTrue(wheels.guard.isHolding());
+            assertEquals(gap == 6, bothCount(wheels), gap + " samples");
+        }
+    }
+
+    /** Whether the first two modules count when they are heard now, which takes that both had started. */
+    private static boolean bothCount(FourWheels wheels) {
+        wheels.sample();
+        return wheels.guard.reject(0) == Reject.NONE && wheels.guard.reject(1) == Reject.NONE;
     }
 
     /** All modules take turns: in one sample the drive messages come, in the next only the steering. */

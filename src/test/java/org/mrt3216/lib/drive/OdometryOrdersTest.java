@@ -74,6 +74,8 @@ class OdometryOrdersTest {
         /** Where each module got, in robot directions. */
         final Translation2d[] went = new Translation2d[4];
         final double[] lastHeard = new double[4];
+        /** When it last counted or started. */
+        final double[] startedAt = {-1.0, -1.0, -1.0, -1.0};
         /** What it said when it last counted, and where the guard had it then and one sample ago. */
         final double[] said = new double[4];
         final Translation2d[] wentThen = new Translation2d[4];
@@ -152,6 +154,9 @@ class OdometryOrdersTest {
          * two of them were heard since the last one. With fewer, or when that takes too long, the time
          * since the last step is lost, once.
          *
+         * <p>After a loss, a module goes on from where it last counted or started if that is no more than 25 ms
+         * ago. So two that are never heard together can start.
+         *
          * <p>Known limit: a good wheel whose reading is farther than a wheel can go in one sample from
          * where the guard has it may be taken for a jump. Never a nearer one. It then starts anew.
          */
@@ -185,7 +190,11 @@ class OdometryOrdersTest {
             lastStep = time;
             for (int i = 0; i < 4; i++) {
                 boolean good = states[i] == State.HEARD || states[i] == State.REPEATS;
+                if (lost && knows[i] && !(news[i] && good) && time - startedAt[i] <= 0.025) {
+                    continue;
+                }
                 boolean counts = knows[i] && news[i] && good && !lost;
+                startedAt[i] = counts || lost || !knows[i] ? time : startedAt[i];
                 if (counts || lost || !knows[i]) {
                     said[i] = reported[i];
                     wentThen[i] = went[i];
@@ -207,6 +216,16 @@ class OdometryOrdersTest {
                 most = Math.max(most, went[i].minus(right).getNorm() / speed[i]);
             }
             return most;
+        }
+
+        /** The same for the center of the robot, which drives straight ahead at this speed. */
+        double centerOffSecs(double metersPerSec) {
+            Translation2d center = Translation2d.ZERO;
+            for (Translation2d module : went) {
+                center = center.plus(module.div(4.0));
+            }
+            Translation2d right = new Translation2d(metersPerSec * drivenSecs, 0.0);
+            return center.getDistance(right) / metersPerSec;
         }
 
         void samples(int count, State[] states, String what) {
@@ -258,8 +277,11 @@ class OdometryOrdersTest {
                         }
                         robot.samples(2, states(second, 4), what);
                         robot.samples(3, ALL_HEARD, what);
-                        // What is lost can be longer by the age of the last messages: three samples here
-                        assertEquals(0.0, robot.offSecs(), 3 * SAMPLE_SECS + 1e-6, what);
+                        // Two modules may go on from baselines 25 ms apart. That is half of it for the
+                        // robot, and a turn that is not real when the wheels are asked for one
+                        assertEquals(0.0, robot.centerOffSecs(3.0), 0.0125, what);
+                        double apart = Math.max(3.0, robot.speed[0]) * 0.025 / 0.6;
+                        assertEquals(2.0 * robot.drivenSecs, robot.turnedRad, apart, what);
                     }
                 }
             }
