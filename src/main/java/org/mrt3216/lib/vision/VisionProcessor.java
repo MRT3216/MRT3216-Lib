@@ -43,7 +43,8 @@ import org.wpilib.math.util.MathUtil;
  *       number above zero: the trust values are live on the dashboard while tuning.
  *   <li>Heading std dev is always infinite. The gyro owns heading.
  *   <li>Always reject: a time, pose, tag distance or single tag's ambiguity that is not a real number
- *       (one NaN in the pose estimator stays there until the next pose reset), no tags, a tag outside the allowed set,
+ *       (one NaN in the pose estimator stays there until the next pose reset), a single tag PhotonVision
+ *       could not solve (ambiguity -1), no tags, a tag outside the allowed set,
  *       off the field, off the floor, tilted, stale or future timestamps, and turning too fast.
  *   <li>Single tag also rejects a frame if the robot turned faster than {@code
  *       maxYawRateRadPerSec} at any time in the {@link #SINGLE_TAG_YAW_WINDOW_SECS} before it was
@@ -58,6 +59,11 @@ public final class VisionProcessor {
         NO_TAGS,
         /** The timestamp, pose, tag distance or a single tag's ambiguity is NaN or infinite. */
         NOT_FINITE,
+        /**
+         * A single tag without a 3D solve: PhotonVision gives it an ambiguity of -1 ("invalid"), for
+         * example with 3D mode off, and its transforms are then all zero.
+         */
+        NO_SOLVE,
         UNKNOWN_TAG,
         TAG_NOT_ALLOWED,
         TOO_OLD,
@@ -373,6 +379,10 @@ public final class VisionProcessor {
             // A NaN is neither above the limit nor worse than a clear tag, so it would win here.
             if (reason == null && !Double.isFinite(candidate.ambiguity())) {
                 reason = RejectReason.NOT_FINITE;
+            }
+            // Nor is PhotonVision's -1. (Tags of a multi-tag solve also have -1, but don't come here.)
+            if (reason == null && candidate.ambiguity() < 0.0) {
+                reason = RejectReason.NO_SOLVE;
             }
             if (reason != null) {
                 tagReason = reason;

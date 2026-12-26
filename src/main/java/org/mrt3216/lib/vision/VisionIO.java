@@ -76,7 +76,8 @@ public interface VisionIO {
      * @param id fiducial ID
      * @param bestCameraToTarget lowest-error solve of the tag from the camera
      * @param altCameraToTarget the other (mirror) solution of the same tag
-     * @param ambiguity ratio of best to alt error, 0 to 1 (lower is clearer)
+     * @param ambiguity ratio of best to alt error, 0 to 1 (lower is clearer); PhotonVision's -1 means
+     *     that this tag has no 3D solve of its own
      * @param usedInMultitag whether the coprocessor used this tag in the frame's multi-tag solve
      */
     record TagObservation(

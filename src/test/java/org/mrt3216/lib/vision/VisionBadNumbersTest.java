@@ -172,6 +172,31 @@ class VisionBadNumbersTest {
         }
     }
 
+    /** PhotonVision's -1 is lower than any real ambiguity, so it used to beat every clear tag. */
+    @Test
+    void aTagPhotonVisionCouldNotSolveIsRefusedAndNeverReplacesAClearOne() {
+        // As PhotonVision sends it with 3D mode off: no solve, so both transforms are zero.
+        TagObservation unsolved =
+                new TagObservation(0, 1, Transform3d.ZERO, Transform3d.ZERO, -1.0, false);
+        for (RobotHistory robot : List.of(NO_HEADING, STRAIGHT)) {
+            for (TagObservation bad : List.of(unsolved, tag1(-1.0))) {
+                assertRefused(RejectReason.NO_SOLVE, run(singleTag(bad), robot), "alone");
+                assertUsed(ELSEWHERE, run(singleTag(bad, tag2(0.05)), robot), "first");
+                assertUsed(ELSEWHERE, run(singleTag(tag2(0.05), bad), robot), "last");
+            }
+            assertUsed(ROBOT, run(singleTag(tag1(0.0)), robot), "0 is the clearest there is");
+        }
+    }
+
+    /** The tags of a multi-tag solve have no solve of their own, so PhotonVision gives them -1 as well. */
+    @Test
+    void theTagsOfAMultiTagSolveNeedNoAmbiguity() {
+        VisionIOInputs inputs = multiTag(ROBOT);
+        Transform3d seen = new Transform3d(new Translation3d(2.0, 0.0, 0.0), Rotation3d.ZERO);
+        inputs.tags = new TagObservation[] {new TagObservation(0, 1, seen, seen, -1.0, true)};
+        assertUsed(ROBOT, run(inputs, STRAIGHT), "multi-tag");
+    }
+
     @Test
     void anUnknownTagIsCalledUnknownWhateverItsAmbiguity() {
         Transform3d seen = new Transform3d(ROBOT, TAG_1);
