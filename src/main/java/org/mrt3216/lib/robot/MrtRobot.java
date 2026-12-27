@@ -31,7 +31,7 @@ import org.wpilib.util.Alert;
 
 /**
  * Shared robot start-up for MRT3216 robots: AdvantageKit logging, build metadata (robot and Lib),
- * the wrong-robot check, command logging, loop timing, the low-battery alert and the system-load alerts. A robot's
+ * the wrong-robot check, command logging, loop timing, the low-battery alert and the late-loop and stall alerts. A robot's
  * {@code Robot} extends this, passes a {@link RobotSetup}, and builds its container in
  * {@link #createBody()}, which runs after the logger has started.
  */
