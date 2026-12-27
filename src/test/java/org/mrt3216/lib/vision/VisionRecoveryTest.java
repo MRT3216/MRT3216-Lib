@@ -677,6 +677,7 @@ class VisionRecoveryTest {
             seen++;
         }
         assertEquals(30.0, drive.getRotation().getDegrees(), 1e-6);
+        assertTrue(seen < 30, "the second camera alone needs half a second more: " + seen);
     }
 
     /** Asked for in the middle of a match, the robot already enabled: that is no restart. */

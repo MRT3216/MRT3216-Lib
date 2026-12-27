@@ -50,9 +50,11 @@ drive team:
   check the mounts after a hard hit. If the heading is wrong, press the button.
 - The log does not say who set the heading. `Vision/RestartHeading/CorrectionDeg` shows each time the cameras did.
 
-A camera whose own tag map differs from the robot's never turns the heading: one such tag among its last 50 is enough,
-also before the wrong-tag-map alert comes on. Its positions are still used. With PhotonVision's "Always Do Single-Target
-Estimation" on, only differences of about half a meter and more are noticed.
+A camera caught with a tag map that differs from the robot's does not turn the heading: one such tag among its last 50
+is enough, also before the wrong-tag-map alert comes on. Its positions are still used. Leave PhotonVision's "Always Do
+Single-Target Estimation" off, as it is by default. With it on, only differences of about half a meter and more are
+noticed, and tags more than 5 m away are not compared at all, so a wrong map can still turn the heading. The heading
+button puts it right.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.
