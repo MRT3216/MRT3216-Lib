@@ -21,7 +21,7 @@ import java.util.function.Supplier;
  * </ul>
  *
  * <p>A motor on a licensed CANivore counts as licensed. This class does not know whether the motor is
- * set up to use Pro; the IO that sets it up decides that.
+ * set up to use Pro.
  */
 public final class ProLicense {
     private final BaseStatusSignal signal;

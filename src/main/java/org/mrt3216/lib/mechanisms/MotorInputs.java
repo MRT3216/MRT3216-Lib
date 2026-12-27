@@ -53,8 +53,8 @@ public class MotorInputs {
      */
     public boolean resetOccurred = false;
     /**
-     * True when the motor controller is set up to use Phoenix Pro (FOC, a fused CANcoder) and says that
-     * it has no license. False when it has one, has not answered yet, or the IO cannot tell.
+     * True when the motor controller says that it has no Phoenix Pro license, whether it needs one or
+     * not. False when it has one, has not answered yet, or the IO cannot tell.
      */
     public boolean proLicenseMissing = false;
     /**

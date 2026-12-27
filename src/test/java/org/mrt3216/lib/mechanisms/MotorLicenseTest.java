@@ -11,10 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.configs.TalonFXConfiguration;
-import com.ctre.phoenix6.hardware.CANdi;
 import com.ctre.phoenix6.hardware.TalonFX;
-import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import java.lang.reflect.Field;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -105,25 +102,5 @@ class MotorLicenseTest {
         assertTrue(there.getText().contains("CAN 42 on other-bus"), there.getText());
         assertSame(here, MechanismIOYams.licenseAlert(new TalonFX(42, BUS)), "one alert for one motor");
         assertEquals(Alert.Level.MEDIUM, here.getLevel(), "weaker, but it still drives");
-    }
-
-    /** A CANdi, like a CANcoder, is always fused by YAMS, and fusing needs the license. */
-    @Test
-    void aCandiAsTheMotorsEncoderNeedsPro() {
-        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(43, BUS));
-        var plain = new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config());
-        assertFalse(MechanismIOYams.usesPro(plain));
-        var pwm1 = new TalonFXConfiguration();
-        pwm1.Feedback.FeedbackSensorSource = FeedbackSensorSourceValue.FusedCANdiPWM1;
-        var fused =
-                new TalonFXWrapper(
-                        motor,
-                        DCMotor.getKrakenX60(1),
-                        config()
-                                .withVendorConfig(pwm1)
-                                .withExternalEncoder(new CANdi(43, BUS))
-                                .withUseExternalFeedbackEncoder(true)
-                                .withExternalEncoderGearing(2.0));
-        assertTrue(MechanismIOYams.usesPro(fused));
     }
 }
