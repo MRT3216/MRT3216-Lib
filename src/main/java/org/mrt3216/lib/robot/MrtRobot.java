@@ -24,6 +24,7 @@ import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
+import org.wpilib.framework.RobotBase;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.system.RobotController;
@@ -70,12 +71,17 @@ public abstract class MrtRobot extends LoggedRobot {
             serial = RobotController.getSerialNumber();
             Logger.recordMetadata("RobotSerial", serial);
         }
+        boolean noStick = RobotBase.isReal() && !RobotStorageLog.stickMounted();
 
         switch (setup.mode()) {
             case REAL -> {
                 // Log to a USB stick if one is plugged in, and publish to NetworkTables
                 Logger.addDataReceiver(new WPILOGWriter());
                 Logger.addDataReceiver(new NT4Publisher());
+                // No stick yet: also log on the robot. A stick that mounts within 15 s has it all too.
+                if (noStick) {
+                    Logger.addDataReceiver(new RobotStorageLog(storageLogFolder()));
+                }
             }
             case SIM -> Logger.addDataReceiver(new NT4Publisher());
             case REPLAY -> {
@@ -95,7 +101,14 @@ public abstract class MrtRobot extends LoggedRobot {
         }
         logActiveCommands();
         if (setup.mode() == RobotMode.REAL) {
-            summary.setOutput(MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY)), "match.summary.json");
+            MatchSummaryWriter toStick = MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY));
+            MatchSummaryWriter toStorage = MatchSummaryWriter.toDirectory(storageLogFolder());
+            MatchSummaryWriter toBoth =
+                    (fileName, json) -> {
+                        toStick.write(fileName, json);
+                        toStorage.write(fileName, json);
+                    };
+            summary.setOutput(noStick ? toBoth : toStick, "match.summary.json");
         }
 
         body = createBody();
@@ -111,6 +124,11 @@ public abstract class MrtRobot extends LoggedRobot {
      * @return the robot body
      */
     protected abstract RobotBody createBody();
+
+    /** Where the log and the summary go when the robot starts without a stick (WPILib's choice too). */
+    Path storageLogFolder() {
+        return Path.of("/home/systemcore/logs");
+    }
 
     /** @return the robot body built by {@link #createBody()} */
     protected RobotBody body() {
