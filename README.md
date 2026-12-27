@@ -39,9 +39,9 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 ### The heading before a match
 
 With `vision.correctHeadingBeforeMatch()` the robot may be placed at any angle. Until it is first enabled, half a second
-of steady views of two or more tags sets its heading. All cameras have to agree within 2 degrees, or nothing happens.
-The heading button always wins: after it, no camera changes the heading until the code restarts. So does an auto that
-sets the pose to its start, wherever the robot stands. For the drive team:
+of steady views of two or more tags sets its heading. Every view of every camera has to be within 2 degrees of the
+middle one, or nothing happens. The heading button always wins: after it, no camera changes the heading until the code
+restarts. So does an auto that sets the pose to its start, wherever the robot stands. For the drive team:
 
 - No tags in view and no auto that sets its start: press the heading button, as before.
 - The alliance changed after you pressed the button: press it again.
@@ -50,7 +50,8 @@ sets the pose to its start, wherever the robot stands. For the drive team:
 - The log does not say who set the heading. `Vision/RestartHeading/CorrectionDeg` shows each time the cameras did.
 
 A camera whose own tag map differs from the robot's never turns the heading: one such tag among its last 50 is enough,
-also before the wrong-tag-map alert comes on. Its positions are still used.
+also before the wrong-tag-map alert comes on. Its positions are still used. With PhotonVision's "Always Do Single-Target
+Estimation" on, only differences of about half a meter and more are noticed.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

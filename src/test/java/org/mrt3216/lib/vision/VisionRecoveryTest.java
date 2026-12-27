@@ -24,6 +24,7 @@ import org.mrt3216.lib.drive.GyroIO;
 import org.mrt3216.lib.drive.ModuleIO;
 import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
+import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.driverstation.internal.DriverStationBackend;
@@ -227,6 +228,7 @@ class VisionRecoveryTest {
 
     @AfterEach
     void stop() {
+        MatchSummary.shared().reset(); // other tests in this program read it
         SimHooks.resumeTiming();
         driverStation(false, false, false);
         CommandScheduler.getInstance().unregisterSubsystem(drive);
@@ -623,9 +625,10 @@ class VisionRecoveryTest {
      */
     @Test
     void theWrongTagMapCountsBeforeItsAlertIsOn() {
-        for (int choice = 0; choice < 4; choice++) {
+        for (int choice = 0; choice < 6; choice++) {
             boolean rightAtFirst = choice % 2 == 1;
-            boolean enabled = choice > 1;
+            boolean enabled = choice == 2 || choice == 3;
+            boolean wrongMap = choice < 4; // the same views with the right map do turn it
             if (vision != null) {
                 CommandScheduler.getInstance().unregisterSubsystem(vision);
             }
@@ -639,15 +642,41 @@ class VisionRecoveryTest {
                 ticks(60, 0.0);
             }
             driverStation(true, enabled, false);
-            cameras.forEach(
-                    camera -> camera.wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(10.0)));
+            if (wrongMap) {
+                cameras.forEach(
+                        camera -> camera.wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(10.0)));
+            } else {
+                facing(10.0);
+            }
             for (int i = 0; i < 60; i++) {
                 cameras.get(0).dark = i % 4 != 0;
                 cameras.get(1).dark = i % 4 != 2;
                 ticks(1, 0.0);
             }
-            assertEquals(0, headingTurns, "" + choice);
+            assertEquals(wrongMap ? 0.0 : 10.0, drive.getRotation().getDegrees(), 1e-6, "" + choice);
         }
+    }
+
+    /** All the tags in those views were where the robot has them, so the heading they give is right. */
+    @Test
+    void whatACameraSawBeforeItsFirstWrongTagIsRight() {
+        noStation();
+        addCameras("late-wrong-a", "late-wrong-b");
+        vision.correctHeadingBeforeMatch();
+        driverStation(true, false, false);
+        cameras.get(1).dark = true;
+        facing(30.0);
+        ticks(3, 0.0); // the first pictures are from before it
+        int seen = 0;
+        while (headingTurns == 0 && seen < 100) {
+            if (seen == 24) { // just before half a second is full
+                cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(10.0));
+                cameras.get(1).dark = false;
+            }
+            ticks(1, 0.0);
+            seen++;
+        }
+        assertEquals(30.0, drive.getRotation().getDegrees(), 1e-6);
     }
 
     /** Asked for in the middle of a match, the robot already enabled: that is no restart. */
@@ -749,6 +778,7 @@ class VisionRecoveryTest {
             restarted("restart-forgets-" + gated, 90.0);
             ticks(5, 0.0); // without asking for the correction it works as ever
             assertThrows(IllegalStateException.class, vision::correctHeadingAfterRestart);
+            assertThrows(IllegalStateException.class, vision::correctHeadingBeforeMatch);
         }
     }
 

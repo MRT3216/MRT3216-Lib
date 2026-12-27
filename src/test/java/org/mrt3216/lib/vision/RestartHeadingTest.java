@@ -84,7 +84,7 @@ class RestartHeadingTest {
         for (boolean field : new boolean[] {false, true}) {
             restart = new RestartHeading();
             restart.alsoBeforeMatch();
-            for (double error : new double[] {90.0, -135.0, 2.1, 1.9, 0.0}) {
+            for (double error : new double[] {90.0, -135.0, 1.9, 2.1, 0.0, 30.0}) {
                 for (int i = 0; i < 15; i++) {
                     now += TICK;
                     restart.update(now, true, field, false);
@@ -95,14 +95,16 @@ class RestartHeadingTest {
                 } else {
                     assertNone("it is right already");
                 }
-                restart.corrected();
-                assertNone("what was seen before says nothing about the new heading");
+                if (Math.abs(error) > 2.0) {
+                    restart.corrected();
+                    assertNone("what was seen before says nothing about the new heading");
+                }
                 now += 60.0; // it may wait long before a match
             }
             solves(30, 90.0); // enabled
             assertEquals(State.DONE, restart.state());
             restart.update(now, true, field, false);
-            assertNone("nor when it is disabled again");
+            assertEquals(State.DONE, restart.state(), "nor when it is disabled again");
         }
         restart = new RestartHeading();
         restart.alsoBeforeMatch();
