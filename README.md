@@ -80,8 +80,10 @@ wrong-robot serial check, command logging, `LoggedTracer` and a low-battery aler
 `docs/design/robot-base.md`.
 
 `mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to
-deploy while `tuningMode` is true (`-PallowTuningMode` overrides) or while `lib/` has uncommitted
-changes (`-PallowDirtyLib` overrides), then commits the robot repo's changes before deploying.
+deploy while `tuningMode` is true (`-PallowTuningMode` overrides), while `lib/` has uncommitted
+changes (`-PallowDirtyLib` overrides) or while the commit in `lib/` was not pushed
+(`-PallowUnpushedLib` overrides, for a pit with no network: push it later), then commits the robot
+repo's changes before deploying. Each flag overrides only its own check.
 
 ## Student cheat sheet
 
