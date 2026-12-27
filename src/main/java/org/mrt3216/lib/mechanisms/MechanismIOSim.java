@@ -77,8 +77,6 @@ public class MechanismIOSim implements MechanismIO {
                 Math.abs(inputs.statorCurrentAmps * appliedVolts / NOMINAL_BATTERY_VOLTS);
         inputs.temperatureCelsius = SIM_TEMPERATURE_CELSIUS;
         inputs.confirmedResetRotations = confirmedResetRotations;
-        inputs.positionFresh = true;
-        inputs.positionTimed = true;
     }
 
     @Override

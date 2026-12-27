@@ -39,9 +39,9 @@ public interface MechanismIO {
 
     /**
      * Tells the motor controller where the mechanism is, for example after homing. It may fail, so an
-     * IO that does this also fills {@link MotorInputs#confirmedResetRotations} and {@link
-     * MotorInputs#positionFresh}: {@link BenchMechanism#setHome} trusts nothing else, and a mechanism
-     * whose IO leaves them out stays locked after {@code setHome}.
+     * IO that does this also fills {@link MotorInputs#confirmedResetRotations}: {@link
+     * BenchMechanism#setHome} trusts nothing else, and a mechanism whose IO leaves it out stays locked
+     * after {@code setHome}.
      */
     default void resetPosition(double rotations) {}
 

@@ -168,9 +168,16 @@ class MechanismIOYamsMotorTest {
     private static final class ScriptedMotor extends TalonFXWrapper {
         Angle toldPosition = null;
         Optional<Current> supplyCurrent = Optional.of(Amps.of(9.0));
+        /** What YAMS says the motor controller is; null for the TalonFX. */
+        Object vendorMotor = null;
 
         ScriptedMotor(TalonFX talon) {
             super(talon, DCMotor.getKrakenX60(1), config());
+        }
+
+        @Override
+        public Object getMotorController() {
+            return vendorMotor != null ? vendorMotor : super.getMotorController();
         }
 
         @Override
@@ -232,11 +239,11 @@ class MechanismIOYamsMotorTest {
     @Test
     void everyReadingEndsUpInItsOwnInput() {
         ScriptedMotor motor = new ScriptedMotor(motor(27));
+        motor.vendorMotor = new Object();
         MotorInputs inputs = new MotorInputs();
-        new MechanismIOYams(
-                        new CountingMechanism(motor), () -> true, () -> false, rotations -> true, () -> 0.0)
-                .updateInputs(inputs);
+        new MechanismIOYams(new CountingMechanism(motor)).updateInputs(inputs);
         assertReadings(inputs);
+        motor.vendorMotor = null;
 
         // Of a TalonFX, position and speed come from its own signals, which know nothing of the script.
         MotorInputs ofTalon = new MotorInputs();
@@ -299,7 +306,7 @@ class MechanismIOYamsMotorTest {
         boolean[] reset = {false};
         MechanismIOYams io =
                 new MechanismIOYams(
-                        mechanism(motor(30)), () -> true, () -> reset[0], rotations -> true, () -> 0.0);
+                        mechanism(motor(30)), () -> true, () -> reset[0], rotations -> true);
         MotorInputs inputs = new MotorInputs();
         for (boolean rebooted : new boolean[] {false, true, false, false, true, true, false}) {
             reset[0] = rebooted;
@@ -308,30 +315,27 @@ class MechanismIOYamsMotorTest {
         }
     }
 
-    /** Then everything is read twice in that loop, and the motor reports each reboot only once. */
+    /** The first position from after a reboot could look like an arrival. */
     @Test
-    void aRebootIsReportedAlsoWhenANewPositionArrivesDuringTheReading() {
-        boolean[] pending = {false};
-        double[] time = {1.0};
+    void aRebootThatShowsUpWithThePositionIsReportedWithIt() {
+        boolean[] rebooted = {false};
+        TalonFXWrapper motor =
+                new TalonFXWrapper(motor(30), DCMotor.getKrakenX60(1), config()) {
+                    @Override
+                    public Angle getMechanismPosition() {
+                        rebooted[0] = true;
+                        return super.getMechanismPosition();
+                    }
+                };
         MechanismIOYams io =
                 new MechanismIOYams(
-                        mechanism(motor(30)),
-                        () -> true,
-                        () -> {
-                            boolean answer = pending[0];
-                            pending[0] = false;
-                            return answer;
-                        },
-                        rotations -> true,
-                        () -> time[0]++);
+                        new CountingMechanism(motor), () -> true, () -> rebooted[0], rotations -> true);
         MotorInputs inputs = new MotorInputs();
         io.updateInputs(inputs);
-        assertFalse(inputs.resetOccurred);
-        pending[0] = true;
+        assertFalse(inputs.resetOccurred, "the boot itself");
+        rebooted[0] = false;
         io.updateInputs(inputs);
         assertTrue(inputs.resetOccurred);
-        io.updateInputs(inputs);
-        assertFalse(inputs.resetOccurred);
     }
 
     /** Robot code may ask the TalonFX for its position too, at any moment. */
@@ -341,11 +345,12 @@ class MechanismIOYamsMotorTest {
         mechanism(talon); // sets the gearing
         MechanismIOYams.TalonPosition position = new MechanismIOYams.TalonPosition(talon);
         turnTo(1.0, talon);
-        position.time();
-        turnTo(2.0, talon);
         MotorInputs inputs = new MotorInputs();
         position.read(inputs);
-        assertEquals(1.0, inputs.positionRotations, 0.01, "still the one whose time was read");
+        assertEquals(1.0, inputs.positionRotations, 0.01);
+        Thread.sleep(100);
+        turnTo(2.0, talon);
+        assertFalse(position.isRecent(), "still the age of the one that was read");
     }
 
     /** Turns the simulated motor, and waits until the TalonFX says the mechanism is there. */
@@ -387,8 +392,7 @@ class MechanismIOYamsMotorTest {
                             pending[0] = false;
                             return answer;
                         },
-                        rotations -> true,
-                        () -> 0.0);
+                        rotations -> true);
         MotorInputs inputs = new MotorInputs();
         for (int loop = 0; loop < 5; loop++) {
             io.updateInputs(inputs);
@@ -434,7 +438,7 @@ class MechanismIOYamsMotorTest {
                 continue; // it may have been heard before the reading
             }
             assertFalse(inputs.connected);
-            assertTrue(inputs.positionTimed, "a TalonFX's positions have a time, also before the first");
+            assertFalse(inputs.positionRecent, "none has arrived yet");
 
             long end = System.nanoTime() + 10_000_000_000L;
             while (!silent.isConnected() && System.nanoTime() < end) {
@@ -449,21 +453,20 @@ class MechanismIOYamsMotorTest {
 
     /** The mechanism, YAMS and the TalonFX together: a goal, a hold, a reboot. */
     @Test
-    void theTalonFXHoldsAGoalUntilItReboots() {
+    void theTalonFXHoldsAGoalUntilItReboots() throws InterruptedException {
         TalonFX talon = motor(32);
         boolean[] reset = {false};
-        double[] time = {1.0};
         MechanismIOYams io =
                 new MechanismIOYams(
-                        mechanism(talon), () -> true, () -> reset[0], rotations -> true, () -> time[0]);
+                        mechanism(talon), () -> true, () -> reset[0], rotations -> true);
         BenchMechanism bench = new BenchMechanism("Test/YamsHold", owner -> io, 0.02);
         created.add(bench);
         Command goTo = bench.goToCommand(0.0); // where it is already
         bench.periodic();
         goTo.initialize();
-        for (int i = 0; i < 5 && !goTo.isFinished(); i++) {
+        for (int i = 0; i < 200 && !goTo.isFinished(); i++) {
             goTo.execute();
-            time[0] += 0.02;
+            Thread.sleep(20);
             bench.periodic();
         }
         assertTrue(goTo.isFinished());

@@ -49,8 +49,6 @@ class BenchMechanismLogTest {
                                         @Override
                                         public void updateInputs(MotorInputs inputs) {
                                             inputs.positionRotations = position[0];
-                                            inputs.positionFresh = true;
-                                            inputs.positionTimed = true;
                                         }
                                     },
                             0.02);
@@ -68,7 +66,7 @@ class BenchMechanismLogTest {
                 log.loop(mechanism::periodic);
                 assertEquals(next, log.number(INPUTS + "PositionRotations"));
                 assertEquals(2.0, log.number(OUTPUTS + "GoalRotations"));
-                assertEquals(next == 2.01, log.flag(OUTPUTS + "AtSetpoint"), "two readings there, at " + next);
+                assertEquals(next != 1.0, log.flag(OUTPUTS + "AtSetpoint"), "at " + next);
             }
 
             mechanism.setHome(0.5);

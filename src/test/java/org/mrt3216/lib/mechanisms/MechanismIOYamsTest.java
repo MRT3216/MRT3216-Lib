@@ -18,7 +18,7 @@ import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.CANdi;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
-import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
 import org.wpilib.command2.Command;
@@ -111,7 +111,7 @@ class MechanismIOYamsTest {
     @Test
     void aRebootIsReportedOnceAndTheBootItselfIsNot() {
         boolean[] reset = {true};
-        MechanismIOYams io = new MechanismIOYams(mechanism(50), () -> true, () -> reset[0], r -> true, () -> 0.0);
+        MechanismIOYams io = new MechanismIOYams(mechanism(50), () -> true, () -> reset[0], r -> true);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         io.updateInputs(inputs);
         assertFalse(inputs.resetOccurred, "the first answer is the boot");
@@ -127,7 +127,7 @@ class MechanismIOYamsTest {
     @Test
     void aMotorThatDoesNotAnswerIsDisconnectedInThatVeryLoop() {
         boolean[] answers = {true};
-        MechanismIOYams io = new MechanismIOYams(mechanism(51), () -> answers[0], () -> false, r -> true, () -> 0.0);
+        MechanismIOYams io = new MechanismIOYams(mechanism(51), () -> answers[0], () -> false, r -> true);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         for (boolean answer : new boolean[] {true, false, true, false, false, true}) {
             answers[0] = answer;
@@ -136,35 +136,47 @@ class MechanismIOYamsTest {
         }
     }
 
-    /** The goal is where the motor last said it is, and it goes silent before it can take the goal. */
+    /** The goal is where the motor last said it is, and it went silent before it could take the goal. */
     @Test
-    void aGoalThatMatchesTheLastPositionOfASilentMotorIsNotReached() {
+    void aGoalThatMatchesTheLastPositionOfASilentMotorIsNotReached() throws InterruptedException {
+        SmartMechanism yams = mechanism(45);
+        TalonFX talon = (TalonFX) yams.getMotorController().getMotorController();
+        boolean[] answers = {true};
+        MechanismIOYams io = new MechanismIOYams(yams, () -> answers[0], () -> false, r -> true);
+        BenchMechanism mechanism = new BenchMechanism("Test/YamsSilent", owner -> io, 0.02);
         DriverStationSim.setEnabled(true); // a disabled mechanism has no goal
         DriverStationSim.notifyNewData();
-        for (boolean saysItIsConnected : new boolean[] {false, true}) { // true: not noticed yet
-            try (ScriptedTimes motor = new ScriptedTimes(saysItIsConnected ? 45 : 46)) {
-                motor.see(5.0, 5.02, 5.04);
-                Command goTo = motor.mechanism.goToCommand(0.0);
+        try {
+            for (boolean saysItIsConnected : new boolean[] {false, true}) { // true: not noticed yet
+                mechanism.periodic();
+                SimulatedMotors.setRate(talon.getPosition(), 0.0);
+                Thread.sleep(200);
+                answers[0] = saysItIsConnected;
+                Command goTo = mechanism.goToCommand(0.0);
                 goTo.initialize();
-                goTo.execute();
-                motor.answers = saysItIsConnected;
-                motor.time = 5.05; // one more had arrived before the goal was set
                 for (int i = 0; i < 40; i++) {
-                    motor.mechanism.periodic();
                     goTo.execute();
-                    assertFalse(motor.mechanism.atSetpoint(), "loop " + i);
+                    mechanism.periodic();
+                    assertEquals(0.0, mechanism.getPositionRotations(), 0.02, "it reads the goal");
+                    assertFalse(mechanism.atSetpoint(), "loop " + i);
                     assertFalse(goTo.isFinished(), "loop " + i);
                 }
                 // It answers again, still where it was.
-                motor.answers = true;
-                motor.see(5.9);
-                goTo.execute();
-                motor.see(5.92, 5.94);
+                answers[0] = true;
+                SimulatedMotors.setRate(talon.getPosition(), 100.0);
+                for (int i = 0; i < 200 && !goTo.isFinished(); i++) {
+                    Thread.sleep(20);
+                    mechanism.periodic();
+                    goTo.execute();
+                }
                 assertTrue(goTo.isFinished());
+                goTo.end(false);
             }
+        } finally {
+            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+            DriverStationSim.resetData();
+            DriverStationSim.notifyNewData();
         }
-        DriverStationSim.resetData();
-        DriverStationSim.notifyNewData();
     }
 
     /** The whole way to a TalonFX and back: homing is confirmed by what the motor itself reports. */
@@ -193,14 +205,13 @@ class MechanismIOYamsTest {
         double[] written = {Double.NaN};
         MechanismIOYams io =
                 new MechanismIOYams(
-                        mechanism(55),
+                        mechanism(55, new Object()), // a TalonFX must also send a position first
                         () -> true,
                         () -> reset[0],
                         rotations -> {
                             written[0] = rotations;
                             return takes[0];
-                        },
-                        () -> 0.0);
+                        });
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         io.updateInputs(inputs);
         assertTrue(Double.isNaN(inputs.confirmedResetRotations), "nothing was reset yet");
@@ -230,256 +241,56 @@ class MechanismIOYamsTest {
         assertTrue(Double.isNaN(inputs.confirmedResetRotations));
     }
 
-    @Test
-    void aPositionIsNewOnlyWhenItIsLaterThanEveryOneBefore() {
-        double[] time = {5.0};
-        MechanismIOYams io =
-                new MechanismIOYams(mechanism(56), () -> true, () -> false, r -> true, () -> time[0]);
-        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        io.updateInputs(inputs);
-        assertFalse(inputs.positionFresh, "the first one could be of any age");
-        double[] times = {
-            5.02, 5.02, 5.0, 5.01, 5.02, 5.03, Double.NaN, 5.03, 5.04,
-            Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 0.0, 5.04, 5.05
-        };
-        boolean[] fresh = {
-            true, false, false, false, false, true, false, false, true, false, false, false, false, true
-        };
-        for (int i = 0; i < times.length; i++) {
-            time[0] = times[i];
-            io.updateInputs(inputs);
-            assertEquals(fresh[i], inputs.positionFresh, "loop " + i);
-        }
-    }
-
-    /**
-     * Homing at 0 with a motor that reads 0 all along and says yes to every reset, so that only the
-     * times of its positions decide.
-     */
-    private static final class ScriptedTimes implements AutoCloseable {
-        double time = Double.NaN;
-        boolean reset = false;
-        boolean answers = true;
-        final BenchMechanism mechanism;
-
-        ScriptedTimes(int canId) {
-            MechanismIOYams io =
-                    new MechanismIOYams(mechanism(canId), () -> answers, this::resetSinceLastAsked, r -> true, () -> time);
-            mechanism = new BenchMechanism("Test/YamsTimes", owner -> io, 0.02);
-        }
-
-        /** Like the TalonFX: each reboot is reported to one call, whenever that comes. */
-        private boolean resetSinceLastAsked() {
-            boolean answer = reset;
-            reset = false;
-            return answer;
-        }
-
-        /** One loop per time; true as soon as the mechanism counts as homed. */
-        boolean homesOn(double... times) {
-            for (double t : times) {
-                time = t;
-                mechanism.periodic();
-                assertEquals(0.0, mechanism.getPositionRotations(), 0.02, "it reads home");
-                if (!mechanism.positionLost()) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /** One loop per time, homed or not. */
-        void see(double... times) {
-            for (double t : times) {
-                time = t;
-                mechanism.periodic();
-            }
-        }
-
-        @Override
-        public void close() {
-            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
-        }
-    }
-
-    @Test
-    void homingTakesFivePositionsEachLaterThanAllBefore() {
-        try (ScriptedTimes motor = new ScriptedTimes(58)) {
-            motor.see(5.0);
-            motor.mechanism.setHome(0.0);
-            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04));
-            assertTrue(motor.homesOn(5.05));
-        }
-    }
-
-    /** The same few old positions over and over, for longer than homing waits. */
-    @Test
-    void oldPositionsComingBackNeverHome() {
-        double nan = Double.NaN;
-        double[][] patterns = {
-            {5.04},
-            {5.03, 5.04},
-            {5.04, 5.03, 5.02, 5.01},
-            {5.01, 5.02, 5.03, 5.04}, // counting up, but all seen before
-            {nan},
-            {nan, 5.04},
-            {nan, 5.03, nan, 5.04},
-            {0.0, 5.04},
-            {Double.NEGATIVE_INFINITY, 5.04, Double.POSITIVE_INFINITY, 5.04}
-        };
-        try (ScriptedTimes motor = new ScriptedTimes(59)) {
-            motor.see(5.0, 5.04);
-            for (double[] pattern : patterns) {
-                // Seen before homing began.
-                motor.mechanism.setHome(0.0);
-                for (int i = 0; i < 40; i++) {
-                    assertFalse(motor.homesOn(pattern), Arrays.toString(pattern));
-                }
-            }
-            // Seen while homing: four count, and none of them counts again.
-            for (int p = 0; p < patterns.length; p++) {
-                double base = 10.0 + p;
-                motor.see(base);
-                motor.mechanism.setHome(0.0);
-                assertFalse(motor.homesOn(base + 0.01, base + 0.02, base + 0.03, base + 0.04));
-                for (int i = 0; i < 40; i++) {
-                    for (double t : patterns[p]) {
-                        assertFalse(motor.homesOn(t + base - 5.0), Arrays.toString(patterns[p]));
-                    }
-                }
-            }
-        }
-    }
-
-    /** An old one is back at the very moment of the reset, and the rest follow it once more. */
-    @Test
-    void oldPositionsPlayedBackFromTheResetOnDoNotHome() {
-        try (ScriptedTimes motor = new ScriptedTimes(47)) {
-            motor.see(5.0, 5.01, 5.02, 5.03, 5.04, 5.05, 5.06);
-            motor.time = 5.0;
-            motor.mechanism.setHome(0.0);
-            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04, 5.05, 5.06));
-        }
-    }
-
-    /** Old and missing ones in between neither count nor start it over. */
-    @Test
-    void newPositionsCountAroundOldOnes() {
-        try (ScriptedTimes motor = new ScriptedTimes(60)) {
-            motor.see(5.0);
-            motor.mechanism.setHome(0.0);
-            assertFalse(
-                    motor.homesOn(5.01, 5.01, 5.02, Double.NaN, 5.02, 5.03, 5.01, 5.03, 5.04, 4.0, 5.04));
-            assertTrue(motor.homesOn(5.05));
-        }
-    }
-
-    @Test
-    void aNewAttemptMidCountStartsOverAndKeepsWhatWasSeen() {
-        try (ScriptedTimes motor = new ScriptedTimes(61)) {
-            motor.see(5.0);
-            motor.mechanism.setHome(0.0);
-            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04));
-            motor.mechanism.setHome(0.0);
-            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04), "all from before this attempt");
-            assertFalse(motor.homesOn(5.05, 5.06, 5.07, 5.08));
-            assertTrue(motor.homesOn(5.09));
-        }
-    }
-
-    /** What had already arrived when the reset was sent is no answer to it. */
-    @Test
-    void aPositionThatWasThereBeforeTheResetDoesNotCount() {
-        try (ScriptedTimes motor = new ScriptedTimes(62)) {
-            motor.see(5.0);
-            motor.time = 5.01; // arrived since the last loop
-            motor.mechanism.setHome(0.0);
-            assertFalse(motor.homesOn(5.01, 5.02, 5.03, 5.04, 5.05));
-            assertTrue(motor.homesOn(5.06));
-        }
-    }
-
-    /** A reboot does not restart the robot controller's clock, so what was seen before stays old. */
-    @Test
-    void oldPositionsPlayedBackAfterARebootDoNotHome() {
-        for (double withTheReboot : new double[] {100.05, 100.0}) { // new, or an old one already
-            try (ScriptedTimes motor = new ScriptedTimes(withTheReboot == 100.0 ? 43 : 48)) {
-                motor.see(100.0, 100.01, 100.02, 100.03, 100.04, 100.05);
-                motor.reset = true;
-                motor.see(withTheReboot);
-                motor.reset = false;
-                motor.time = 100.0; // an old one is back at the very moment of the reset
-                motor.mechanism.setHome(0.0);
-                assertFalse(motor.homesOn(100.01, 100.02, 100.03, 100.04, 100.05));
-                assertFalse(motor.homesOn(100.06, 100.07, 100.08, 100.09));
-                assertTrue(motor.homesOn(100.10));
-            }
-        }
-    }
-
-    /** A clock that jumps back proves nothing, so it stays locked, with a reboot or without. */
-    @Test
-    void aClockThatStartsOverDoesNotHome() {
-        for (boolean reboot : new boolean[] {false, true}) {
-            try (ScriptedTimes motor = new ScriptedTimes(reboot ? 44 : 49)) {
-                motor.see(100.0, 100.01);
-                motor.reset = reboot;
-                motor.see(100.02);
-                motor.reset = false;
-                motor.time = 0.0;
-                motor.mechanism.setHome(0.0);
-                for (int i = 1; i < 40; i++) {
-                    assertFalse(motor.homesOn(0.01 * i));
-                }
-            }
-        }
-    }
-
     /** Homed before the first loop; the motor said yes, and then it reboots at zero. */
     @Test
     void aRebootBetweenAnEarlyHomingAndTheFirstLoopIsNoticed() {
         for (boolean reboots : new boolean[] {true, false}) {
-            try (ScriptedTimes motor = new ScriptedTimes(reboots ? 41 : 42)) {
-                motor.time = 5.0;
-                motor.reset = true; // the boot itself, which means nothing
-                motor.mechanism.setHome(0.0);
-                if (reboots) {
-                    motor.reset = true;
+            boolean[] reset = {true}; // the boot itself, which means nothing
+            MechanismIOYams io =
+                    new MechanismIOYams(
+                            mechanism(41, new Object()),
+                            () -> true,
+                            () -> {
+                                boolean answer = reset[0]; // like the TalonFX: to one call only
+                                reset[0] = false;
+                                return answer;
+                            },
+                            r -> true);
+            BenchMechanism mechanism = new BenchMechanism("Test/YamsEarly", owner -> io, 0.02);
+            try {
+                mechanism.setHome(0.0);
+                reset[0] = reboots;
+                for (int i = 0; i < 5; i++) {
+                    mechanism.periodic();
+                    assertEquals(reboots, mechanism.positionLost(), "loop " + i);
                 }
-                motor.see(5.01);
-                assertEquals(!reboots, motor.homesOn(5.02, 5.03, 5.04, 5.05, 5.06, 5.07));
+            } finally {
+                CommandScheduler.getInstance().unregisterSubsystem(mechanism);
             }
         }
     }
 
-    /** No time yet must not look like a motor whose times can't be known. */
-    @Test
-    void aMotorWithTimesIsKnownToHaveThemBeforeTheFirstOne() {
-        double[] time = {Double.NaN};
-        for (boolean known : new boolean[] {true, false}) {
-            time[0] = Double.NaN;
-            MechanismIOYams io =
-                    known
-                            ? new MechanismIOYams(
-                                    mechanism(39), () -> true, () -> false, r -> true, () -> time[0], true)
-                            : new MechanismIOYams(
-                                    mechanism(40), () -> true, () -> false, r -> true, () -> time[0]);
-            MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-            io.updateInputs(inputs);
-            assertEquals(known, inputs.positionTimed);
-            assertFalse(inputs.positionFresh);
-            time[0] = 5.0;
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionTimed);
-            time[0] = Double.NaN;
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionTimed, "for good");
+    /** Reads until the position is recent: on a slow machine one can be late. */
+    private static void awaitRecent(BooleanSupplier readAndAsk) throws InterruptedException {
+        long end = System.nanoTime() + 10_000_000_000L;
+        while (!readAndAsk.getAsBoolean()) {
+            assertTrue(System.nanoTime() < end, "never recent");
+            Thread.sleep(5);
         }
+    }
+
+    private static void awaitRecent(MechanismIOYams io, MotorInputs inputs)
+            throws InterruptedException {
+        awaitRecent(
+                () -> {
+                    io.updateInputs(inputs);
+                    return inputs.positionRecent;
+                });
     }
 
     /** A TalonFX that no longer sends its position: the last one is still there to read. */
     @Test
-    void aTalonFXsPositionIsNewOnlyWhileItSendsIt() throws InterruptedException {
+    void aTalonFXsPositionIsRecentOnlyWhileItSendsIt() throws InterruptedException {
         SmartMechanism mechanism = mechanism(57);
         TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
         MechanismIOYams io = new MechanismIOYams(mechanism);
@@ -487,8 +298,7 @@ class MechanismIOYamsTest {
         io.updateInputs(inputs);
         for (int i = 0; i < 5; i++) {
             Thread.sleep(100);
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionFresh, "loop " + i);
+            awaitRecent(io, inputs);
         }
 
         SimulatedMotors.setRate(talon.getPosition(), 0.0);
@@ -497,15 +307,14 @@ class MechanismIOYamsTest {
         for (int i = 0; i < 5; i++) {
             Thread.sleep(100);
             io.updateInputs(inputs);
-            assertFalse(inputs.positionFresh, "loop " + i);
-            assertTrue(inputs.positionTimed);
+            assertFalse(inputs.positionRecent, "loop " + i);
         }
     }
 
     /**
      * On a CAN 2.0 bus the rotor's position and speed, which YAMS reads, come 4 times a second.
      * Phoenix's simulation sends them with the others, so YAMS is made to answer with old ones here: a
-     * position marked new must be where the mechanism is now.
+     * position marked recent must be where the mechanism is now.
      */
     @Test
     void theLoggedPositionIsTheOneThatIsTimed() throws InterruptedException {
@@ -532,136 +341,92 @@ class MechanismIOYamsTest {
             talon.getSimState().setRawRotorPosition(rotations * 10.0);
             talon.getSimState().setRotorVelocity(rotations * 10.0);
             Thread.sleep(100);
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionFresh);
+            awaitRecent(io, inputs);
             assertEquals(rotations, inputs.positionRotations, 0.005, "in mechanism rotations");
             assertEquals(rotations, inputs.velocityRotationsPerSec, 0.005);
         }
     }
 
-    /** What is read is as new as its time says, even if a newer one arrives in between. */
+    /** Its age is that of what was read, even if a newer one arrives in between. */
     @Test
     void theTimeAndThePositionAreOfOneReading() throws InterruptedException {
         SmartMechanism mechanism = mechanism(33);
         TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
         MechanismIOYams.TalonPosition position = new MechanismIOYams.TalonPosition(talon);
-        talon.getSimState().setRawRotorPosition(5.0);
-        Thread.sleep(100);
-        position.time();
-        talon.getSimState().setRawRotorPosition(20.0);
-        Thread.sleep(100);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        position.read(inputs);
-        assertEquals(0.5, inputs.positionRotations, 0.005);
-        position.time();
-        position.read(inputs);
-        assertEquals(2.0, inputs.positionRotations, 0.005);
-    }
-
-    /** YAMS reads the position a little later than its time is read; {@code meanwhile} runs in between. */
-    private static SmartMechanism slowlyRead(int canId, Runnable meanwhile) {
-        var config =
-                new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
-        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
-        return new BareMechanism(
-                new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
-                    @Override
-                    public Angle getMechanismPosition() {
-                        meanwhile.run();
-                        return super.getMechanismPosition();
-                    }
-                });
-    }
-
-    @Test
-    void aMotorReadingFromBeforeAResetIsNotNewAfterIt() throws InterruptedException {
-        SmartMechanism mechanism = mechanism(18);
-        MechanismIOYams io = new MechanismIOYams(mechanism);
-        TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
-        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        for (int i = 0; i < 3; i++) {
+        for (double rotations : new double[] {0.5, 2.0}) {
+            talon.getSimState().setRawRotorPosition(rotations * 10.0);
             Thread.sleep(100);
-            io.updateInputs(inputs);
+            assertFalse(position.isRecent(), "not read yet");
+            awaitRecent(
+                    () -> {
+                        position.read(inputs);
+                        return position.isRecent();
+                    });
+            assertEquals(rotations, inputs.positionRotations, 0.005);
         }
-        assertTrue(inputs.positionFresh);
-        assertFalse(inputs.externalEncoder);
-        Thread.sleep(100);
-        SimulatedMotors.setRate(talon.getPosition(), 0.0); // one more came, and that is all
-        Thread.sleep(50);
-        io.resetPosition(0.0);
-        io.updateInputs(inputs);
-        assertFalse(inputs.positionFresh);
-    }
-
-    /** A reading that lands between the time and the value is logged now. It is not new once more. */
-    @Test
-    void aSuppliedTimeThatMovesOnInBetweenCountsOnce() {
-        double[] time = {1.0};
-        double[] step = {0.0};
-        assertTrue(HAL.initialize());
-        SmartMechanism mechanism =
-                slowlyRead(59, () -> time[0] += step[0]);
-        MechanismIOYams io =
-                new MechanismIOYams(mechanism, () -> true, () -> false, r -> true, () -> time[0]);
-        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        io.updateInputs(inputs);
-        time[0] = 2.0;
-        step[0] = 1.0;
-        io.updateInputs(inputs);
-        assertTrue(inputs.positionFresh);
-        step[0] = 0.0;
-        io.updateInputs(inputs);
-        assertFalse(inputs.positionFresh);
-        time[0] = 10.0; // later than all that arrived in that loop
-        io.updateInputs(inputs);
-        assertTrue(inputs.positionFresh);
     }
 
     /**
-     * An encoder that keeps step with the loop: each reading arrives while the position is read, just
-     * before or just after YAMS takes the value. All of them count, each with its own value.
+     * The motor takes the home position and then goes silent, as it does while it reboots, and its old
+     * position matches. It is not homed, and a goal that waits for that never goes out.
      */
     @Test
-    void anEncoderInStepWithTheLoopStillCounts() {
-        assertTrue(HAL.initialize());
-        double[] reading = {1.0}; // the time of the newest one, and its value
-        boolean[] arrives = {false};
-        boolean[] beforeTheValue = {false};
-        Runnable arrival =
-                () -> {
-                    if (arrives[0]) {
-                        reading[0] += 1.0;
-                        arrives[0] = false;
-                    }
-                };
-        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
-        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(17, new CANBus("")));
-        SmartMechanism mechanism =
-                new BareMechanism(
-                        new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
-                            @Override
-                            public Angle getMechanismPosition() {
-                                if (beforeTheValue[0]) {
-                                    arrival.run();
-                                }
-                                Angle value = Rotations.of(reading[0]);
-                                arrival.run();
-                                return value;
-                            }
-                        });
-        MechanismIOYams io =
-                new MechanismIOYams(mechanism, () -> true, () -> false, r -> true, () -> reading[0]);
-        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        io.updateInputs(inputs);
-        for (int i = 0; i < 20; i++) {
-            arrives[0] = true;
-            beforeTheValue[0] = i % 4 < 2;
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionFresh, "loop " + i);
-            assertEquals(reading[0], inputs.positionRotations, 1e-9, "the newest one, loop " + i);
+    void aMotorThatGoesSilentRightAfterItsYesIsNotHomed() throws InterruptedException {
+        SmartMechanism yams = mechanism(18);
+        TalonFX talon = (TalonFX) yams.getMotorController().getMotorController();
+        MechanismIOYams io = new MechanismIOYams(yams, () -> true, () -> false, r -> true);
+        BenchMechanism mechanism = new BenchMechanism("Test/YamsNoAnswer", owner -> io, 0.02);
+        DriverStationSim.setEnabled(true);
+        DriverStationSim.notifyNewData();
+        try {
+            long silentAfter;
+            int tries = 0;
+            do { // a slow machine can take longer than the 0.1 s that count
+                assertTrue(tries++ < 50, "never silent in time");
+                SimulatedMotors.setRate(talon.getPosition(), 100.0);
+                Thread.sleep(50);
+                mechanism.setHome(0.0);
+                long yes = System.nanoTime();
+                Thread.sleep(30); // some positions still come after the yes
+                SimulatedMotors.setRate(talon.getPosition(), 0.0);
+                silentAfter = System.nanoTime() - yes;
+            } while (silentAfter > 80_000_000L);
+            Thread.sleep(150);
+            Command goTo = mechanism.goToCommand(1.0);
+            goTo.initialize();
+            for (int i = 0; i < 40; i++) {
+                mechanism.periodic();
+                goTo.execute();
+                assertEquals(0.0, mechanism.getPositionRotations(), 0.02, "it reads home");
+                assertTrue(mechanism.positionLost(), "loop " + i);
+                assertFalse(asksForAPosition(talon), "loop " + i);
+            }
+        } finally {
+            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+            DriverStationSim.resetData();
+            DriverStationSim.notifyNewData();
         }
-        io.updateInputs(inputs);
-        assertFalse(inputs.positionFresh, "none arrived");
+    }
+
+    /** One position is enough, but not one from right after the yes. */
+    @Test
+    void aTalonFXConfirmsAHomePositionATenthOfASecondLater() throws InterruptedException {
+        MechanismIOYams io = new MechanismIOYams(mechanism(47));
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        for (double home : new double[] {3.0, 3.0, -1.5}) {
+            long start = System.nanoTime();
+            io.resetPosition(home);
+            io.updateInputs(inputs);
+            while (Double.isNaN(inputs.confirmedResetRotations)) {
+                assertTrue(System.nanoTime() - start < 10_000_000_000L, "never confirmed");
+                Thread.sleep(5);
+                io.updateInputs(inputs);
+            }
+            assertTrue(System.nanoTime() - start > 95_000_000L, "too soon");
+            assertEquals(home, inputs.confirmedResetRotations);
+            assertEquals(home, inputs.positionRotations, 0.02);
+        }
     }
 
     private static SmartMechanism mechanismWithEncoder(int canId, Object encoder, boolean used) {
@@ -722,7 +487,7 @@ class MechanismIOYamsTest {
 
     /** A CANcoder that is there but not used for the position says nothing about how new that is. */
     @Test
-    void aCANcoderThatYamsDoesNotReadDoesNotTimeThePosition() throws InterruptedException {
+    void aCANcoderThatYamsDoesNotReadDoesNotAgeThePosition() throws InterruptedException {
         assertTrue(HAL.initialize());
         CANcoder encoder = new CANcoder(32, new CANBus(""));
         MechanismIOYams io = new MechanismIOYams(mechanismWithEncoder(32, encoder, false));
@@ -732,15 +497,14 @@ class MechanismIOYamsTest {
         io.updateInputs(inputs);
         for (int i = 0; i < 3; i++) {
             Thread.sleep(100);
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionFresh, "loop " + i);
+            awaitRecent(io, inputs);
             assertFalse(inputs.externalEncoder);
         }
     }
 
     /**
      * An encoder outside the motor: no move to a position, no home position, and no reading that counts
-     * as new. The motor must not even hear of it, so a mechanism that asks anyway stays where it is.
+     * as recent. The motor must not even hear of it, so a mechanism that asks anyway stays where it is.
      */
     @Test
     void aMotorWithAnEncoderOutsideItRefusesPositions() throws InterruptedException {
@@ -758,7 +522,7 @@ class MechanismIOYamsTest {
         Thread.sleep(200);
         for (int kind = 0; kind < mechanisms.length; kind++) {
             for (boolean supplied : new boolean[] {false, true}) {
-                String what = "kind " + kind + ", times supplied " + supplied;
+                String what = "kind " + kind + ", suppliers " + supplied;
                 SmartMechanism mechanism = mechanisms[kind];
                 TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
                 int[] writes = {0};
@@ -768,8 +532,7 @@ class MechanismIOYamsTest {
                                         mechanism,
                                         () -> true,
                                         () -> false,
-                                        r -> ++writes[0] > 0,
-                                        () -> Double.NaN)
+                                        r -> ++writes[0] > 0)
                                 : new MechanismIOYams(mechanism);
                 MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
                 io.setVoltage(2.0);
@@ -785,8 +548,7 @@ class MechanismIOYamsTest {
                     Thread.sleep(50);
                     io.updateInputs(inputs);
                     assertTrue(inputs.externalEncoder, what);
-                    assertFalse(inputs.positionFresh, what);
-                    assertTrue(inputs.positionTimed, "or an old one would do, " + what);
+                    assertFalse(inputs.positionRecent, what);
                     assertTrue(Double.isNaN(inputs.confirmedResetRotations), what);
                     assertEquals(before, inputs.positionRotations, 0.05, what);
                 }
@@ -817,7 +579,7 @@ class MechanismIOYamsTest {
         io.setPosition(3.0);
         assertTrue(asksForAPosition(talon), talon.getAppliedControl().getName());
         io.resetPosition(5.0);
-        Thread.sleep(100);
+        Thread.sleep(200);
         io.updateInputs(inputs);
         assertFalse(inputs.externalEncoder);
         assertEquals(5.0, inputs.confirmedResetRotations);
@@ -854,8 +616,7 @@ class MechanismIOYamsTest {
             io.updateInputs(inputs);
             assertTrue(inputs.connected);
             assertFalse(inputs.resetOccurred);
-            assertFalse(inputs.positionFresh);
-            assertFalse(inputs.positionTimed);
+            assertTrue(inputs.positionRecent, "or it could never arrive");
             io.resetPosition(3.0); // nobody can say whether it took this
             assertTrue(Double.isNaN(inputs.confirmedResetRotations));
             Thread.sleep(300); // three loops outlast the half second that hides a hiccup

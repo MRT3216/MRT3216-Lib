@@ -36,8 +36,7 @@ class BenchMechanismCallsTest {
         double position = 0.0;
         double temperature = 0.0;
         double confirmedReset = Double.NaN;
-        boolean fresh = true;
-        boolean timed = true;
+        boolean rebooted = false;
         boolean externalEncoder = false;
 
         @Override
@@ -47,8 +46,7 @@ class BenchMechanismCallsTest {
             inputs.statorCurrentAmps = 80.0;
             inputs.temperatureCelsius = temperature;
             inputs.confirmedResetRotations = confirmedReset;
-            inputs.positionFresh = fresh;
-            inputs.positionTimed = timed;
+            inputs.resetOccurred = rebooted;
             inputs.externalEncoder = externalEncoder;
         }
 
@@ -195,26 +193,9 @@ class BenchMechanismCallsTest {
         assertFalse(mechanism.atSetpoint(), "still right where the goal was");
     }
 
-    /** Two quiet loops are a hiccup. After the third, the motor has to show twice that it is there. */
+    /** With no age to go by, where the motor says it is still decides. */
     @Test
-    void theThirdQuietLoopStartsTheArrivalOver() {
-        for (int quiet : new int[] {2, 3}) {
-            holdAt(2.0);
-            io.fresh = false;
-            loops(quiet);
-            io.fresh = true;
-            loops(1);
-            assertEquals(quiet == 2, mechanism.atSetpoint(), "one position after " + quiet + " quiet loops");
-            loops(1);
-            assertTrue(mechanism.atSetpoint(), "two positions");
-        }
-    }
-
-    /** With no times to go by, where the motor says it is still decides. */
-    @Test
-    void aMotorWhosePositionsHaveNoTimeIsNotAtAGoalItIsAwayFrom() {
-        io.fresh = false;
-        io.timed = false;
+    void aMotorWhosePositionsHaveNoAgeIsNotAtAGoalItIsAwayFrom() {
         loops(1);
         assertFalse(mechanism.atSetpoint(), "no goal");
         Command goTo = mechanism.goToCommand(2.0);
@@ -228,11 +209,9 @@ class BenchMechanismCallsTest {
         assertFalse(CommandScheduler.getInstance().isScheduled(goTo));
     }
 
-    /** Such a motor needs no new readings to be there, but it does need one since the goal was set. */
+    /** It needs a reading since the goal was set. */
     @Test
     void aNewGoalIsNotReachedJustBecauseTheOldOneWas() {
-        io.fresh = false;
-        io.timed = false;
         holdAt(2.0);
         Command next = mechanism.goToCommand(1.0);
         CommandScheduler.getInstance().schedule(next);
@@ -287,37 +266,59 @@ class BenchMechanismCallsTest {
 
         mechanism.setHome(0.0);
         io.confirmedReset = 0.0;
-        for (int i = 0; i < 5; i++) {
-            mechanism.periodic();
-        }
+        mechanism.periodic();
         assertFalse(mechanism.positionLost());
         assertFalse(isAlertOn(lost));
+    }
+
+    /**
+     * It reboots right after it was homed, its old reading still matches, and the report comes late.
+     * Until then nothing shows it, so the goal that waited goes out: once per loop, and no longer.
+     */
+    @Test
+    void aRebootRightAfterHomingGetsTheGoalOnlyUntilItIsReported() {
+        for (int late = 0; late <= 6; late++) {
+            io.rebooted = false;
+            io.confirmedReset = Double.NaN;
+            mechanism.setHome(0.0);
+            Command goTo = mechanism.goToCommand(2.0);
+            CommandScheduler.getInstance().schedule(goTo);
+            loops(1);
+            io.confirmedReset = 0.0;
+            io.calls.clear();
+            loops(late);
+            assertEquals(late, goalsSent(), "one in each loop before the report");
+            io.rebooted = true;
+            io.confirmedReset = Double.NaN;
+            loops(1);
+            io.rebooted = false;
+            assertTrue(mechanism.positionLost());
+            CommandScheduler.getInstance().schedule(goTo);
+            loops(50);
+            assertEquals(late, goalsSent(), "none after it");
+            CommandScheduler.getInstance().cancel(goTo);
+        }
+    }
+
+    private long goalsSent() {
+        return io.calls.stream().filter(call -> call.startsWith("position")).count();
     }
 
     /** The crew has to know which one it is. */
     @Test
     void theAlertsNameTheMechanismThatHasTheProblem() {
-        String silent = " motor answers but its position is not updating. No goal counts as reached.";
         String outside =
                 " will not home or go to a position. Its encoder is outside the motor,"
                         + " and how fast the motor notices a dead one is not measured yet.";
         RecordingIO otherIo = new RecordingIO();
         BenchMechanism other = new BenchMechanism("Test/OtherCalls", owner -> otherIo, TOLERANCE);
         try {
-            otherIo.fresh = false;
-            for (int i = 0; i < BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
-                mechanism.periodic();
-                other.periodic();
-            }
-            assertTrue(isAlertOn("Test/OtherCalls" + silent));
-            assertFalse(isAlertOn("Test/Calls" + silent));
             otherIo.externalEncoder = true;
             mechanism.periodic();
             other.periodic();
             assertTrue(isAlertOn("Test/OtherCalls" + outside));
             assertFalse(isAlertOn("Test/Calls" + outside));
             otherIo.externalEncoder = false;
-            otherIo.fresh = true;
             other.periodic(); // alerts outlive the mechanism
         } finally {
             CommandScheduler.getInstance().unregisterSubsystem(other);

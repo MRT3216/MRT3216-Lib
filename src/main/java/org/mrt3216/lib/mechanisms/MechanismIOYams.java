@@ -9,6 +9,8 @@ import static org.wpilib.units.Units.Volts;
 
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.Timestamp;
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.controls.ControlRequest;
 import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.CANdi;
@@ -19,7 +21,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoublePredicate;
-import java.util.function.DoubleSupplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.wpilib.framework.RobotBase;
@@ -63,20 +64,13 @@ public class MechanismIOYams implements MechanismIO {
     private final BooleanSupplier connected;
     private final BooleanSupplier resetOccurred;
     private final DoublePredicate writePosition;
-    private final DoubleSupplier positionTime;
     private final boolean continuousWrap;
 
-    /** Where a TalonFX says the mechanism is; empty for any other motor, or if its time is supplied. */
+    /** Where a TalonFX says the mechanism is; empty for any other motor. */
     private final Optional<TalonPosition> talonPosition;
 
     private boolean resetBaselineTaken = false;
     private double confirmedResetRotations = Double.NaN;
-
-    /** The time of the newest position so far; only a later one is new. Never goes back. */
-    private double newestPositionTime = Double.NaN;
-
-    /** Whether the times can be known: for a TalonFX always, else from the first one on. */
-    private boolean positionTimed;
 
     /**
      * For a TalonFX, the motor's connection, reboots and position resets are read too. For any other
@@ -93,20 +87,12 @@ public class MechanismIOYams implements MechanismIO {
     }
 
     private MechanismIOYams(SmartMechanism mechanism, Optional<TalonFX> talon) {
-        this(mechanism, talon, talon.map(TalonPosition::new));
-    }
-
-    private MechanismIOYams(
-            SmartMechanism mechanism, Optional<TalonFX> talon, Optional<TalonPosition> talonPosition) {
         this(
                 mechanism,
                 () -> talon.map(TalonFX::isConnected).orElse(true),
                 () -> talon.map(TalonFX::hasResetOccurred).orElse(false),
                 // YAMS makes the TalonFX count in mechanism rotations, so they need no conversion.
-                rotations -> talon.map(motor -> tookIt(motor.setPosition(rotations))).orElse(false),
-                () -> talonPosition.map(TalonPosition::time).orElse(Double.NaN),
-                talon.isPresent(),
-                talonPosition);
+                rotations -> talon.map(motor -> tookIt(motor.setPosition(rotations))).orElse(false));
     }
 
     /**
@@ -115,46 +101,14 @@ public class MechanismIOYams implements MechanismIO {
      * @param resetOccurred whether the motor controller rebooted since the last call; the first
      *     answer is ignored, because it reports the boot itself
      * @param writePosition writes a mechanism position, in rotations, to the motor controller and
-     *     says whether it answered that it took it. False when that cannot be known
-     * @param positionTime when the newest position arrived from the motor controller, seconds; NaN when
-     *     that cannot be known. Use a clock that never starts over, like the robot controller's: after
-     *     a jump back no position counts as new until the old time is passed, so the mechanism arrives
-     *     nowhere and can't be homed. The motor controller's own clock starts over when it reboots
+     *     says whether it answered that it took it. False when that cannot be known. For any motor but
+     *     a TalonFX nothing else shows that a home position arrived there after the write
      */
     public MechanismIOYams(
             SmartMechanism mechanism,
             BooleanSupplier connected,
             BooleanSupplier resetOccurred,
-            DoublePredicate writePosition,
-            DoubleSupplier positionTime) {
-        this(mechanism, connected, resetOccurred, writePosition, positionTime, false);
-    }
-
-    MechanismIOYams(
-            SmartMechanism mechanism,
-            BooleanSupplier connected,
-            BooleanSupplier resetOccurred,
-            DoublePredicate writePosition,
-            DoubleSupplier positionTime,
-            boolean positionTimed) {
-        this(
-                mechanism,
-                connected,
-                resetOccurred,
-                writePosition,
-                positionTime,
-                positionTimed,
-                Optional.empty());
-    }
-
-    private MechanismIOYams(
-            SmartMechanism mechanism,
-            BooleanSupplier connected,
-            BooleanSupplier resetOccurred,
-            DoublePredicate writePosition,
-            DoubleSupplier positionTime,
-            boolean positionTimed,
-            Optional<TalonPosition> talonPosition) {
+            DoublePredicate writePosition) {
         this.mechanism = mechanism;
         this.motor = mechanism.getMotorController();
         this.talon = talonFX(mechanism);
@@ -162,10 +116,8 @@ public class MechanismIOYams implements MechanismIO {
         this.connected = connected;
         this.resetOccurred = resetOccurred;
         this.writePosition = writePosition;
-        this.positionTime = positionTime;
-        this.positionTimed = positionTimed;
         this.continuousWrap = motor.getConfig().isWrappingContinuous();
-        this.talonPosition = talonPosition;
+        this.talonPosition = talon.map(TalonPosition::new);
     }
 
     /** Phoenix waits for the motor's answer; no answer in time is an error too. */
@@ -180,45 +132,46 @@ public class MechanismIOYams implements MechanismIO {
      * can never vouch for another signal's older value.
      */
     static final class TalonPosition {
+        /** Older than this, a position does not show an arrival: a TalonFX sends one every 20 ms. */
+        private static final double MAX_AGE_SECS = 0.06;
+
+        /** How long after its yes to a reset the motor must still send: one that reboots does not. */
+        private static final double RESET_WAIT_SECS = 0.1;
+
         private final StatusSignal<Angle> position;
         private final StatusSignal<AngularVelocity> velocity;
+        private double resetTime = Double.NEGATIVE_INFINITY;
 
         TalonPosition(TalonFX talon) {
-            // Copies: nothing else refreshes them between the time and the value.
+            // Copies: nothing else refreshes them between the value and its time.
             position = talon.getPosition(false).clone();
             velocity = talon.getVelocity(false).clone();
         }
 
-        double time() {
-            // The robot controller's own clock: the motor's could start over when the motor reboots.
-            return position.refresh(false).getAllTimestamps().getSystemTimestamp().getTime();
+        /** On the robot controller's own clock: the motor's could start over when the motor reboots. */
+        private Timestamp timestamp() {
+            return position.getAllTimestamps().getSystemTimestamp();
         }
 
-        /** The position whose time was read last, and the newest speed. */
+        /** Fetches the newest position and speed. */
         void read(MotorInputs inputs) {
-            inputs.positionRotations = position.getValueAsDouble();
+            inputs.positionRotations = position.refresh(false).getValueAsDouble();
             inputs.velocityRotationsPerSec = velocity.refresh(false).getValueAsDouble();
         }
-    }
 
-    /** Takes in when a position arrived; true if it is later than every one before it. */
-    private boolean isNewPosition(double time) {
-        if (!Double.isFinite(time)) {
-            return false;
+        /** Whether the position that was read last is recent now. */
+        boolean isRecent() {
+            return timestamp().getLatency() <= MAX_AGE_SECS;
         }
-        if (Double.isNaN(newestPositionTime)) {
-            newestPositionTime = time; // the first one could be of any age
-            return false;
-        }
-        boolean later = time > newestPositionTime;
-        useUp(time);
-        return later;
-    }
 
-    /** No position that arrived up to this time counts as new later. */
-    private void useUp(double time) {
-        if (Double.isFinite(time) && time > newestPositionTime) { // not before the first one
-            newestPositionTime = time;
+        /** Call when the motor has answered a reset of its position. */
+        void markReset() {
+            resetTime = Utils.getCurrentTimeSeconds();
+        }
+
+        /** Whether the position that was read last arrived long enough after {@link #markReset}. */
+        boolean arrivedSinceReset() {
+            return timestamp().getTime() > resetTime + RESET_WAIT_SECS;
         }
     }
 
@@ -294,46 +247,25 @@ public class MechanismIOYams implements MechanismIO {
     public void updateInputs(MotorInputs inputs) {
         inputs.proLicenseMissing = license.map(ProLicense::isMissing).orElse(false) && usesPro(motor);
         talon.ifPresent(device -> licenseAlert(device).set(inputs.proLicenseMissing));
+        MotorInputs.update(inputs, motor);
+        talonPosition.ifPresent(position -> position.read(inputs));
+        // After the position: one from after a reboot must not be logged without the reboot.
         boolean reset = resetOccurred.getAsBoolean() && resetBaselineTaken;
         resetBaselineTaken = true;
         if (reset) {
             confirmedResetRotations = Double.NaN; // whatever it took, it has forgotten
         }
-        inputs.confirmedResetRotations = confirmedResetRotations;
-        readPosition(inputs, reset);
+        inputs.resetOccurred = reset;
+        inputs.confirmedResetRotations =
+                talonPosition.map(TalonPosition::arrivedSinceReset).orElse(true)
+                        ? confirmedResetRotations
+                        : Double.NaN;
         inputs.connected = connected.getAsBoolean();
         inputs.continuousWrap = continuousWrap;
         inputs.externalEncoder = usesExternalEncoder(motor);
-        if (inputs.externalEncoder) {
-            // Nobody knows how old it is, and that must stop a mechanism that waits for a new one.
-            inputs.positionFresh = false;
-            inputs.positionTimed = true;
-        }
-    }
-
-    private void readPosition(MotorInputs inputs, boolean reset) {
-        if (talonPosition.isPresent()) {
-            MotorInputs.update(inputs, motor, reset);
-            inputs.positionFresh = isNewPosition(talonPosition.get().time());
-            inputs.positionTimed = positionTimed;
-            talonPosition.get().read(inputs);
-            return;
-        }
-        // YAMS reads the position for itself. If the time is the same before and after that, it is the
-        // time of that very position. If not, another one arrived in between and everything is read
-        // again: throwing it away could go on for as long as the readings keep step with the loop.
-        double time = positionTime.getAsDouble();
-        MotorInputs.update(inputs, motor, reset);
-        double timeAfter = positionTime.getAsDouble();
-        if (timeAfter > time) { // once: readings come 5 ms or more apart, and a read takes far less
-            time = timeAfter;
-            MotorInputs.update(inputs, motor, reset);
-            timeAfter = positionTime.getAsDouble();
-        }
-        inputs.positionFresh = isNewPosition(time); // the position is at least this new
-        useUp(timeAfter); // and could be this one, if they still differ
-        positionTimed |= !Double.isNaN(newestPositionTime);
-        inputs.positionTimed = positionTimed;
+        // Nobody knows how old the position of an encoder outside the motor is.
+        inputs.positionRecent =
+                !inputs.externalEncoder && talonPosition.map(TalonPosition::isRecent).orElse(true);
     }
 
     @Override
@@ -381,7 +313,7 @@ public class MechanismIOYams implements MechanismIO {
         if (writePosition.test(rotations)) {
             confirmedResetRotations = rotations;
         }
-        isNewPosition(positionTime.getAsDouble()); // what is there already is not an answer to this reset
+        talonPosition.ifPresent(TalonPosition::markReset);
     }
 
     @Override

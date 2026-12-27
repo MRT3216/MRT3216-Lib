@@ -100,10 +100,8 @@ class BenchMechanismTest {
         int resetsToLose = 0;
         /** Whether the motor says it took a reset, one that changed nothing included. */
         boolean acknowledges = true;
-        /** Whether each loop brings a new position. */
-        boolean fresh = true;
-        /** Whether the IO can tell. */
-        boolean timed = true;
+        /** Whether the position is recent. */
+        boolean recent = true;
         /** Whether the motor takes the shortest way round. */
         boolean wraps = false;
         boolean externalEncoder = false;
@@ -126,8 +124,7 @@ class BenchMechanismTest {
             }
             inputs.connected = connected;
             inputs.confirmedResetRotations = confirmedReset;
-            inputs.positionFresh = fresh;
-            inputs.positionTimed = timed;
+            inputs.positionRecent = recent;
             inputs.continuousWrap = wraps;
             inputs.externalEncoder = externalEncoder;
             lastAppliedVolts = inputs.appliedVolts;
@@ -503,8 +500,7 @@ class BenchMechanismTest {
             inputs.statorCurrentAmps = source.statorCurrentAmps;
             inputs.supplyCurrentAmps = source.supplyCurrentAmps;
             inputs.temperatureCelsius = source.temperatureCelsius;
-            inputs.positionFresh = source.positionFresh;
-            inputs.positionTimed = source.positionTimed;
+            inputs.positionRecent = source.positionRecent;
         }
     }
 
@@ -522,8 +518,6 @@ class BenchMechanismTest {
             // BenchMechanism keeps its inputs private; the sim position is its public view of them.
             MotorInputsAutoLogged snapshot = new MotorInputsAutoLogged();
             snapshot.positionRotations = live.getPositionRotations();
-            snapshot.positionFresh = true; // as the sim says in every loop
-            snapshot.positionTimed = true;
             recordedInputs.add(snapshot);
             recordedAtSetpoint.add(live.atSetpoint());
             recordedGoal.add(live.getGoalRotations());
@@ -849,8 +843,6 @@ class BenchMechanismTest {
                 phase -> {
                     MotorInputsAutoLogged snapshot = new MotorInputsAutoLogged();
                     snapshot.positionRotations = live.getPositionRotations();
-                    snapshot.positionFresh = true; // as the sim says in every loop
-                    snapshot.positionTimed = true;
                     recordedInputs.add(snapshot);
                     recordedAtSetpoint.add(live.atSetpoint());
                     recordedGoal.add(live.getGoalRotations());
@@ -1004,7 +996,7 @@ class BenchMechanismTest {
     /** The write reaches the motor late: half a second is allowed, and no more. */
     @Test
     void aHomePositionIsWaitedForHalfASecond() {
-        for (int late : new int[] {20, 21}) {
+        for (int late : new int[] {24, 25}) {
             SpyIO io = new SpyIO();
             BenchMechanism mechanism = rebootedAndWriteLost(io);
             for (int i = 0; i < late; i++) {
@@ -1012,11 +1004,8 @@ class BenchMechanismTest {
                 assertTrue(mechanism.positionLost());
             }
             io.sim.resetPosition(0.5);
-            for (int i = 0; i < 5; i++) {
-                assertTrue(mechanism.positionLost());
-                mechanism.periodic();
-            }
-            assertEquals(late == 21, mechanism.positionLost(), late + " loops late");
+            mechanism.periodic();
+            assertEquals(late == 25, mechanism.positionLost(), late + " loops late");
         }
     }
 
@@ -1053,15 +1042,6 @@ class BenchMechanismTest {
     }
 
     @Test
-    void aFrozenOldPositionThatMatchesDoesNotHome() {
-        SpyIO io = new SpyIO();
-        BenchMechanism mechanism = alreadyReading(io, 0.5);
-        io.fresh = false; // the motor said yes, but nothing has arrived since
-        mechanism.setHome(0.5);
-        assertNeverHomed(mechanism, 0.5);
-    }
-
-    @Test
     void aConfirmationOfAnotherPositionDoesNotHome() {
         for (double other : new double[] {-0.5, 0.0, 0.51}) { // 0.51 is within the tolerance of 0.5
             SpyIO io = new SpyIO();
@@ -1073,39 +1053,19 @@ class BenchMechanismTest {
     }
 
     @Test
-    void homingTakesFiveNewReadingsInARow() {
+    void homingTakesTheMotorsWordAndAReadingThereInTheSameLoop() {
         SpyIO io = new SpyIO();
         BenchMechanism mechanism = simMechanism(io);
         mechanism.setHome(0.5);
-        periodicStillLost(mechanism, 4);
-        io.fresh = false;
-        periodicStillLost(mechanism, 3); // an old reading neither counts nor starts it over
-        io.fresh = true;
-
-        io.sim.resetPosition(0.6); // one reading somewhere else does
+        io.sim.resetPosition(0.6); // its word, but a reading somewhere else
         periodicStillLost(mechanism, 1);
-        io.sim.resetPosition(0.5);
-        periodicStillLost(mechanism, 4);
-
-        io.confirmedReset = Double.NaN; // and so does losing the motor's word
+        io.sim.resetPosition(0.5); // a reading there, but not its word
+        io.confirmedReset = Double.NaN;
         periodicStillLost(mechanism, 1);
         io.confirmedReset = 0.5;
-        periodicStillLost(mechanism, 4);
         mechanism.periodic();
         assertFalse(mechanism.positionLost());
         assertFalse(isAlertOn(LOST));
-    }
-
-    @Test
-    void homingAgainStartsTheReadingsOver() {
-        SpyIO io = new SpyIO();
-        BenchMechanism mechanism = simMechanism(io);
-        mechanism.setHome(0.5);
-        periodicStillLost(mechanism, 4);
-        mechanism.setHome(0.5);
-        periodicStillLost(mechanism, 4);
-        mechanism.periodic();
-        assertFalse(mechanism.positionLost());
     }
 
     /** The simulation robots use, with nothing of the test in between. */
@@ -1120,7 +1080,7 @@ class BenchMechanismTest {
                 track(new BenchMechanism("Test/Bench", owner -> io, TOLERANCE));
         for (double home : new double[] {0.5, -1.25}) {
             mechanism.setHome(home);
-            periodicStillLost(mechanism, 4);
+            assertTrue(mechanism.positionLost());
             mechanism.periodic();
             assertFalse(mechanism.positionLost());
             assertEquals(home, mechanism.getPositionRotations(), TOLERANCE);
@@ -1180,7 +1140,7 @@ class BenchMechanismTest {
             mechanism.setHome(0.5);
             Command volts = mechanism.runVoltsCommand(tiny);
             volts.initialize();
-            loop(mechanism, volts);
+            volts.execute();
             volts.end(true);
             assertNeverHomed(mechanism, 0.5);
         }
@@ -1321,66 +1281,36 @@ class BenchMechanismTest {
         }
     }
 
-    /** Everything else says yes: only no position has come since the goal, or just one. */
+    /** Everything else says yes: only the position is an old one, or was read before the goal. */
     @Test
-    void aGoalIsReachedOnlyOnTwoPositionsSentAfterIt() {
+    void aGoalIsReachedOnlyOnARecentPositionReadAfterIt() {
         SpyIO io = new SpyIO();
         BenchMechanism mechanism = simMechanism(io);
         for (int again = 0; again < 2; again++) { // the goal still held from last time counts anew
             Command goTo = mechanism.goToCommand(0.0);
-            io.fresh = true;
+            io.recent = true;
             for (int i = 0; i < 5; i++) {
                 mechanism.periodic(); // from before the goal
             }
             goTo.initialize();
             goTo.execute();
             assertFalse(goTo.isFinished(), "in the loop of the goal");
-            boolean[] fresh = {false, false, true, false, false, true}; // two in a row are not needed
-            for (int i = 0; i < fresh.length; i++) {
-                io.fresh = fresh[i];
+            for (int i = 0; i < 4; i++) {
+                io.recent = i == 3;
                 loop(mechanism, goTo);
-                assertEquals(i == 5, goTo.isFinished(), "loop " + i);
-                assertEquals(i == 5, mechanism.atSetpoint(), "loop " + i);
+                assertEquals(io.recent, goTo.isFinished(), "loop " + i);
+                assertEquals(io.recent, mechanism.atSetpoint(), "loop " + i);
             }
             goTo.end(false);
         }
     }
 
-    /** It passes the goal, and right after one position there the motor goes quiet, still "connected". */
-    @Test
-    void onePositionAtTheGoalAfterOthersAwayFromItDoesNotReachIt() {
-        SpyIO io = new SpyIO();
-        BenchMechanism mechanism = simMechanism(io);
-        Command goTo = mechanism.goToCommand(2.0);
-        goTo.initialize();
-        goTo.execute();
-        for (int i = 0; i < 4; i++) { // away, at it, away, at it: never two in a row
-            io.reads = i % 2 == 0 ? 1.0 : 2.0;
-            loop(mechanism, goTo);
-            assertFalse(goTo.isFinished(), "loop " + i);
-        }
-        io.fresh = false;
-        for (int i = 0; i < 10; i++) {
-            loop(mechanism, goTo);
-            assertFalse(goTo.isFinished(), "quiet, loop " + i);
-        }
-        io.fresh = true;
-        for (int i = 0; i < 2; i++) {
-            loop(mechanism, goTo);
-        }
-        assertTrue(goTo.isFinished());
-    }
-
-    private static final String NO_POSITION =
-            "Test/Bench motor answers but its position is not updating."
-                    + " No goal counts as reached.";
-
     /**
      * The position stops arriving while it holds a goal; the motor itself still answers. It no longer
-     * counts as there, the crew is told, and the goal stays with the motor.
+     * counts as there, and the goal stays with the motor.
      */
     @Test
-    void aMotorWhosePositionStopsArrivingIsNotAtItsGoalAndSaysSo() {
+    void aMotorWhosePositionStopsArrivingIsNotAtItsGoalAndKeepsIt() {
         SpyIO io = new SpyIO();
         BenchMechanism mechanism = simMechanism(io);
         driveToAndFinish(mechanism, 2.0);
@@ -1388,26 +1318,17 @@ class BenchMechanismTest {
         int stopsBefore = io.stops;
 
         io.reads = mechanism.getPositionRotations(); // the last one stays
-        io.fresh = false;
-        for (int i = 1; i < BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
+        io.recent = false;
+        for (int i = 0; i < 50; i++) {
             mechanism.periodic();
-            assertEquals(i < BenchMechanism.GOAL_STALE_LOOPS, mechanism.atSetpoint(), "loop " + i);
-            assertFalse(isAlertOn(NO_POSITION), "a short hiccup, loop " + i);
+            assertFalse(mechanism.atSetpoint(), "loop " + i);
         }
-        mechanism.periodic();
-        assertTrue(isAlertOn(NO_POSITION));
         assertEquals(2.0, io.lastSetpointRotations, "still held by the motor");
         assertEquals(stopsBefore, io.stops, "and never told to stop");
 
-        io.connected = false;
+        io.recent = true;
         mechanism.periodic();
-        assertFalse(isAlertOn(NO_POSITION), "a silent motor has its own alert");
-        io.connected = true;
-        mechanism.periodic();
-        assertTrue(isAlertOn(NO_POSITION));
-        io.fresh = true;
-        mechanism.periodic();
-        assertFalse(isAlertOn(NO_POSITION));
+        assertTrue(mechanism.atSetpoint());
     }
 
     private static final String EXTERNAL_ENCODER =
@@ -1420,10 +1341,10 @@ class BenchMechanismTest {
      */
     @Test
     void aMechanismWithAnEncoderOutsideItsMotorRefusesGoalsAndHoming() {
-        for (boolean timed : new boolean[] {true, false}) {
+        for (boolean recent : new boolean[] {true, false}) {
             SpyIO io = new SpyIO();
             io.externalEncoder = true;
-            io.timed = timed;
+            io.recent = recent;
             io.reads = 2.0;
             BenchMechanism mechanism = simMechanism(io);
             mechanism.periodic();
@@ -1447,12 +1368,7 @@ class BenchMechanismTest {
                 mechanism.periodic();
                 assertTrue(mechanism.positionLost(), "never homed, loop " + i);
             }
-            io.fresh = false; // as MechanismIOYams reports it
-            for (int i = 0; i < 100; i++) {
-                mechanism.periodic();
-            }
             assertTrue(isAlertOn(EXTERNAL_ENCODER));
-            assertFalse(isAlertOn(NO_POSITION), "one alert is enough");
         }
     }
 
@@ -1518,68 +1434,9 @@ class BenchMechanismTest {
         driveToAndFinish(mechanism, 1.0);
     }
 
+    /** The dropped goal is set again when the motor is back, and needs a recent position. */
     @Test
-    void anIoThatCannotTimeItsPositionsRaisesNoPositionAlert() {
-        SpyIO io = new SpyIO();
-        io.fresh = false;
-        io.timed = false;
-        BenchMechanism mechanism = simMechanism(io);
-        for (int i = 0; i < 2 * BenchMechanism.DISCONNECTED_ALERT_LOOPS; i++) {
-            mechanism.periodic();
-        }
-        assertFalse(isAlertOn(NO_POSITION));
-    }
-
-    /** One position at the goal, ten quiet loops, one more: who knows where it was in between. */
-    @Test
-    void positionsAtTheGoalOnBothSidesOfASilenceAreNotInARow() {
-        SpyIO io = new SpyIO();
-        BenchMechanism mechanism = simMechanism(io);
-        Command goTo = mechanism.goToCommand(2.0);
-        goTo.initialize();
-        goTo.execute();
-        io.reads = 2.0;
-        for (int time = 0; time < 2; time++) {
-            io.fresh = true;
-            loop(mechanism, goTo);
-            assertFalse(goTo.isFinished(), "one position, time " + time);
-            io.fresh = false;
-            for (int i = 0; i < 10; i++) {
-                loop(mechanism, goTo);
-                assertFalse(goTo.isFinished(), "quiet, loop " + i);
-            }
-        }
-        io.fresh = true;
-        loop(mechanism, goTo);
-        assertFalse(goTo.isFinished());
-        loop(mechanism, goTo);
-        assertTrue(goTo.isFinished());
-    }
-
-    /** The motor goes quiet after it arrived, while it still counts as connected. */
-    @Test
-    void aReachedGoalStopsCountingAfterThreeLoopsWithoutANewPosition() {
-        SpyIO io = new SpyIO();
-        BenchMechanism mechanism = simMechanism(io);
-        driveToAndFinish(mechanism, 2.0);
-        for (int time = 0; time < 2; time++) { // one that comes back needs two positions again
-            mechanism.periodic();
-            assertEquals(time == 0, mechanism.atSetpoint());
-            mechanism.periodic();
-            assertTrue(mechanism.atSetpoint());
-            io.fresh = false;
-            for (int i = 1; i <= 10; i++) {
-                mechanism.periodic();
-                assertEquals(i < 3, mechanism.atSetpoint(), "loop " + i);
-                assertEquals(2.0, mechanism.getGoalRotations(), "still held");
-            }
-            io.fresh = true;
-        }
-    }
-
-    /** The dropped goal is set again when the motor is back, and needs positions of its own. */
-    @Test
-    void aGoalSetAgainAfterAnOutageNeedsNewPositionsToo() {
+    void aGoalSetAgainAfterAnOutageNeedsARecentPositionToo() {
         SpyIO io = new SpyIO();
         BenchMechanism mechanism = simMechanism(io);
         Command goTo = mechanism.goToCommand(0.5); // not there yet, so it keeps running
@@ -1592,32 +1449,15 @@ class BenchMechanismTest {
         io.sim.resetPosition(0.5);
         io.connected = true;
         loop(mechanism, goTo); // sets the goal again
-        io.fresh = false;
+        io.recent = false;
         for (int i = 0; i < 10; i++) {
             io.sim.resetPosition(0.5);
             loop(mechanism, goTo);
             assertFalse(goTo.isFinished(), "loop " + i);
         }
-        io.fresh = true;
-        loop(mechanism, goTo);
+        io.recent = true;
         loop(mechanism, goTo);
         assertTrue(goTo.isFinished());
-    }
-
-    @Test
-    void theSimSaysHowNewItsPositionsAre() {
-        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        newSimIO().updateInputs(inputs);
-        assertTrue(inputs.positionTimed);
-        assertTrue(inputs.positionFresh);
-    }
-
-    @Test
-    void aMotorWhosePositionsHaveNoTimeStillArrives() {
-        SpyIO io = new SpyIO();
-        io.fresh = false;
-        io.timed = false;
-        driveToAndFinish(simMechanism(io), 2.0);
     }
 
     @Test

@@ -59,28 +59,23 @@ public class MotorInputs {
     public boolean proLicenseMissing = false;
     /**
      * Whether the motor controller answers, as far as the IO knows right now: no delay is added. A
-     * TalonFX itself takes up to half a second to be called silent, so {@link #positionFresh} is what
-     * shows that it answers in this loop. While false every other field is its last known value, so
+     * TalonFX itself takes up to half a second to be called silent; {@link #positionRecent} notices it
+     * sooner. While false every other field is its last known value, so
      * no decision may trust them. True unless the IO says otherwise (a sim, a log from before this
      * field).
      */
     public boolean connected = true;
     /**
      * The position of the last {@link MechanismIO#resetPosition}, once the motor controller has said
-     * that it took it. NaN from the call until then, when it refused or did not answer, after a
-     * reboot, and when the IO cannot tell.
+     * that it took it and, for a TalonFX, has sent a position 0.1 s later. NaN from the call until
+     * then, when it refused or did not answer, after a reboot, and when the IO cannot tell.
      */
     public double confirmedResetRotations = Double.NaN;
     /**
-     * Whether {@link #positionRotations} is newer than every position before it. Not debounced: false
-     * for each loop with a repeated or older value, and when the IO cannot tell.
+     * Whether {@link #positionRotations} is recent enough to say that the mechanism has arrived. True
+     * unless the IO says otherwise (one that cannot tell, a log from before this field).
      */
-    public boolean positionFresh = false;
-    /**
-     * Whether the IO can tell how new a position is. While false, {@link #positionFresh} being false
-     * says nothing about the motor.
-     */
-    public boolean positionTimed = false;
+    public boolean positionRecent = true;
     /**
      * Whether the motor takes the shortest way round to a goal (YAMS continuous wrapping), so that it
      * can stop a whole number of rotations away from it: the same angle. {@link #positionRotations} is

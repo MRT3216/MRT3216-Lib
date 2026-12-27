@@ -44,11 +44,10 @@ import org.wpilib.util.Alert;
  * #setHome} is called and the motor confirms that position; {@link #runVoltsCommand} still works, for
  * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
  * but needs no new homing when it comes back without a reboot. It takes a moment to be sure that a
- * motor is silent, so a goal is reached only on positions sent after it was set. Both raise an alert.
+ * motor is silent, so a goal is reached only on a recent position. Both raise an alert.
  *
- * <p>A motor can answer while its position no longer arrives. Then no goal counts as reached, and an
- * alert says so. The goal stays with the motor: dropping it here could drop a loaded arm that is still
- * held.
+ * <p>A motor can answer while its position no longer arrives. Then no goal counts as reached. The goal
+ * stays with the motor: dropping it here could drop a loaded arm that is still held.
  *
  * <p>With an encoder outside the motor ({@code inputs.externalEncoder}) it takes no home position and
  * no goal, and an alert says why from the start: such an encoder can fail and go on sending its last
@@ -65,7 +64,6 @@ public class BenchMechanism extends SubsystemBase {
 
     private final Alert positionLostAlert;
     private final Alert disconnectedAlert;
-    private final Alert noPositionAlert;
     private final Alert externalEncoderAlert;
     /**
      * Holds whether the position is lost. At boot it is not, as the bench fixture starts at its zero;
@@ -79,35 +77,13 @@ public class BenchMechanism extends SubsystemBase {
      */
     static final int HOME_CONFIRM_LOOPS = 25;
 
-    /**
-     * New positions in a row, all at the home position, that confirm it. The first may have been on
-     * its way since before the motor took the home position, so one is not enough.
-     */
-    static final int HOME_FRESH_READINGS = 5;
-
-    /**
-     * New positions in a row, all at the goal and since it was set, before it counts as reached: one
-     * alone could be the last thing a motor said while passing it. The first may also have arrived
-     * just before the goal, so one is not enough.
-     */
-    static final int GOAL_FRESH_READINGS = 2;
-
     /** Loops without an answer (0.5 s at 20 ms) before the alert: rides out a short CAN hiccup. */
     static final int DISCONNECTED_ALERT_LOOPS = 25;
 
-    /**
-     * Loops in a row without a new position after which a goal no longer counts as reached: a silent
-     * TalonFX still counts as connected for up to half a second.
-     */
-    static final int GOAL_STALE_LOOPS = 3;
-
-    private int goalFreshReadings = 0;
-    private int stalePositionLoops = 0;
     private int silentLoops = 0;
 
     /** Where {@link #setHome} said the mechanism is, until that is confirmed; NaN when not homing. */
     private double pendingHomeRotations = Double.NaN;
-    private int homeFreshReadings = 0;
     private int homeLoopsLeft = 0;
 
     private double goalRotations = Double.NaN;
@@ -143,11 +119,6 @@ public class BenchMechanism extends SubsystemBase {
                         logName + " lost its position (motor reboot or failed homing)."
                                 + " It stays stopped until homed.");
         disconnectedAlert = alert(logName + "/Disconnected", logName + " motor is disconnected.");
-        noPositionAlert =
-                alert(
-                        logName + "/NoPosition",
-                        logName + " motor answers but its position is not updating."
-                                + " No goal counts as reached.");
         externalEncoderAlert =
                 alert(
                         logName + "/ExternalEncoder",
@@ -205,25 +176,8 @@ public class BenchMechanism extends SubsystemBase {
             release();
         }
 
-        if (inputs.positionFresh) {
-            goalFreshReadings =
-                    isAtSetpoint(goalRotations, inputs, toleranceRotations) ? goalFreshReadings + 1 : 0;
-            stalePositionLoops = 0;
-        } else {
-            stalePositionLoops++;
-            if (stalePositionLoops >= GOAL_STALE_LOOPS) {
-                goalFreshReadings = 0; // positions on both sides of a silence are not in a row
-            }
-        }
-        noPositionAlert.set(
-                inputs.connected
-                        && inputs.positionTimed
-                        && !inputs.externalEncoder // has its own alert
-                        && stalePositionLoops >= DISCONNECTED_ALERT_LOOPS);
-        boolean positionIsCurrent =
-                !inputs.positionTimed
-                        || (goalFreshReadings >= GOAL_FRESH_READINGS && stalePositionLoops < GOAL_STALE_LOOPS);
-        atSetpoint = positionIsCurrent && isAtSetpoint(goalRotations, inputs, toleranceRotations);
+        atSetpoint =
+                inputs.positionRecent && isAtSetpoint(goalRotations, inputs, toleranceRotations);
 
         Logger.recordOutput(logName + "/GoalRotations", goalRotations);
         Logger.recordOutput(logName + "/AtSetpoint", atSetpoint);
@@ -284,10 +238,9 @@ public class BenchMechanism extends SubsystemBase {
      * Tells the motor where the mechanism is now, at the end of a homing routine with the mechanism
      * at rest. Drops any goal: it was measured from the old zero.
      *
-     * <p>Goals are accepted again once the motor has said that it took this very position, and has then
-     * sent {@link #HOME_FRESH_READINGS} new readings within the tolerance of it: normally about 0.1 s
-     * later. A {@link #goToCommand} started before that waits. An old reading that happens to match
-     * proves nothing, nor does a new one from a motor that never took the position. If that does not
+     * <p>Goals are accepted again once the motor has said that it took this very position, and reads
+     * within the tolerance of it. A {@link #goToCommand} started before that waits. A reading that
+     * happens to match proves nothing if the motor never took the position. If that does not
      * happen in {@link #HOME_CONFIRM_LOOPS} loops, or the mechanism is driven before it does, the
      * position counts as lost, with the alert on, until it is homed again. So does a home position
      * that is not a real number.
@@ -305,7 +258,6 @@ public class BenchMechanism extends SubsystemBase {
         }
         pendingHomeRotations = rotations;
         homeLoopsLeft = HOME_CONFIRM_LOOPS;
-        homeFreshReadings = 0;
         io.resetPosition(rotations);
     }
 
@@ -323,13 +275,8 @@ public class BenchMechanism extends SubsystemBase {
         if (!isHoming()) {
             return;
         }
-        if (inputs.confirmedResetRotations != pendingHomeRotations
-                || !isAtHome(pendingHomeRotations)) {
-            homeFreshReadings = 0;
-        } else if (inputs.positionFresh) {
-            homeFreshReadings++;
-        }
-        if (homeFreshReadings >= HOME_FRESH_READINGS) {
+        if (inputs.confirmedResetRotations == pendingHomeRotations
+                && isAtHome(pendingHomeRotations)) {
             pendingHomeRotations = Double.NaN;
             resetMonitor.markHomed();
         } else if (--homeLoopsLeft <= 0) {
@@ -359,7 +306,7 @@ public class BenchMechanism extends SubsystemBase {
                 () -> {
                     goalOwner = getCurrentCommand();
                     // Also for a goal that is held already: the motor may have gone silent since.
-                    startGoal();
+                    atSetpoint = false;
                 },
                 () -> setGoal(rotations),
                 interrupted -> {
@@ -386,17 +333,12 @@ public class BenchMechanism extends SubsystemBase {
         return Commands.run(() -> setVoltage(volts), this).finallyDo(interrupted -> release());
     }
 
-    private void startGoal() {
-        atSetpoint = false;
-        goalFreshReadings = 0;
-    }
-
     private void setGoal(double rotations) {
         if (positionLost() || !inputs.connected) {
             return;
         }
         if (rotations != goalRotations) {
-            startGoal();
+            atSetpoint = false;
         }
         goalRotations = rotations;
         // Always with the goal: a goal without its owner would look like another command's hold.
