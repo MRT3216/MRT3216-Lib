@@ -520,14 +520,14 @@ public final class VisionProcessor {
 
     /**
      * Position std dev {@code k * d^2 / n}, scaled by the camera's factor, never below the floor in
-     * {@code params}. NaN when {@code k} is not above zero: someone who types 0 to switch a source off
-     * must not get the floor, which is the most trust there is.
+     * {@code params}. NaN when {@code k} or that factor is not above zero: someone who sets 0 to switch a
+     * source or a camera off must not get the floor, which is the most trust there is.
      */
     static double stdDevXY(
             double k, double distanceMeters, int tagCount, CameraConfig camera, VisionParams params) {
         double raw =
                 k * distanceMeters * distanceMeters / Math.max(1, tagCount) * camera.stdDevFactor();
-        return k > 0.0 ? Math.max(params.minStdDevMeters(), raw) : Double.NaN;
+        return k > 0.0 && camera.stdDevFactor() > 0.0 ? Math.max(params.minStdDevMeters(), raw) : Double.NaN;
     }
 
     /** Timing and motion checks that apply to a whole frame. */

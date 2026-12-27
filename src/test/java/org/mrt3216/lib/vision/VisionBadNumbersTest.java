@@ -205,6 +205,25 @@ class VisionBadNumbersTest {
             assertEquals(0.3, floor.rejected().get(0).reprojectionError(), 1e-9, "still a multi-tag solve");
         }
         assertUsed(ROBOT, run(multiTagAt(0.0), STRAIGHT), "0 m away with the usual floor");
+        assertRefused(
+                RejectReason.BAD_STD_DEV,
+                run(CAMERA, multiTag(ROBOT), STRAIGHT, trust(0.02, 0.04, 0.01, 0.02, NAN), false),
+                "a NaN floor further away");
+    }
+
+    /** A camera whose own factor is 0 would otherwise get the floor, the most trust there is. */
+    @Test
+    void aCameraFactorThatIsNotAboveZeroRefusesTheMeasurement() {
+        for (double bad : new double[] {NAN, 0.0, -1.0}) {
+            CameraConfig camera = CAMERA.withAllowConstrained(true).withStdDevFactor(bad);
+            for (VisionIOInputs inputs : List.of(multiTag(ROBOT), singleTag(tag1(0.05)), megatag2())) {
+                for (boolean precision : new boolean[] {false, true}) {
+                    Result result = run(camera, inputs, STRAIGHT, DEFAULTS, precision);
+                    assertRefused(RejectReason.BAD_STD_DEV, result, "factor " + bad);
+                }
+            }
+        }
+        assertUsed(ROBOT, run(CAMERA.withStdDevFactor(0.5), multiTag(ROBOT), STRAIGHT, DEFAULTS, false), "0.5");
     }
 
     @Test
