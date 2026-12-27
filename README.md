@@ -40,8 +40,9 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 
 With `vision.correctHeadingBeforeMatch()` the robot may be placed at any angle. Until it is first enabled, half a second
 of steady views of two or more tags sets its heading. Every view of every camera has to be within 2 degrees of the
-middle one, or nothing happens. The heading button always wins: after it, no camera changes the heading until the code
-restarts. So does an auto that sets the pose to its start, wherever the robot stands. For the drive team:
+middle one, which is the one used, or nothing happens. The heading button always wins: after it, no camera changes the
+heading until the code restarts. So does an auto that sets the pose to its start, wherever the robot stands. For the
+drive team:
 
 - No tags in view and no auto that sets its start: press the heading button, as before.
 - The alliance changed after you pressed the button: press it again.

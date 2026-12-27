@@ -512,7 +512,9 @@ public class Vision extends SubsystemBase {
                         heading -> {
                             double visionYaw = pose.getRotation().getZ();
                             headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
-                            if (tagMapChecks[i].wrongTags().isEmpty()) { // the alert comes too late for this
+                            // The alert comes too late for this. What the camera gave before its first wrong
+                            // tag stays: all tags in those solves matched the robot's map, so they are right.
+                            if (tagMapChecks[i].wrongTags().isEmpty()) {
                                 restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
                             }
                         });

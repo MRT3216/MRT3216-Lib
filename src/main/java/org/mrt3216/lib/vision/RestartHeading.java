@@ -39,7 +39,10 @@ final class RestartHeading {
     static final int MIN_SAMPLES = 10;
     /** Frames closer together than this are of the same moment. */
     static final double SAME_MOMENT_SECS = 0.015;
-    /** Farthest any solve may be from the middle one. */
+    /**
+     * Farthest any solve may be from the middle one, which is the one that is used. So the outer two may be
+     * twice this apart: camera mounts are not exact, and a stricter limit would stop good corrections.
+     */
     static final double MAX_SPREAD_RAD = Math.toRadians(2.0);
 
     /** Before a match, a heading that is off by no more than this stays. */
