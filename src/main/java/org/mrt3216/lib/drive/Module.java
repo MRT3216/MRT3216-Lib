@@ -170,8 +170,8 @@ public class Module {
 
     /**
      * In simulation a turn motor without its encoder says that the wheel is at 0 and stops steering. No
-     * real robot has shown yet what it does. An encoder that is silent for less than about half a second,
-     * or that answers with a wrong angle, is left out on purpose, to keep this simple.
+     * real robot has shown yet what it does. An encoder that answers with a wrong angle is left out on
+     * purpose, to keep this simple. {@link ModuleIOTalonFX#setDriveVelocity} notices a silent one sooner.
      */
     private boolean canSteer() {
         return inputs.turnConnected && inputs.turnEncoderConnected;

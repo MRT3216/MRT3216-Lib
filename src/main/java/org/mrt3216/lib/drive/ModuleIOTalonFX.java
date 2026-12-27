@@ -110,8 +110,8 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** Update rate of the supply current, temperature, fault and license signals. */
     private static final double HEALTH_SIGNAL_HZ = 10.0;
 
-    /** Oldest steer speed the drive command may use: five messages at 50 Hz. */
-    static final double MAX_TURN_VELOCITY_AGE_SECS = 0.1;
+    /** Oldest steer readings a wheel may be driven by: five messages at 50 Hz. */
+    static final double MAX_STEER_AGE_SECS = 0.1;
 
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
@@ -450,16 +450,22 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
+        // Without news from the steer motor its last speed stays frozen, and would keep driving a stopped
+        // wheel. Without its CANcoder the wheel can point anywhere. So the wheel rolls freely, long before
+        // the debounced "disconnected". Known limits: it is still driven for the first 0.1 s, and
+        // setDriveOpenLoop (characterization only) waits for "disconnected". A late robot loop costs
+        // nothing: these are read again at the start of each loop. If a loop stands still for over 0.1 s
+        // after that, the wheel rolls for that one loop.
+        if (!PhoenixOdometryThread.isArriving(turnVelocity, MAX_STEER_AGE_SECS)
+                || !PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_STEER_AGE_SECS)) {
+            coastDrive();
+            return;
+        }
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
-        // A silent steer motor's last speed stays frozen, and would keep driving a stopped wheel.
-        double turnRotPerSec =
-                PhoenixOdometryThread.isArriving(turnVelocity, MAX_TURN_VELOCITY_AGE_SECS)
-                        ? turnVelocity.getValueAsDouble()
-                        : 0.0;
         double velocityRotPerSec =
                 coupledDriveSetpoint(
                         Units.radiansToRotations(velocityRadPerSec),
-                        turnRotPerSec,
+                        turnVelocity.getValueAsDouble(),
                         couplingRatio);
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {

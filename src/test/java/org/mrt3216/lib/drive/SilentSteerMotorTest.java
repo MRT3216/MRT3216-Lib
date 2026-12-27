@@ -4,7 +4,7 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.BaseStatusSignal;
@@ -107,6 +107,9 @@ class SilentSteerMotorTest {
     /** Stops and closes the motors: Phoenix keeps sending the last command of one left open. */
     @AfterEach
     void closeTheModule() {
+        if (encoder == null) {
+            return; // the setup failed, and that error is the one to show
+        }
         drive.setControl(new NeutralOut().withUpdateFreqHz(0));
         steer.setControl(new NeutralOut().withUpdateFreqHz(0));
         drive.close();
@@ -122,7 +125,7 @@ class SilentSteerMotorTest {
 
         setSteerRate(0.0);
         // Changing the rates takes time, and the last message can come at any point in it
-        double silentSince = lastMessageTime();
+        double silentSince = lastMessageTime(turnVelocity);
         while (now() < silentSince + STOP_LIMIT_SECS) {
             loop(0.0, 0.0);
         }
@@ -130,7 +133,7 @@ class SilentSteerMotorTest {
         while (now() < silentSince + 1.5) { // well past the time Phoenix calls the frozen value OK
             loop(0.0, 0.0);
             assertEquals(TURNING, turnVelocity.getValueAsDouble(), 0.05, "test setup: it is frozen");
-            assertEquals(0.0, commanded(), 1e-9, now() - silentSince + " s after the last message");
+            assertTrue(rolls(), now() - silentSince + " s after the last message");
             loops++;
         }
         assertTrue(loops > 10, "test setup: " + loops + " loops");
@@ -156,7 +159,7 @@ class SilentSteerMotorTest {
                 double speed = Math.sin(i / 10.0) * 3.0;
                 double wheel = loop(speed, TURNING * Math.cos(i / 15.0));
                 double age = turnVelocity.getTimestamp().getLatency(); // after, so at least the age it had
-                if (age < ModuleIOTalonFX.MAX_TURN_VELOCITY_AGE_SECS) { // a stalled test machine
+                if (age < ModuleIOTalonFX.MAX_STEER_AGE_SECS) { // a stalled test machine
                     assertEquals(wheel + turnVelocity.getValueAsDouble() * RATIO, commanded(), 1e-9);
                     checked++;
                     late += age > 0.03 ? 1 : 0;
@@ -170,23 +173,59 @@ class SilentSteerMotorTest {
     /** Its motor still answers, so nothing else would stop the wheel. */
     @Test
     void aWheelWhoseCancoderGoesSilentRollsFreelyUntilItIsBack() throws Exception {
-        waitFor(false, "healthy");
-        setRate(0.0, encoder.getPosition(false), encoder.getAbsolutePosition(false), encoder.getVelocity(false));
-        waitFor(true, "the CANcoder is silent");
-        for (int i = 0; i < 25; i++) {
-            loop(1.0, 0.0);
-            assertInstanceOf(CoastOut.class, drive.getAppliedControl());
+        for (int i = 0; i < 3; i++) {
+            waitUntilDriven();
+            setEncoderRate(0.0);
+            double silentSince = lastMessageTime(encoder.getAbsolutePosition(false));
+            while (now() < silentSince + STOP_LIMIT_SECS) {
+                loop(1.0, 0.0);
+            }
+            while (now() < silentSince + 1.0) {
+                loop(1.0, 0.0);
+                assertTrue(rolls(), now() - silentSince + " s after the last message");
+            }
+            setEncoderRate(100.0);
         }
-        setRate(100.0, encoder.getPosition(false), encoder.getAbsolutePosition(false), encoder.getVelocity(false));
-        waitFor(false, "it is back");
+        waitUntilDriven();
     }
 
-    private void waitFor(boolean rolling, String what) throws InterruptedException {
-        double end = now() + RETRY_LIMIT_SECS;
-        do {
-            assertTrue(now() < end, what + ": " + drive.getAppliedControl());
+    /** A late robot loop, however late, reads again before it drives. Java's memory clean-up makes some. */
+    @Test
+    void aLateRobotLoopLetsNoHealthyWheelGo() throws Exception {
+        waitUntilDriven();
+        for (int millis : new int[] {50, 110, 175, 300, 50, 110, 175, 300}) {
+            Unmanaged.feedEnable(1000);
+            Thread.sleep(millis);
             loop(1.0, 0.0);
-        } while (drive.getAppliedControl() instanceof CoastOut != rolling);
+            assertFalse(rolls(), "a loop " + millis + " ms late");
+        }
+    }
+
+    /** If the loop stands still after it read them, the readings are old. One loop later they are not. */
+    @Test
+    void aStallInTheMiddleOfALoopCostsThatLoopOnly() throws Exception {
+        waitUntilDriven();
+        for (int i = 0; i < 5; i++) {
+            module.periodic();
+            Thread.sleep(175);
+            module.runSetpoint(new SwerveModuleVelocity(1.0, Rotation2d.ZERO));
+            assertTrue(rolls());
+            loop(1.0, 0.0);
+            assertFalse(rolls());
+        }
+    }
+
+    private void waitUntilDriven() throws InterruptedException {
+        double end = now() + RETRY_LIMIT_SECS;
+        double asked;
+        do {
+            assertTrue(now() < end, "not driven: " + drive.getAppliedControl());
+            asked = loop(1.0, 0.0);
+        } while (rolls() || asked < 1.0 || Math.abs(commanded() - asked) > 0.05);
+    }
+
+    private boolean rolls() {
+        return drive.getAppliedControl() instanceof CoastOut;
     }
 
     /** One robot loop. Returns the wheel speed asked of the module, rotations per second. */
@@ -208,9 +247,6 @@ class SilentSteerMotorTest {
 
     /** What the drive motor is told to do, wheel rotations per second. */
     private double commanded() {
-        if (drive.getAppliedControl() instanceof CoastOut) {
-            return 0.0; // what the module does once the steer motor counts as disconnected
-        }
         return ((VelocityVoltage) drive.getAppliedControl()).Velocity;
     }
 
@@ -254,9 +290,17 @@ class SilentSteerMotorTest {
         }
     }
 
-    private double lastMessageTime() {
-        BaseStatusSignal.refreshAll(turnVelocity);
-        return now() - turnVelocity.getTimestamp().getLatency();
+    private void setEncoderRate(double rateHz) {
+        setRate(
+                rateHz,
+                encoder.getPosition(false),
+                encoder.getAbsolutePosition(false),
+                encoder.getVelocity(false));
+    }
+
+    private static double lastMessageTime(BaseStatusSignal signal) {
+        BaseStatusSignal.refreshAll(signal);
+        return now() - signal.getTimestamp().getLatency();
     }
 
     /** The simulated bus can refuse or lose a message, as a real one can. */
