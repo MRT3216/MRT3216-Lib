@@ -15,6 +15,7 @@ import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -183,14 +184,9 @@ class PhoenixOdometryThreadTest {
             assertTrue(good.remove(), "the motor never stopped sending");
             assertTrue(age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS, "read " + age + " s old");
 
-            // A short stall leaves readings that still count, but stamped as if they were new. Several
-            // tries: a busy machine can hold up the motor's messages too.
-            age = Double.POSITIVE_INFINITY;
-            for (int i = 0; i < 10 && age > PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS; i++) {
-                sampleUntil(thread, good, true, frameTimes);
-                age = ageAfterStall(thread, frameTimes, 30);
-                good.clear();
-            }
+            // A short stall leaves readings that still count, but stamped as if they were new
+            sampleUntil(thread, good, true, frameTimes);
+            age = ageAfterStall(thread, frameTimes, 30);
             assertTrue(age <= PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS, "read " + age + " s old");
         }
     }
@@ -209,7 +205,11 @@ class PhoenixOdometryThreadTest {
         PhoenixOdometryThread.ODOMETRY_LOCK.lock();
         try {
             reader.start();
-            Thread.sleep(ms + 10); // its wait ends after 8 ms at most
+            while (!((ReentrantLock) PhoenixOdometryThread.ODOMETRY_LOCK).hasQueuedThread(reader)) {
+                assertTrue(reader.isAlive(), "it did not wait for the lock");
+                Thread.sleep(1);
+            }
+            Thread.sleep(ms);
             released = Utils.getCurrentTimeSeconds();
         } finally {
             PhoenixOdometryThread.ODOMETRY_LOCK.unlock();

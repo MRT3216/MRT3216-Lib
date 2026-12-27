@@ -266,23 +266,6 @@ public final class PhoenixOdometryThread extends Thread {
         return statusOk && latencySecs >= 0.0 && latencySecs <= MAX_SIGNAL_AGE_SECS;
     }
 
-    /**
-     * Whether a stall made every reading old. This only decides whether to read again: a sample is
-     * dropped at {@link #MAX_POSITION_AGE_SECS} (40 ms), and {@link #isArriving} checks that for each
-     * signal afterwards, also when reading again failed. So two readings on either side of 20 ms both
-     * still count, and lose no distance. On either side of 40 ms neither is fresh, so both are read
-     * again: motors that work send every 4 to 10 ms, so one is never fresh while another is over 40 ms
-     * old. One silent motor must not make every sample be read twice.
-     */
-    private static boolean noneFresh(BaseStatusSignal[] signals) {
-        for (BaseStatusSignal signal : signals) {
-            if (isArriving(signal, MAX_SIGNAL_AGE_SECS)) {
-                return false;
-            }
-        }
-        return signals.length > 0;
-    }
-
     @Override
     public void run() {
         while (true) {
@@ -322,10 +305,12 @@ public final class PhoenixOdometryThread extends Thread {
         // Save new data to queues
         ODOMETRY_LOCK.lock();
         try {
-            // This thread can stand still between the wait and here: Java stops every thread to clean up
-            // memory, or the main loop holds the lock. The values are then from before that, and the
-            // drive would throw them away with the distance driven since. Newer ones are waiting.
-            if (noneFresh(phoenixSignals)) {
+            // Always read again. This thread can stand still between the wait and here: Java stops every
+            // thread to clean up memory, or the main loop holds the lock. The values are then from before
+            // that, and the drive would throw them away with the distance driven since. This does not
+            // wait. Without a stall a device can now and then be one message ahead of the others, which
+            // does not add up: positions are totals.
+            if (phoenixSignals.length > 0) {
                 BaseStatusSignal.refreshAll(phoenixSignals);
             }
 
