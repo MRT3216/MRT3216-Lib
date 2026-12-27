@@ -68,7 +68,8 @@ public class MotorInputs {
     /**
      * The position of the last {@link MechanismIO#resetPosition}, once the motor controller has said
      * that it took it and, for a TalonFX, has sent a position 0.1 s later. NaN from the call until
-     * then, when it refused or did not answer, after a reboot, and when the IO cannot tell.
+     * then, when it refused or did not answer, after a reboot, and when the IO cannot tell. For a
+     * TalonFX also after a gap in its positions: that can be a reboot that is not reported yet.
      */
     public double confirmedResetRotations = Double.NaN;
     /**

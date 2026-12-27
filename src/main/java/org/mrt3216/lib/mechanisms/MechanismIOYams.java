@@ -204,8 +204,10 @@ public class MechanismIOYams implements MechanismIO {
         // After the position: one from after a reboot must not be logged without the reboot.
         boolean reset = resetOccurred.getAsBoolean() && resetBaselineTaken;
         resetBaselineTaken = true;
-        if (reset) {
-            confirmedResetRotations = Double.NaN; // whatever it took, it has forgotten
+        boolean recent = talonPosition.map(TalonPosition::isRecent).orElse(true);
+        if (reset || !recent) {
+            // Whatever it took, it has forgotten. A gap can be a reboot that is not reported yet.
+            confirmedResetRotations = Double.NaN;
         }
         inputs.resetOccurred = reset;
         inputs.confirmedResetRotations =
@@ -216,8 +218,7 @@ public class MechanismIOYams implements MechanismIO {
         inputs.continuousWrap = continuousWrap;
         inputs.externalEncoder = usesExternalEncoder(motor);
         // Nobody knows how old the position of an encoder outside the motor is.
-        inputs.positionRecent =
-                !inputs.externalEncoder && talonPosition.map(TalonPosition::isRecent).orElse(true);
+        inputs.positionRecent = recent && !inputs.externalEncoder;
     }
 
     @Override

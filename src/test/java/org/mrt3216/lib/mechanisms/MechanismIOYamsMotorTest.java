@@ -338,6 +338,31 @@ class MechanismIOYamsMotorTest {
         assertTrue(inputs.resetOccurred);
     }
 
+    /** The position that counts is the TalonFX's own, which is read after the one from YAMS. */
+    @Test
+    void theRebootReportIsReadAfterTheTalonFXsOwnPosition() {
+        TalonFXWrapper motor =
+                new TalonFXWrapper(motor(30), DCMotor.getKrakenX60(1), config()) {
+                    @Override
+                    public Angle getMechanismPosition() {
+                        return Rotations.of(99.0);
+                    }
+                };
+        MotorInputs inputs = new MotorInputs();
+        double[] atTheReport = {99.0};
+        MechanismIOYams io =
+                new MechanismIOYams(
+                        new CountingMechanism(motor),
+                        () -> true,
+                        () -> {
+                            atTheReport[0] = inputs.positionRotations;
+                            return false;
+                        },
+                        rotations -> true);
+        io.updateInputs(inputs);
+        assertTrue(atTheReport[0] < 50.0, "only YAMS's position was in: " + atTheReport[0]);
+    }
+
     /** Robot code may ask the TalonFX for its position too, at any moment. */
     @Test
     void aReaderElsewhereDoesNotChangeTheTimedPosition() throws InterruptedException {
@@ -434,11 +459,10 @@ class MechanismIOYamsMotorTest {
             MechanismIOYams io = new MechanismIOYams(new CountingMechanism(yams));
             MotorInputs inputs = new MotorInputs();
             io.updateInputs(inputs);
-            if (silent.isConnected()) {
-                continue; // it may have been heard before the reading
+            if (silent.isConnected() || inputs.positionRecent) {
+                continue; // it may have been heard before the reading, or its first position was
             }
             assertFalse(inputs.connected);
-            assertFalse(inputs.positionRecent, "none has arrived yet");
 
             long end = System.nanoTime() + 10_000_000_000L;
             while (!silent.isConnected() && System.nanoTime() < end) {

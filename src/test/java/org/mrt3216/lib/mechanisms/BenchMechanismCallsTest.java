@@ -205,11 +205,13 @@ class BenchMechanismCallsTest {
         assertFalse(mechanism.atSetpoint(), "a rotation away");
         assertTrue(CommandScheduler.getInstance().isScheduled(goTo));
         io.position = 2.0;
+        loops(3);
+        assertTrue(CommandScheduler.getInstance().isScheduled(goTo));
         loops(1);
         assertFalse(CommandScheduler.getInstance().isScheduled(goTo));
     }
 
-    /** It needs a reading since the goal was set. */
+    /** It needs readings since the goal was set. */
     @Test
     void aNewGoalIsNotReachedJustBecauseTheOldOneWas() {
         holdAt(2.0);
@@ -221,6 +223,8 @@ class BenchMechanismCallsTest {
             assertTrue(CommandScheduler.getInstance().isScheduled(next), "loop " + loop);
         }
         io.position = 1.0;
+        loops(3);
+        assertTrue(CommandScheduler.getInstance().isScheduled(next));
         loops(1);
         assertFalse(CommandScheduler.getInstance().isScheduled(next));
     }

@@ -61,12 +61,14 @@ class BenchMechanismLogTest {
             Command goTo = mechanism.goToCommand(2.0);
             goTo.initialize();
             goTo.execute();
-            for (double next : new double[] {1.0, 1.99, 2.01}) {
+            double[] positions = {1.0, 1.99, 2.01, 1.99, 2.01, 1.99};
+            for (int i = 0; i < positions.length; i++) {
+                double next = positions[i];
                 position[0] = next;
                 log.loop(mechanism::periodic);
                 assertEquals(next, log.number(INPUTS + "PositionRotations"));
                 assertEquals(2.0, log.number(OUTPUTS + "GoalRotations"));
-                assertEquals(next != 1.0, log.flag(OUTPUTS + "AtSetpoint"), "at " + next);
+                assertEquals(i >= 4, log.flag(OUTPUTS + "AtSetpoint"), "loop " + i); // four there
             }
 
             mechanism.setHome(0.5);

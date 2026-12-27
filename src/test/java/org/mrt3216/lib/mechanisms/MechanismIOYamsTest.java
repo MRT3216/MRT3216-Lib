@@ -409,6 +409,72 @@ class MechanismIOYamsTest {
         }
     }
 
+    /** Asks a mechanism that must not be homed for 20 loops; it may start to send again in the tenth. */
+    private static void assertNotHomed(
+            BenchMechanism mechanism, TalonFX talon, boolean sendsAgain) throws InterruptedException {
+        Command goTo = mechanism.goToCommand(1.0);
+        goTo.initialize();
+        for (int i = 0; i < 20; i++) {
+            if (sendsAgain && i == 10) {
+                SimulatedMotors.setRate(talon.getPosition(), 100.0);
+            }
+            mechanism.periodic();
+            goTo.execute();
+            assertEquals(0.0, mechanism.getPositionRotations(), 0.02, "it reads home");
+            assertTrue(mechanism.positionLost(), "loop " + i);
+            assertFalse(asksForAPosition(talon), "loop " + i);
+            Thread.sleep(20);
+        }
+    }
+
+    /**
+     * Right after its yes it is quiet for 0.2 s, as in a reboot, and comes back reading home. The reboot
+     * is not reported yet, but the yes no longer counts.
+     */
+    @Test
+    void aRebootThatComesBackAtHomeAndIsReportedLateIsNotHomed() throws InterruptedException {
+        homingThatFails(
+                (mechanism, talon) -> {
+                    SimulatedMotors.setRate(talon.getPosition(), 0.0);
+                    assertNotHomed(mechanism, talon, true);
+                });
+    }
+
+    /** Its last position came late enough after the yes, but is an old one when the loop reads it. */
+    @Test
+    void anOldPositionDoesNotHome() throws InterruptedException {
+        homingThatFails(
+                (mechanism, talon) -> {
+                    Thread.sleep(180);
+                    SimulatedMotors.setRate(talon.getPosition(), 0.0);
+                    Thread.sleep(90);
+                    assertNotHomed(mechanism, talon, false);
+                });
+    }
+
+    private interface AfterTheYes {
+        void run(BenchMechanism mechanism, TalonFX talon) throws InterruptedException;
+    }
+
+    private static void homingThatFails(AfterTheYes then) throws InterruptedException {
+        SmartMechanism yams = mechanism(18);
+        TalonFX talon = (TalonFX) yams.getMotorController().getMotorController();
+        MechanismIOYams io = new MechanismIOYams(yams, () -> true, () -> false, r -> true);
+        BenchMechanism mechanism = new BenchMechanism("Test/YamsGap", owner -> io, 0.02);
+        DriverStationSim.setEnabled(true);
+        DriverStationSim.notifyNewData();
+        try {
+            SimulatedMotors.setRate(talon.getPosition(), 100.0);
+            Thread.sleep(100);
+            mechanism.setHome(0.0);
+            then.run(mechanism, talon);
+        } finally {
+            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+            DriverStationSim.resetData();
+            DriverStationSim.notifyNewData();
+        }
+    }
+
     /** One position is enough, but not one from right after the yes. */
     @Test
     void aTalonFXConfirmsAHomePositionATenthOfASecondLater() throws InterruptedException {

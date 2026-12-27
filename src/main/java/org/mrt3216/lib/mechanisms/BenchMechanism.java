@@ -44,7 +44,8 @@ import org.wpilib.util.Alert;
  * #setHome} is called and the motor confirms that position; {@link #runVoltsCommand} still works, for
  * a homing routine. A motor that stops answering drops its goal and never counts as at the setpoint,
  * but needs no new homing when it comes back without a reboot. It takes a moment to be sure that a
- * motor is silent, so a goal is reached only on a recent position. Both raise an alert.
+ * motor is silent, so a goal is reached only after {@link #ARRIVED_LOOPS} loops in a row with a
+ * recent position at it. Both raise an alert.
  *
  * <p>A motor can answer while its position no longer arrives. Then no goal counts as reached. The goal
  * stays with the motor: dropping it here could drop a loaded arm that is still held.
@@ -80,6 +81,13 @@ public class BenchMechanism extends SubsystemBase {
     /** Loops without an answer (0.5 s at 20 ms) before the alert: rides out a short CAN hiccup. */
     static final int DISCONNECTED_ALERT_LOOPS = 25;
 
+    /**
+     * Loops in a row with a recent position at the goal before it counts as reached: 80 ms, longer than
+     * a position stays recent, so one from before the goal is not enough.
+     */
+    static final int ARRIVED_LOOPS = 4;
+
+    private int loopsAtGoal = 0;
     private int silentLoops = 0;
 
     /** Where {@link #setHome} said the mechanism is, until that is confirmed; NaN when not homing. */
@@ -176,8 +184,10 @@ public class BenchMechanism extends SubsystemBase {
             release();
         }
 
-        atSetpoint =
+        boolean atGoal =
                 inputs.positionRecent && isAtSetpoint(goalRotations, inputs, toleranceRotations);
+        loopsAtGoal = atGoal ? loopsAtGoal + 1 : 0;
+        atSetpoint = loopsAtGoal >= ARRIVED_LOOPS;
 
         Logger.recordOutput(logName + "/GoalRotations", goalRotations);
         Logger.recordOutput(logName + "/AtSetpoint", atSetpoint);
@@ -306,7 +316,7 @@ public class BenchMechanism extends SubsystemBase {
                 () -> {
                     goalOwner = getCurrentCommand();
                     // Also for a goal that is held already: the motor may have gone silent since.
-                    atSetpoint = false;
+                    startGoal();
                 },
                 () -> setGoal(rotations),
                 interrupted -> {
@@ -333,12 +343,17 @@ public class BenchMechanism extends SubsystemBase {
         return Commands.run(() -> setVoltage(volts), this).finallyDo(interrupted -> release());
     }
 
+    private void startGoal() {
+        atSetpoint = false;
+        loopsAtGoal = 0;
+    }
+
     private void setGoal(double rotations) {
         if (positionLost() || !inputs.connected) {
             return;
         }
         if (rotations != goalRotations) {
-            atSetpoint = false;
+            startGoal();
         }
         goalRotations = rotations;
         // Always with the goal: a goal without its owner would look like another command's hold.

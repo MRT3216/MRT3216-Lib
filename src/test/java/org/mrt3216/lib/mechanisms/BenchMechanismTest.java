@@ -1281,7 +1281,7 @@ class BenchMechanismTest {
         }
     }
 
-    /** Everything else says yes: only the position is an old one, or was read before the goal. */
+    /** Everything else says yes: only the position is an old one, or there are too few loops of it. */
     @Test
     void aGoalIsReachedOnlyOnARecentPositionReadAfterIt() {
         SpyIO io = new SpyIO();
@@ -1295,13 +1295,64 @@ class BenchMechanismTest {
             goTo.initialize();
             goTo.execute();
             assertFalse(goTo.isFinished(), "in the loop of the goal");
-            for (int i = 0; i < 4; i++) {
-                io.recent = i == 3;
+            boolean[] recent = {false, false, true, true, true, false, true, true, true, true};
+            for (int i = 0; i < recent.length; i++) { // three in a row are not enough
+                io.recent = recent[i];
                 loop(mechanism, goTo);
-                assertEquals(io.recent, goTo.isFinished(), "loop " + i);
-                assertEquals(io.recent, mechanism.atSetpoint(), "loop " + i);
+                assertEquals(i == 9, goTo.isFinished(), "loop " + i);
+                assertEquals(i == 9, mechanism.atSetpoint(), "loop " + i);
             }
             goTo.end(false);
+        }
+    }
+
+    /** It passes the target, gets a goal right there, and goes silent: that position is not an arrival. */
+    @Test
+    void aPositionFromJustBeforeTheGoalDoesNotReachIt() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        io.reads = 2.0;
+        mechanism.periodic();
+        Command goTo = mechanism.goToCommand(2.0);
+        goTo.initialize();
+        goTo.execute();
+        for (int i = 0; i < 20; i++) {
+            io.recent = i < 3; // 0.06 s
+            loop(mechanism, goTo);
+            assertFalse(goTo.isFinished(), "loop " + i);
+        }
+    }
+
+    /** It swings through its goal: there for three loops, and gone again. */
+    @Test
+    void aMechanismThatSwingsThroughItsGoalHasNotArrived() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        Command goTo = mechanism.goToCommand(2.0);
+        goTo.initialize();
+        goTo.execute();
+        for (double reads : new double[] {1.0, 2.0, 2.0, 2.0, 3.0, 2.0, 2.0, 2.0}) {
+            io.reads = reads;
+            loop(mechanism, goTo);
+            assertFalse(goTo.isFinished());
+        }
+        loop(mechanism, goTo);
+        assertTrue(goTo.isFinished());
+    }
+
+    /** Loops at the old goal do not count for the new one, even when both are within the tolerance. */
+    @Test
+    void aNewGoalCloseToTheOldOneStartsTheLoopsOver() {
+        SpyIO io = new SpyIO();
+        BenchMechanism mechanism = simMechanism(io);
+        driveToAndFinish(mechanism, 2.0);
+        io.reads = 2.0;
+        Command next = mechanism.goToCommand(2.0 + TOLERANCE / 2);
+        next.initialize();
+        next.execute();
+        for (int i = 1; i <= 4; i++) {
+            loop(mechanism, next);
+            assertEquals(i == 4, next.isFinished(), "loop " + i);
         }
     }
 
@@ -1327,8 +1378,10 @@ class BenchMechanismTest {
         assertEquals(stopsBefore, io.stops, "and never told to stop");
 
         io.recent = true;
-        mechanism.periodic();
-        assertTrue(mechanism.atSetpoint());
+        for (int i = 1; i <= 4; i++) {
+            mechanism.periodic();
+            assertEquals(i == 4, mechanism.atSetpoint(), "back, loop " + i);
+        }
     }
 
     private static final String EXTERNAL_ENCODER =
@@ -1456,8 +1509,10 @@ class BenchMechanismTest {
             assertFalse(goTo.isFinished(), "loop " + i);
         }
         io.recent = true;
-        loop(mechanism, goTo);
-        assertTrue(goTo.isFinished());
+        for (int i = 1; i <= 4; i++) {
+            loop(mechanism, goTo);
+            assertEquals(i == 4, goTo.isFinished(), "recent, loop " + i);
+        }
     }
 
     @Test
