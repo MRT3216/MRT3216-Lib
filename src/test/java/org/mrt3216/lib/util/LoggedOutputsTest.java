@@ -93,13 +93,15 @@ class LoggedOutputsTest {
         }
         log.loop(() -> monitor.update(1060 * ms, false));
         assertEquals(0.25, log.number("RealOutputs/SystemLoad/OverrunShare"), 1e-9);
+        assertEquals(1000.0, log.number("RealOutputs/SystemLoad/LongestLoopMS"), 1e-9);
 
-        // The share is this window's own.
+        // The share and the longest loop are this window's own.
         for (long t = 1080; t < 2060; t += 20) {
             monitor.update(t * ms, false);
         }
         log.loop(() -> monitor.update(2060 * ms, false));
         assertEquals(0.0, log.number("RealOutputs/SystemLoad/OverrunShare"), 1e-9);
+        assertEquals(20.0, log.number("RealOutputs/SystemLoad/LongestLoopMS"), 1e-9);
     }
 
     private static void tracer(LogCapture log) {

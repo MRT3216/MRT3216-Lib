@@ -449,10 +449,16 @@ class MrtRobotLoopTest {
     private static void systemLoad() throws InterruptedException {
         TestRobot robot = TestRobot.start();
         String share = "RealOutputs/SystemLoad/OverrunShare";
+        robot.loop();
+        Thread.sleep(150);
         loopUntil(robot, () -> robot.log.has(share) && robot.log.number(share) >= 0.2);
         assertFalse(LogCapture.alertOn("Robot/LoopOverruns"), "nobody drives a disabled robot");
+        assertFalse(LogCapture.alertOn("Robot/LoopStall"), "nobody drives a disabled robot");
 
         mode(RobotMode.TELEOPERATED, true);
+        robot.loop();
+        Thread.sleep(150);
+        loopUntil(robot, () -> LogCapture.alertOn("Robot/LoopStall"));
         loopUntil(robot, () -> LogCapture.alertOn("Robot/LoopOverruns"));
     }
 

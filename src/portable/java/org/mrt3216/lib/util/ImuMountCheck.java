@@ -14,8 +14,11 @@ package org.mrt3216.lib.util;
  * is evidence, reads {@link Verdict#WRONG} only after clear contrary evidence, and {@link
  * Verdict#OK} only after clear agreement.
  *
- * <p>Tilt is not checked: a gyro mounted on its side can read {@link Verdict#OK} on flat ground and
- * still give a wrong heading on a ramp. Check the mount by hand (README, "Gyro mount").
+ * <p>Tilt is not checked. A gyro that is mounted on its side, or that tilts after the check before
+ * driving, can read {@link Verdict#OK} on flat ground and still give a wrong heading on a ramp. The
+ * tilt alert was removed on purpose, by the owner's decision (issue 264). People check instead that
+ * pitch and roll read about 0 on level ground: after mounting, before each match day and after a
+ * hard hit (README, "Gyro mount").
  */
 public final class ImuMountCheck {
     /** Outcome of one check. */

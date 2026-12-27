@@ -8,9 +8,9 @@ import org.wpilib.driverstation.RobotState;
 import org.wpilib.util.Alert;
 
 /**
- * Tells the drive team when many robot loops are late. Call {@link #update()} once per loop. Once a
- * second it logs the share of loops over {@value #OVERRUN_MS} ms as {@code SystemLoad/OverrunShare}
- * and sets the alert from {@link SystemLoadRules}.
+ * Tells the drive team when many robot loops are late, or one stalls. Call {@link #update()} once
+ * per loop. Once a second it logs, under {@code SystemLoad/}, the share of loops over {@value
+ * #OVERRUN_MS} ms and the longest loop, and it raises alerts from {@link SystemLoadRules}.
  */
 public final class SystemLoadMonitor {
     /**
@@ -29,11 +29,18 @@ public final class SystemLoadMonitor {
                     "Robot/LoopOverruns",
                     "Many robot loops are running long. Check LoggedTracer/ for the slow stage.",
                     Alert.Level.MEDIUM);
+    private static final Alert stallAlert =
+            new Alert(
+                    "Robot/LoopStall",
+                    "A robot loop stalled while enabled. Check LoggedTracer/ and SystemLoad/.",
+                    Alert.Level.HIGH);
 
     private long lastLoopNanos = -1;
     private long windowStartNanos = -1;
     private int loops;
     private int overruns;
+    private double longestMs;
+    private double longestEnabledMs;
     private boolean enabledAllWindow = true;
     private boolean wasEnabled;
     SystemLoadRules.Status lastStatus;
@@ -43,7 +50,7 @@ public final class SystemLoadMonitor {
         this(SystemLoadRules.Config.defaults());
     }
 
-    /** @param config threshold and hold time */
+    /** @param config thresholds and hold times */
     public SystemLoadMonitor(SystemLoadRules.Config config) {
         this.rules = new SystemLoadRules(config);
     }
@@ -70,10 +77,16 @@ public final class SystemLoadMonitor {
         if (loopMs > OVERRUN_MS) {
             overruns++;
         }
-        // The interval since the last update belongs to the state it started in.
+        longestMs = Math.max(longestMs, loopMs);
+        // The interval since the last update belongs to the state it started in: a long disabled
+        // loop is not a stall on the first enabled update, and a long enabled loop that ends at the
+        // first disabled update still is one.
         boolean intervalEnabled = wasEnabled;
         wasEnabled = enabled;
         enabledAllWindow &= intervalEnabled && enabled;
+        if (intervalEnabled) {
+            longestEnabledMs = Math.max(longestEnabledMs, loopMs);
+        }
 
         double windowSecs = (now - windowStartNanos) / 1e9;
         if (windowSecs < WINDOW_SECS) {
@@ -82,15 +95,19 @@ public final class SystemLoadMonitor {
         double overrunShare = loops == 0 ? 0.0 : (double) overruns / loops;
 
         Logger.recordOutput("SystemLoad/OverrunShare", overrunShare);
+        Logger.recordOutput("SystemLoad/LongestLoopMS", longestMs);
 
         SystemLoadRules.Status status =
-                rules.update(now / 1e9, enabledAllWindow, overrunShare);
+                rules.update(now / 1e9, enabledAllWindow, overrunShare, longestEnabledMs);
         lastStatus = status;
         overrunAlert.set(status.overruns());
+        stallAlert.set(status.stall());
 
         windowStartNanos = now;
         loops = 0;
         overruns = 0;
+        longestMs = 0;
+        longestEnabledMs = 0;
         enabledAllWindow = true;
     }
 }

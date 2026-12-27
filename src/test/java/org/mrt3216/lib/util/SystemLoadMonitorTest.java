@@ -4,10 +4,11 @@ package org.mrt3216.lib.util;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** The monitor on healthy loops, with a driven clock. */
+/** The monitor's window accounting across enable and disable edges, with a driven clock. */
 class SystemLoadMonitorTest {
     private static final long MS = 1_000_000L;
 
@@ -25,6 +26,26 @@ class SystemLoadMonitorTest {
         SystemLoadMonitor m = new SystemLoadMonitor();
         run(m, 0, true, 200);
         assertNotNull(m.lastStatus);
-        assertFalse(m.lastStatus.overruns());
+        assertFalse(m.lastStatus.overruns() || m.lastStatus.stall());
+    }
+
+    @Test
+    void aLongDisabledLoopIsNotAStallOnTheFirstEnabledUpdate() {
+        SystemLoadMonitor m = new SystemLoadMonitor();
+        long t = run(m, 0, false, 10);
+        t += 400 * MS; // long loop that began disabled
+        m.update(t, true);
+        run(m, t, true, 60); // closes a window containing the enable edge
+        assertFalse(m.lastStatus.stall());
+    }
+
+    @Test
+    void aLongEnabledLoopEndingAtTheFirstDisabledUpdateIsAStall() {
+        SystemLoadMonitor m = new SystemLoadMonitor();
+        long t = run(m, 0, true, 10);
+        t += 400 * MS; // long loop that began enabled
+        m.update(t, false);
+        run(m, t, false, 60);
+        assertTrue(m.lastStatus.stall());
     }
 }

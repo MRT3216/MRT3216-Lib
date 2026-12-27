@@ -5,6 +5,7 @@ package org.mrt3216.lib.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
@@ -13,16 +14,18 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.simulation.AlertSim;
+import org.wpilib.util.Alert;
 
 /**
  * From the loop times to the dashboard: what the monitor counts in each one-second window, and when
- * that turns the alert on and off again.
+ * that turns an alert on and off again.
  */
 class SystemLoadMonitorAlertsTest {
     private static final long MS = 1_000_000L;
 
-    /** No hold time, so every window shows its own verdict: half of the loops late. */
-    private static final SystemLoadRules.Config AT_ONCE = new SystemLoadRules.Config(0.5, 0.0);
+    /** No hold time, so every window shows its own verdict: half of the loops late, or 100 ms. */
+    private static final SystemLoadRules.Config AT_ONCE =
+            new SystemLoadRules.Config(0.5, 0.0, 100.0, 0.5);
 
     private SystemLoadMonitor monitor;
     private long now = 5 * MS;
@@ -52,9 +55,9 @@ class SystemLoadMonitorAlertsTest {
                 .collect(Collectors.toList());
     }
 
-    /** The alert is shared by every monitor in the JVM. */
+    /** The alerts are shared by every monitor in the JVM. */
     @AfterEach
-    void turnTheAlertOff() {
+    void turnTheAlertsOff() {
         start(AT_ONCE);
         calmWindow();
         assertEquals(List.of(), alertsOn());
@@ -102,5 +105,34 @@ class SystemLoadMonitorAlertsTest {
         assertFalse(monitor.lastStatus.overruns(), "disabled at the end");
         loops(1, 1000, true);
         assertFalse(monitor.lastStatus.overruns(), "its one loop began disabled");
+    }
+
+    @Test
+    void aStallIsAHighAlertForItsOwnWindowOnly() {
+        start(AT_ONCE);
+        loops(1, 100, true);
+        assertNull(monitor.lastStatus, "judged once a second");
+        loops(45, 20, true);
+        assertEquals(List.of("Robot/LoopStall"), alertsOn());
+        assertEquals(
+                Alert.Level.HIGH,
+                Arrays.stream(AlertSim.getActive())
+                        .filter(alert -> alert.id.equals("Robot/LoopStall"))
+                        .findFirst()
+                        .orElseThrow()
+                        .level);
+        calmWindow();
+        assertEquals(List.of(), alertsOn());
+    }
+
+    /** One 200 ms stall a second is 1 late loop in 41: far under the share that counts as many. */
+    @Test
+    void aStallEverySecondStaysReportedThoughFewLoopsAreLate() {
+        start(SystemLoadRules.Config.defaults());
+        for (int second = 0; second < 10; second++) {
+            loops(1, 200, true);
+            loops(40, 20, true);
+            assertEquals(List.of("Robot/LoopStall"), alertsOn());
+        }
     }
 }
