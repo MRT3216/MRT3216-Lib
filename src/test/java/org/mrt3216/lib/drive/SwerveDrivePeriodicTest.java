@@ -306,7 +306,6 @@ class SwerveDrivePeriodicTest {
         SimHooks.pauseTiming();
         try (FakeMathClock mathClock = new FakeMathClock()) {
             LateFrameGyroIO lateGyro = new LateFrameGyroIO();
-            lateGyro.diagnosticsConnected = true;
             lateGyro.yawRateRadPerSec = -3.0;
             SwerveDrive lateDrive =
                     new SwerveDrive(
@@ -603,7 +602,6 @@ class SwerveDrivePeriodicTest {
         private final Queue<Double> timestamps = new ArrayDeque<>();
         private final Queue<Double> yaws = new ArrayDeque<>();
         boolean allOk = true;
-        boolean diagnosticsConnected = false;
         double yawDegrees = 0.0;
         double yawRateRadPerSec = 0.0;
 
@@ -613,7 +611,6 @@ class SwerveDrivePeriodicTest {
             yaws.add(yawDegrees);
             filter.update(inputs, allOk, true, allOk, timestamps, yaws, new ArrayDeque<>(), 0.0);
             inputs.yawVelocityRadPerSec = yawRateRadPerSec;
-            inputs.diagnosticsConnected = diagnosticsConnected;
         }
     }
 

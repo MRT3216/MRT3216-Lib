@@ -10,7 +10,6 @@ import static org.wpilib.units.Units.Volts;
 import java.util.Arrays;
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
-import org.mrt3216.lib.util.CollisionDetector;
 import org.mrt3216.lib.util.EnergyTracker;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.LoggedTracer;
@@ -53,8 +52,6 @@ public class SwerveDrive extends SubsystemBase
     private final CanBusIOInputsAutoLogged canBusInputs = new CanBusIOInputsAutoLogged();
     /** One yaw-rate sample per loop, for vision's fast-turn window. */
     private final RateHistory yawRateHistory = new RateHistory(1.0);
-    /** Log-only: counts hits from the gyro's acceleration. Nothing reads it for control. */
-    private final CollisionDetector collisionDetector = new CollisionDetector();
     private final Module[] modules = new Module[4]; // FL, FR, BL, BR
     private final SysIdRoutine sysId;
     /** Clear floor a drive SysId test may use when the caller does not say, meters. */
@@ -100,11 +97,6 @@ public class SwerveDrive extends SubsystemBase
                     "Gyro yaw turns the opposite way to the wheels. Check the gyro mount and"
                             + " its configuration.",
                     Alert.Level.HIGH);
-    private static final Alert imuMountAlert =
-            new Alert(
-                    "Drive/GyroMountSuspect",
-                    "Gyro mount looks wrong (tilted, flipped or turned). Check Drive/ImuMount/.",
-                    Alert.Level.MEDIUM);
     private static final Alert odometryHeldAlert =
             new Alert(
                     "Drive/OdometryHeld",
@@ -212,32 +204,6 @@ public class SwerveDrive extends SubsystemBase
         }
     }
 
-    /** Log-only collision detection (#63): no control reads it yet. */
-    private void logCollisions() {
-        double now = Timer.getTimestamp();
-        boolean hit = false;
-        if (gyroInputs.connected && gyroInputs.collisionSignalsValid) {
-            hit =
-                    collisionDetector.update(
-                            now,
-                            gyroInputs.accelXG,
-                            gyroInputs.accelYG,
-                            gyroInputs.accelZG,
-                            gyroInputs.gravityXG,
-                            gyroInputs.gravityYG,
-                            gyroInputs.gravityZG);
-        } else {
-            // Break the jerk chain: the first good reading after an outage must not be
-            // differenced against one from before it.
-            collisionDetector.reportInvalid();
-        }
-        Logger.recordOutput("Drive/Collision/Hit", hit);
-        Logger.recordOutput("Drive/Collision/Count", collisionDetector.hitCount());
-        Logger.recordOutput("Drive/Collision/BumpedRecently", collisionDetector.bumpedRecently(now));
-        Logger.recordOutput("Drive/Collision/JerkGPerSec", collisionDetector.lastJerkGPerSec());
-        Logger.recordOutput("Drive/Collision/LastImpactG", collisionDetector.lastImpactVectorG());
-    }
-
     /** For tests. */
     ImuMountCheck imuMountCheck() {
         return imuMountCheck;
@@ -252,32 +218,14 @@ public class SwerveDrive extends SubsystemBase
         if (measured.isEmpty()
                 || !gyroInputs.connected
                 || !gyroInputs.yawVelocityValid
-                || !gyroInputs.diagnosticsConnected
                 || Double.isNaN(dt)) {
-            // Old or default wheel speeds, yaw rate, pitch, roll and acceleration are no evidence.
-            imuMountCheck.skipLoop();
+            // Old or default wheel speeds and yaw rate are no evidence.
             return;
         }
-        ChassisVelocities wheels = measured.get();
-        imuMountCheck.update(
-                dt,
-                wheels.vx,
-                wheels.vy,
-                wheels.omega,
-                gyroInputs.yawVelocityRadPerSec,
-                gyroInputs.pitchPosition.getRadians(),
-                gyroInputs.rollPosition.getRadians(),
-                gyroInputs.accelXMetersPerSecSq,
-                gyroInputs.accelYMetersPerSecSq);
+        imuMountCheck.update(dt, measured.get().omega, gyroInputs.yawVelocityRadPerSec);
         boolean yawReversed = imuMountCheck.yawSense() == ImuMountCheck.Verdict.WRONG;
-        boolean mountSuspect =
-                imuMountCheck.levelAtRest() == ImuMountCheck.Verdict.WRONG
-                        || imuMountCheck.accelDirection() == ImuMountCheck.Verdict.WRONG;
         imuYawReversedAlert.set(yawReversed && RobotBase.isReal());
-        imuMountAlert.set(mountSuspect && RobotBase.isReal());
         Logger.recordOutput("Drive/ImuMount/YawSense", imuMountCheck.yawSense());
-        Logger.recordOutput("Drive/ImuMount/LevelAtRest", imuMountCheck.levelAtRest());
-        Logger.recordOutput("Drive/ImuMount/AccelDirection", imuMountCheck.accelDirection());
     }
 
     @Override
@@ -384,7 +332,6 @@ public class SwerveDrive extends SubsystemBase
 
         // From logged inputs and the robot clock, so replay builds the same history.
         yawRateHistory.add(Timer.getTimestamp(), yawRateRadPerSec());
-        logCollisions();
         LoggedTracer.record("Drive");
     }
 

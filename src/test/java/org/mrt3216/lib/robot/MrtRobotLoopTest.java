@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -449,30 +448,21 @@ class MrtRobotLoopTest {
     /** This part runs on the real clock and judges once a second. */
     private static void systemLoad() throws InterruptedException {
         TestRobot robot = TestRobot.start();
-        String longest = "RealOutputs/SystemLoad/LongestLoopMS";
-        robot.loop();
-        Thread.sleep(150);
-        loopUntil(robot, () -> robot.log.has(longest));
-        assertTrue(robot.log.number(longest) >= 150.0);
-        assertFalse(LogCapture.alertOn("Robot/LoopStall"), "nobody drives a disabled robot");
-        if (Files.exists(Path.of("/proc/stat")) && Files.exists(Path.of("/proc/meminfo"))) {
-            double cpu = robot.log.number("RealOutputs/SystemLoad/CpuPercent");
-            assertTrue(cpu >= 0.0 && cpu <= 100.0, "CPU " + cpu + " %");
-            assertTrue(robot.log.number("RealOutputs/SystemLoad/AvailableMemoryMB") > 0.0);
-        }
+        String share = "RealOutputs/SystemLoad/OverrunShare";
+        loopUntil(robot, () -> robot.log.has(share) && robot.log.number(share) >= 0.2);
+        assertFalse(LogCapture.alertOn("Robot/LoopOverruns"), "nobody drives a disabled robot");
 
         mode(RobotMode.TELEOPERATED, true);
-        robot.loop();
-        Thread.sleep(150);
-        loopUntil(robot, () -> LogCapture.alertOn("Robot/LoopStall"));
+        loopUntil(robot, () -> LogCapture.alertOn("Robot/LoopOverruns"));
     }
 
+    /** Every loop is a late one: over 30 ms. */
     private static void loopUntil(TestRobot robot, BooleanSupplier done) throws InterruptedException {
         long deadline = System.nanoTime() + 60_000_000_000L;
         while (!done.getAsBoolean()) {
             assertTrue(System.nanoTime() < deadline, "the load was not judged");
             robot.loop();
-            Thread.sleep(5);
+            Thread.sleep(35);
         }
     }
 }

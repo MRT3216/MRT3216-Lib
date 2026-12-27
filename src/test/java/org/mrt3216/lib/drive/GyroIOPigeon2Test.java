@@ -262,15 +262,7 @@ class GyroIOPigeon2Test {
     private static BaseStatusSignal[] signalsOf(Pigeon2 pigeon) {
         return new BaseStatusSignal[] {
             pigeon.getYaw(false),
-            pigeon.getAngularVelocityZWorld(false),
-            pigeon.getPitch(false),
-            pigeon.getRoll(false),
-            pigeon.getAccelerationX(false),
-            pigeon.getAccelerationY(false),
-            pigeon.getAccelerationZ(false),
-            pigeon.getGravityVectorX(false),
-            pigeon.getGravityVectorY(false),
-            pigeon.getGravityVectorZ(false)
+            pigeon.getAngularVelocityZWorld(false)
         };
     }
 

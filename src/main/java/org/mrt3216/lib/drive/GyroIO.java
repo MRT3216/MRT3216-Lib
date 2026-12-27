@@ -28,14 +28,6 @@ public interface GyroIO {
          * true so logs from before this field replay as they were recorded.
          */
         public boolean yawVelocityValid = true;
-        /** True when the pitch, roll and acceleration readings below are fresh and valid. */
-        public boolean diagnosticsConnected = false;
-        /** Pitch (nose up positive) and roll, sampled at a low rate, for the mount check. */
-        public Rotation2d pitchPosition = Rotation2d.ZERO;
-        public Rotation2d rollPosition = Rotation2d.ZERO;
-        /** Robot-frame acceleration (X forward, Y left), m/s^2, sampled at a low rate. */
-        public double accelXMetersPerSecSq = 0.0;
-        public double accelYMetersPerSecSq = 0.0;
         /** Yaw samples for odometry: empty when the yaw is stale, even if still {@link #connected}. */
         public double[] odometryYawTimestamps = new double[] {};
         public Rotation2d[] odometryYawPositions = new Rotation2d[] {};
@@ -45,16 +37,6 @@ public interface GyroIO {
          * in logs from before this field, and from a gyro that cannot tell: then all of them count.
          */
         public boolean[] odometryYawIsNew = new boolean[] {};
-        /** True when the collision readings below are fresh and valid. */
-        public boolean collisionSignalsValid = false;
-        /** Acceleration in g, robot frame (X forward, Y left, Z up), gravity included. */
-        public double accelXG = 0.0;
-        public double accelYG = 0.0;
-        public double accelZG = 0.0;
-        /** Gravity direction in g, robot frame, from the gyro's attitude. */
-        public double gravityXG = 0.0;
-        public double gravityYG = 0.0;
-        public double gravityZG = 1.0;
     }
 
     /** Updates the set of loggable inputs. */
