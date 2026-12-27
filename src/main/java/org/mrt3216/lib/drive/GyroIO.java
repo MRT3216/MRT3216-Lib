@@ -28,11 +28,14 @@ public interface GyroIO {
          * true so logs from before this field replay as they were recorded.
          */
         public boolean yawVelocityValid = true;
-        /** True when the pitch and roll below are fresh and valid. */
+        /** True when the pitch, roll and acceleration readings below are fresh and valid. */
         public boolean diagnosticsConnected = false;
-        /** Pitch (nose up positive) and roll, for the mount check. */
+        /** Pitch (nose up positive) and roll, sampled at a low rate, for the mount check. */
         public Rotation2d pitchPosition = Rotation2d.ZERO;
         public Rotation2d rollPosition = Rotation2d.ZERO;
+        /** Robot-frame acceleration (X forward, Y left), m/s^2, sampled at a low rate. */
+        public double accelXMetersPerSecSq = 0.0;
+        public double accelYMetersPerSecSq = 0.0;
         /** Yaw samples for odometry: empty when the yaw is stale, even if still {@link #connected}. */
         public double[] odometryYawTimestamps = new double[] {};
         public Rotation2d[] odometryYawPositions = new Rotation2d[] {};

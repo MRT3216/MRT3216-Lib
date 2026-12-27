@@ -100,7 +100,7 @@ public class SwerveDrive extends SubsystemBase
     private static final Alert imuMountAlert =
             new Alert(
                     "Drive/GyroMountSuspect",
-                    "Gyro mount looks wrong (tilted or flipped). Check Drive/ImuMount/.",
+                    "Gyro mount looks wrong (tilted, flipped or turned). Check Drive/ImuMount/.",
                     Alert.Level.MEDIUM);
     private static final Alert odometryHeldAlert =
             new Alert(
@@ -223,29 +223,32 @@ public class SwerveDrive extends SubsystemBase
         if (measured.isEmpty()
                 || !gyroInputs.connected
                 || !gyroInputs.yawVelocityValid
+                || !gyroInputs.diagnosticsConnected
                 || Double.isNaN(dt)) {
-            // Old or default wheel speeds and yaw rate are no evidence.
-            imuMountCheck.skipLevel();
+            // Old or default wheel speeds, yaw rate, pitch, roll and acceleration are no evidence.
+            imuMountCheck.skipLoop();
             return;
         }
         ChassisVelocities wheels = measured.get();
-        imuMountCheck.update(dt, wheels.omega, gyroInputs.yawVelocityRadPerSec);
-        if (gyroInputs.diagnosticsConnected) {
-            imuMountCheck.updateLevel(
-                    dt,
-                    Math.hypot(wheels.vx, wheels.vy),
-                    gyroInputs.yawVelocityRadPerSec,
-                    gyroInputs.pitchPosition.getRadians(),
-                    gyroInputs.rollPosition.getRadians());
-        } else {
-            imuMountCheck.skipLevel(); // late pitch or roll: only the yaw check goes on
-        }
+        imuMountCheck.update(
+                dt,
+                wheels.vx,
+                wheels.vy,
+                wheels.omega,
+                gyroInputs.yawVelocityRadPerSec,
+                gyroInputs.pitchPosition.getRadians(),
+                gyroInputs.rollPosition.getRadians(),
+                gyroInputs.accelXMetersPerSecSq,
+                gyroInputs.accelYMetersPerSecSq);
         boolean yawReversed = imuMountCheck.yawSense() == ImuMountCheck.Verdict.WRONG;
-        boolean tilted = imuMountCheck.levelAtRest() == ImuMountCheck.Verdict.WRONG;
+        boolean mountSuspect =
+                imuMountCheck.levelAtRest() == ImuMountCheck.Verdict.WRONG
+                        || imuMountCheck.accelDirection() == ImuMountCheck.Verdict.WRONG;
         imuYawReversedAlert.set(yawReversed && RobotBase.isReal());
-        imuMountAlert.set(tilted && RobotBase.isReal());
+        imuMountAlert.set(mountSuspect && RobotBase.isReal());
         Logger.recordOutput("Drive/ImuMount/YawSense", imuMountCheck.yawSense());
         Logger.recordOutput("Drive/ImuMount/LevelAtRest", imuMountCheck.levelAtRest());
+        Logger.recordOutput("Drive/ImuMount/AccelDirection", imuMountCheck.accelDirection());
     }
 
     @Override

@@ -74,6 +74,7 @@ class DeadWheelSpeedTest {
         @Override
         public void updateInputs(GyroIOInputs inputs) {
             inputs.connected = connected;
+            inputs.diagnosticsConnected = connected;
             inputs.yawVelocityValid = connected;
             inputs.yawVelocityRadPerSec = yawRate;
             inputs.odometryYawTimestamps = new double[2];

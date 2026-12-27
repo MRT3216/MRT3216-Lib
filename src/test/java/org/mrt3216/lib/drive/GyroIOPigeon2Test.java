@@ -264,7 +264,11 @@ class GyroIOPigeon2Test {
             pigeon.getYaw(false),
             pigeon.getAngularVelocityZWorld(false),
             pigeon.getPitch(false),
-            pigeon.getRoll(false)
+            pigeon.getRoll(false),
+            pigeon.getAccelerationX(false),
+            pigeon.getAccelerationY(false),
+            pigeon.getGravityVectorX(false),
+            pigeon.getGravityVectorY(false)
         };
     }
 

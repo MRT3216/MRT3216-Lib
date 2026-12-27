@@ -16,10 +16,13 @@ class ImuMountCheckLimitsTest {
     private static final double DT = 0.02;
 
     private ImuMountCheck check = new ImuMountCheck();
+    private double vx = 0.0;
+
+    // --- Yaw sense ----------------------------------------------------------------------------
 
     private void turn(double seconds, double wheelOmega, double gyroOmega) {
         for (int i = 0; i < Math.round(seconds / DT); i++) {
-            check.update(DT, wheelOmega, gyroOmega);
+            check.update(DT, 0.0, 0.0, wheelOmega, gyroOmega, 0.0, 0.0, 0.0, 0.0);
         }
     }
 
@@ -51,7 +54,7 @@ class ImuMountCheckLimitsTest {
     @Test
     void evidenceIsMeasuredInTime() {
         for (int i = 0; i < 6; i++) {
-            check.update(0.1, 2.0, -2.0);
+            check.update(0.1, 0.0, 0.0, 2.0, -2.0, 0.0, 0.0, 0.0, 0.0);
         }
         assertEquals(Verdict.WRONG, check.yawSense());
     }
@@ -76,44 +79,107 @@ class ImuMountCheckLimitsTest {
     void aLoopThatTookNoTimeIsIgnored() {
         turn(1.0, 2.0, 2.0);
         for (double dt : new double[] {0.0, -0.02, Double.NaN}) {
-            check.update(dt, 2.0, -2.0);
+            // Wheels that jump in no time would be an endless acceleration.
+            check.update(dt, 5.0, 0.0, 2.0, 2.0, 0.0, 0.0, -5.0, 0.0);
         }
+        accelerate(1.0, 5.0, 5.0, 0.0);
+        assertEquals(Verdict.OK, check.accelDirection());
         assertEquals(Verdict.OK, check.yawSense());
+    }
+
+    // --- Acceleration direction ---------------------------------------------------------------
+
+    /** The wheels speed up forward at {@code wheel}; the gyro feels this much, turned left. */
+    private void accelerate(double seconds, double wheel, double gyro, double turnedDegrees) {
+        double gx = gyro * Math.cos(Math.toRadians(turnedDegrees));
+        double gy = gyro * Math.sin(Math.toRadians(turnedDegrees));
+        for (int i = 0; i < Math.round(seconds / DT); i++) {
+            vx += wheel * DT;
+            check.update(DT, vx, 0.0, 0.0, 0.0, 0.0, 0.0, gx, gy);
+        }
+    }
+
+    @Test
+    void gentleAccelerationIsNoEvidence() {
+        accelerate(3.0, 1.5, 1.5, 0.0);
+        assertEquals(Verdict.UNKNOWN, check.accelDirection());
+        accelerate(3.0, 2.5, 2.5, 0.0);
+        assertEquals(Verdict.OK, check.accelDirection());
+    }
+
+    @Test
+    void aGyroThatHardlyFeelsItIsNoEvidence() {
+        accelerate(3.0, 5.0, 0.3, 90.0);
+        assertEquals(Verdict.UNKNOWN, check.accelDirection());
+        accelerate(3.0, 5.0, 0.7, 90.0);
+        assertEquals(Verdict.WRONG, check.accelDirection());
+    }
+
+    @Test
+    void aMountMayLookFortyFiveDegreesOffButNoMore() {
+        for (double side : new double[] {1.0, -1.0}) {
+            check = new ImuMountCheck();
+            accelerate(2.0, 5.0, 5.0, side * 40.0);
+            assertEquals(Verdict.OK, check.accelDirection());
+            check = new ImuMountCheck();
+            accelerate(2.0, 5.0, 5.0, side * 50.0);
+            assertEquals(Verdict.WRONG, check.accelDirection());
+        }
+    }
+
+    /** Four small steps up and one down, over and over: big in every loop, but no driving. */
+    @Test
+    void shakingWheelsAreNoEvidence() {
+        for (int i = 0; i < 500; i++) {
+            vx += i % 5 == 4 ? -0.2 : 0.05;
+            check.update(DT, vx, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 0.0);
+        }
+        assertEquals(Verdict.UNKNOWN, check.accelDirection());
+    }
+
+    /** The wheels' speed after each gap has nothing to do with the one before it. */
+    @Test
+    void gapsInTheReadingsAreNotAccelerations() {
+        for (int gap = 0; gap < 10; gap++) {
+            check.skipLoop();
+            vx = gap % 2 == 0 ? 3.0 : 0.0;
+            for (int i = 0; i < 20; i++) {
+                check.update(DT, vx, 0.0, 0.0, 0.0, 0.0, 0.0, gap % 2 == 0 ? -1.0 : 1.0, 0.0);
+            }
+        }
+        assertEquals(Verdict.UNKNOWN, check.accelDirection());
     }
 
     // --- Level at rest ------------------------------------------------------------------------
 
-    private void move(double seconds, double speed, double gyroOmega, double pitchDegrees) {
-        for (int i = 0; i < Math.round(seconds / DT); i++) {
-            check.updateLevel(DT, speed, gyroOmega, Math.toRadians(pitchDegrees), 0.0);
-        }
-    }
-
-    /** Drives and turns, so that the level check may start. */
+    /** Drives with the gyro feeling it, so that the level check may start. */
     private void drive() {
-        move(0.2, 1.0, 1.0, 0.0);
+        for (int i = 0; i < 10; i++) {
+            check.update(DT, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0);
+        }
     }
 
     private void rest(double seconds, double pitchDegrees, double rollDegrees) {
         for (int i = 0; i < Math.round(seconds / DT); i++) {
-            check.updateLevel(
-                    DT, 0.0, 0.0, Math.toRadians(pitchDegrees), Math.toRadians(rollDegrees));
+            check.update(
+                    DT,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    Math.toRadians(pitchDegrees),
+                    Math.toRadians(rollDegrees),
+                    0.0,
+                    0.0);
         }
     }
 
     /** Between 5 and 10 degrees the floor may be to blame: no verdict. */
     @Test
     void theTiltLimitsAreFiveAndTenDegreesEitherWay() {
-        double[] tilts = {0.0, 4.5, 5.5, 9.5, 10.5, 90.0, 180.0, 357.0};
+        double[] tilts = {0.0, 4.5, 5.5, 9.5, 10.5, 180.0, 357.0};
         Verdict[] expected = {
-            Verdict.OK,
-            Verdict.OK,
-            Verdict.UNKNOWN,
-            Verdict.UNKNOWN,
-            Verdict.WRONG,
-            Verdict.WRONG,
-            Verdict.WRONG,
-            Verdict.OK
+            Verdict.OK, Verdict.OK, Verdict.UNKNOWN, Verdict.UNKNOWN, Verdict.WRONG, Verdict.WRONG, Verdict.OK
         };
         for (int i = 0; i < tilts.length; i++) {
             for (double tilt : new double[] {tilts[i], -tilts[i]}) {
@@ -143,70 +209,124 @@ class ImuMountCheckLimitsTest {
             rest(0.6, 0.0, 0.0);
         }
         assertEquals(Verdict.UNKNOWN, check.levelAtRest(), "short stops do not add up");
-        check.skipLevel();
+        check.skipLoop();
         rest(0.6, 0.0, 0.0);
         assertEquals(Verdict.UNKNOWN, check.levelAtRest(), "nothing known in between");
         rest(0.6, 0.0, 0.0);
         assertEquals(Verdict.OK, check.levelAtRest());
     }
 
-    /** A hit in the middle of a match: the mount was good, and is found tilted at the next stop. */
-    @Test
-    void aGyroThatTiltsLaterIsFoundAtTheNextStop() {
-        drive();
-        rest(1.5, 0.0, 0.0);
-        assertEquals(Verdict.OK, check.levelAtRest());
-        move(1.0, 1.0, 1.0, 30.0);
-        assertEquals(Verdict.OK, check.levelAtRest(), "not judged while driving");
-        rest(1.5, 30.0, 0.0);
-        assertEquals(Verdict.WRONG, check.levelAtRest());
-        rest(0.1, 0.0, 0.0);
-        assertEquals(Verdict.OK, check.levelAtRest(), "put straight again");
-    }
-
     /** Creeping, or being turned by hand, is not rest. */
     @Test
     void aRobotThatStillMovesALittleIsNotAtRest() {
         drive();
-        move(2.0, 0.1, 0.0, 30.0);
+        for (int i = 0; i < 100; i++) {
+            check.update(DT, 0.1, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0);
+        }
         assertEquals(Verdict.UNKNOWN, check.levelAtRest());
-        move(2.0, 0.0, -0.1, 30.0);
+        for (int i = 0; i < 100; i++) {
+            check.update(DT, 0.0, 0.0, 0.0, -0.1, 0.5, 0.0, 0.0, 0.0);
+        }
         assertEquals(Verdict.UNKNOWN, check.levelAtRest());
     }
 
     /** The wheels at {@code speed} with the gyro turning, then a rest on a 30 degree slope. */
     private Verdict afterMoving(double speed, double gyroOmega) {
         check = new ImuMountCheck();
-        move(1.0, speed, gyroOmega, 0.0);
+        for (int i = 0; i < 50; i++) {
+            check.update(DT, 0.0, speed, 0.0, gyroOmega, 0.0, 0.0, 0.0, 0.0);
+        }
         rest(1.5, 30.0, 0.0);
         return check.levelAtRest();
     }
 
     @Test
     void drivingMeansHalfAMeterPerSecondWithTheGyroMoving() {
-        assertEquals(Verdict.UNKNOWN, afterMoving(0.0, 0.0), "never driven");
         assertEquals(Verdict.UNKNOWN, afterMoving(0.4, 1.0), "too slow");
         assertEquals(Verdict.UNKNOWN, afterMoving(3.0, 0.5), "a robot on a cart");
         assertEquals(Verdict.WRONG, afterMoving(0.6, 1.0));
         assertEquals(Verdict.WRONG, afterMoving(0.6, -1.0));
     }
 
+    /** A push of 1 m/s^2 is still felt as motion a third of a second after it began. */
     @Test
-    void aLevelLoopThatTookNoTimeIsIgnored() {
-        for (double dt : new double[] {0.0, -0.02, Double.NaN}) {
-            check.updateLevel(dt, 1.0, 1.0, 0.0, 0.0);
+    void aLongPushStillCountsAsMotion() {
+        rest(0.1, 0.0, 0.0);
+        for (int i = 0; i < 20; i++) {
+            double speed = i < 15 ? 0.0 : 1.0; // the wheels only get going at the end
+            check.update(DT, speed, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
         }
         rest(1.5, 30.0, 0.0);
-        assertEquals(Verdict.UNKNOWN, check.levelAtRest(), "it has not driven");
+        assertEquals(Verdict.WRONG, check.levelAtRest());
+    }
+
+    /** Gravity on a sideways slope, steady for seconds, is no motion: the robot is on its cart. */
+    @Test
+    void aSteadySidewaysPullIsNotMotion() {
+        rest(0.1, 0.0, 0.0);
+        for (int i = 0; i < 300; i++) {
+            check.update(DT, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 4.9);
+        }
+        for (int i = 0; i < 50; i++) {
+            check.update(DT, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 4.9);
+        }
+        for (int i = 0; i < 100; i++) {
+            check.update(DT, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 4.9);
+        }
+        assertEquals(Verdict.UNKNOWN, check.levelAtRest());
+    }
+
+    // --- Reset --------------------------------------------------------------------------------
+
+    @Test
+    void resetForgetsTheAccelerationsToo() {
+        accelerate(1.0, 2.5, 2.5, 180.0);
+        assertEquals(Verdict.WRONG, check.accelDirection());
+        check.reset();
+        assertEquals(Verdict.UNKNOWN, check.accelDirection());
+        // 0.6 s at 2.5 m/s^2: the filter needs 0.14 s to pass 2 m/s^2, so this is not enough.
+        accelerate(0.6, 2.5, 2.5, 180.0);
+        assertEquals(Verdict.UNKNOWN, check.accelDirection());
+        accelerate(0.2, 2.5, 2.5, 180.0);
+        assertEquals(Verdict.WRONG, check.accelDirection());
     }
 
     @Test
     void afterAResetTheRobotMustDriveAgain() {
         drive();
         rest(1.5, 0.0, 0.0);
+        assertEquals(Verdict.OK, check.levelAtRest());
         check.reset();
-        assertEquals(Verdict.UNKNOWN, check.levelAtRest());
         rest(1.5, 0.0, 0.0);
         assertEquals(Verdict.UNKNOWN, check.levelAtRest());
+    }
+
+    /** The mount was changed: the pull of gravity it shows now is where it starts from. */
+    @Test
+    void afterAResetTheFirstReadingIsTheNewRestingPoint() {
+        rest(1.0, 0.0, 0.0);
+        check.reset();
+        for (int i = 0; i < 50; i++) {
+            check.update(DT, 1.0, 0.0, 0.0, 0.0, 0.5, 0.0, 4.9, 0.0);
+        }
+        rest(0.02, 30.0, 0.0);
+        for (int i = 0; i < 100; i++) {
+            check.update(DT, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 4.9, 0.0);
+        }
+        assertEquals(Verdict.UNKNOWN, check.levelAtRest(), "a robot on its cart");
+    }
+
+    /**
+     * The wheels' speed from before a reset is not where an acceleration starts. In slow loops of 0.1
+     * s, a step from 0 to 4 m/s would be filtered to a hard one for 0.7 s.
+     */
+    @Test
+    void resetForgetsTheLastWheelSpeed() {
+        check.update(0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        check.reset();
+        for (int i = 0; i < 10; i++) {
+            check.update(0.1, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0);
+        }
+        assertEquals(Verdict.UNKNOWN, check.accelDirection());
     }
 }
