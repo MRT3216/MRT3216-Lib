@@ -82,10 +82,10 @@ public class BenchMechanism extends SubsystemBase {
     static final int DISCONNECTED_ALERT_LOOPS = 25;
 
     /**
-     * Loops in a row with a recent position at the goal before it counts as reached: 80 ms, longer than
-     * a position stays recent, so one from before the goal is not enough.
+     * Loops in a row with a recent position at the goal before it counts as reached: from the first to
+     * the last is 80 ms, longer than a position stays recent, so one from before the goal is not enough.
      */
-    static final int ARRIVED_LOOPS = 4;
+    static final int ARRIVED_LOOPS = 5;
 
     private int loopsAtGoal = 0;
     private int silentLoops = 0;

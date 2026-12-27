@@ -207,6 +207,10 @@ public class MechanismIOYams implements MechanismIO {
         boolean recent = talonPosition.map(TalonPosition::isRecent).orElse(true);
         if (reset || !recent) {
             // Whatever it took, it has forgotten. A gap can be a reboot that is not reported yet.
+            // Known limit: a gap that no loop sees, because the robot loop itself stalls for all of a
+            // reboot, passes if the motor comes back reading home and reports the reboot late. The goal
+            // then goes out until the report. It takes all of that at once within half a second of
+            // setHome, with the mechanism still at home, so more checks are not worth it.
             confirmedResetRotations = Double.NaN;
         }
         inputs.resetOccurred = reset;

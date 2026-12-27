@@ -74,7 +74,8 @@ public class MotorInputs {
     public double confirmedResetRotations = Double.NaN;
     /**
      * Whether {@link #positionRotations} is recent enough to say that the mechanism has arrived. True
-     * unless the IO says otherwise (one that cannot tell, a log from before this field).
+     * unless the IO says otherwise (one that cannot tell, a log from before this field). Known limit: such
+     * an old log can replay a move as finished that was still waiting for a new position.
      */
     public boolean positionRecent = true;
     /**

@@ -242,7 +242,7 @@ class BenchMechanismTest {
                 BenchMechanism mechanism = simMechanism(io);
                 Command command = mechanism.goToCommand(c[0]);
                 command.initialize();
-                for (int i = 0; i < 5; i++) {
+                for (int i = 0; i < 6; i++) { // the first one sets the goal
                     loop(mechanism, command);
                 }
                 String what = "goal " + c[0] + ", at " + io.reads;
@@ -433,7 +433,7 @@ class BenchMechanismTest {
         BenchMechanism mechanism = simMechanism();
         Command command = mechanism.goToCommand(0.0);
         command.initialize();
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) { // the first one sets the goal
             loop(mechanism, command);
         }
         assertTrue(mechanism.atSetpoint(), "already at zero");
@@ -1295,12 +1295,12 @@ class BenchMechanismTest {
             goTo.initialize();
             goTo.execute();
             assertFalse(goTo.isFinished(), "in the loop of the goal");
-            boolean[] recent = {false, false, true, true, true, false, true, true, true, true};
-            for (int i = 0; i < recent.length; i++) { // three in a row are not enough
+            boolean[] recent = {false, true, true, true, true, false, true, true, true, true, true};
+            for (int i = 0; i < recent.length; i++) { // four in a row are not enough
                 io.recent = recent[i];
                 loop(mechanism, goTo);
-                assertEquals(i == 9, goTo.isFinished(), "loop " + i);
-                assertEquals(i == 9, mechanism.atSetpoint(), "loop " + i);
+                assertEquals(i == 10, goTo.isFinished(), "loop " + i);
+                assertEquals(i == 10, mechanism.atSetpoint(), "loop " + i);
             }
             goTo.end(false);
         }
@@ -1317,13 +1317,13 @@ class BenchMechanismTest {
         goTo.initialize();
         goTo.execute();
         for (int i = 0; i < 20; i++) {
-            io.recent = i < 3; // 0.06 s
+            io.recent = i < 4; // read 0, 20, 40 and 59 ms after it came
             loop(mechanism, goTo);
             assertFalse(goTo.isFinished(), "loop " + i);
         }
     }
 
-    /** It swings through its goal: there for three loops, and gone again. */
+    /** It swings through its goal: there for four loops, and gone again. */
     @Test
     void aMechanismThatSwingsThroughItsGoalHasNotArrived() {
         SpyIO io = new SpyIO();
@@ -1331,7 +1331,7 @@ class BenchMechanismTest {
         Command goTo = mechanism.goToCommand(2.0);
         goTo.initialize();
         goTo.execute();
-        for (double reads : new double[] {1.0, 2.0, 2.0, 2.0, 3.0, 2.0, 2.0, 2.0}) {
+        for (double reads : new double[] {1.0, 2.0, 2.0, 2.0, 2.0, 3.0, 2.0, 2.0, 2.0, 2.0}) {
             io.reads = reads;
             loop(mechanism, goTo);
             assertFalse(goTo.isFinished());
@@ -1350,9 +1350,9 @@ class BenchMechanismTest {
         Command next = mechanism.goToCommand(2.0 + TOLERANCE / 2);
         next.initialize();
         next.execute();
-        for (int i = 1; i <= 4; i++) {
+        for (int i = 1; i <= 5; i++) {
             loop(mechanism, next);
-            assertEquals(i == 4, next.isFinished(), "loop " + i);
+            assertEquals(i == 5, next.isFinished(), "loop " + i);
         }
     }
 
@@ -1378,9 +1378,9 @@ class BenchMechanismTest {
         assertEquals(stopsBefore, io.stops, "and never told to stop");
 
         io.recent = true;
-        for (int i = 1; i <= 4; i++) {
+        for (int i = 1; i <= 5; i++) {
             mechanism.periodic();
-            assertEquals(i == 4, mechanism.atSetpoint(), "back, loop " + i);
+            assertEquals(i == 5, mechanism.atSetpoint(), "back, loop " + i);
         }
     }
 
@@ -1509,9 +1509,9 @@ class BenchMechanismTest {
             assertFalse(goTo.isFinished(), "loop " + i);
         }
         io.recent = true;
-        for (int i = 1; i <= 4; i++) {
+        for (int i = 1; i <= 5; i++) {
             loop(mechanism, goTo);
-            assertEquals(i == 4, goTo.isFinished(), "recent, loop " + i);
+            assertEquals(i == 5, goTo.isFinished(), "recent, loop " + i);
         }
     }
 

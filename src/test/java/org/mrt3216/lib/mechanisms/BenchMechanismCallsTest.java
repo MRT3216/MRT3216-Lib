@@ -165,7 +165,7 @@ class BenchMechanismCallsTest {
         io.position = rotations;
         Command goTo = mechanism.goToCommand(rotations);
         CommandScheduler.getInstance().schedule(goTo);
-        loops(5);
+        loops(6); // the first one sets the goal
         assertFalse(CommandScheduler.getInstance().isScheduled(goTo));
         assertTrue(mechanism.atSetpoint());
     }
@@ -205,7 +205,7 @@ class BenchMechanismCallsTest {
         assertFalse(mechanism.atSetpoint(), "a rotation away");
         assertTrue(CommandScheduler.getInstance().isScheduled(goTo));
         io.position = 2.0;
-        loops(3);
+        loops(4);
         assertTrue(CommandScheduler.getInstance().isScheduled(goTo));
         loops(1);
         assertFalse(CommandScheduler.getInstance().isScheduled(goTo));
@@ -223,7 +223,7 @@ class BenchMechanismCallsTest {
             assertTrue(CommandScheduler.getInstance().isScheduled(next), "loop " + loop);
         }
         io.position = 1.0;
-        loops(3);
+        loops(4);
         assertTrue(CommandScheduler.getInstance().isScheduled(next));
         loops(1);
         assertFalse(CommandScheduler.getInstance().isScheduled(next));

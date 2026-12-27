@@ -349,7 +349,8 @@ class MechanismIOYamsMotorTest {
                     }
                 };
         MotorInputs inputs = new MotorInputs();
-        double[] atTheReport = {99.0};
+        inputs.positionRotations = 77.0;
+        double[] atTheReport = {77.0};
         MechanismIOYams io =
                 new MechanismIOYams(
                         new CountingMechanism(motor),
@@ -360,7 +361,8 @@ class MechanismIOYamsMotorTest {
                         },
                         rotations -> true);
         io.updateInputs(inputs);
-        assertTrue(atTheReport[0] < 50.0, "only YAMS's position was in: " + atTheReport[0]);
+        assertEquals(inputs.positionRotations, atTheReport[0], "the TalonFX's was not in yet");
+        assertTrue(atTheReport[0] < 50.0, "not from the TalonFX: " + atTheReport[0]);
     }
 
     /** Robot code may ask the TalonFX for its position too, at any moment. */
