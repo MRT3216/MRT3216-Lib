@@ -80,7 +80,7 @@ apply from: 'lib/mrtlib-portable.gradle'
 ```
 
 This adds the Java 17 sources in `src/portable/java`. They include `LowBatteryMonitor`,
-`CollisionDetector`, `ImuMountCheck`, `RateHistory`, `SystemLoadRules`,
+`ImuMountCheck`, `RateHistory`, `SystemLoadRules`,
 `MatchSummaryWriter`, and `VisionParams`. The robot uses its own WPILib and vendordeps.
 Use this script on its own for WPILib 2026. The full 2027 integration already includes
 these sources. Lib's standalone build also compiles them with `--release 17` and an
