@@ -33,6 +33,11 @@ public interface ModuleIO {
 
         public boolean turnConnected = false;
         public boolean turnEncoderConnected = false;
+        /**
+         * Whether the turn motor and the turn encoder were both heard a moment ago. False long before the
+         * two debounced flags above. True from an IO that cannot tell, or a log from before this field.
+         */
+        public boolean turnFeedbackFresh = true;
         public Rotation2d turnAbsolutePosition = Rotation2d.ZERO;
         public Rotation2d turnPosition = Rotation2d.ZERO;
         public double turnVelocityRadPerSec = 0.0;

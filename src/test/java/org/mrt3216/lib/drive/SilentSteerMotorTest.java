@@ -44,7 +44,7 @@ class SilentSteerMotorTest {
     /** How fast the steering turns, module rotations per second. */
     private static final double TURNING = 2.0;
     /** How soon after the last message the stop must hold, seconds. */
-    private static final double STOP_LIMIT_SECS = 0.2;
+    private static final double STOP_LIMIT_SECS = 0.15;
     private static final double CALL_TIMEOUT_SECS = 2.0;
     private static final double RETRY_LIMIT_SECS = 10.0;
     // A simulated device keeps its message rates for the next test in the JVM, and this test stops the
@@ -180,10 +180,13 @@ class SilentSteerMotorTest {
             while (now() < silentSince + STOP_LIMIT_SECS) {
                 loop(1.0, 0.0);
             }
+            int loops = 0;
             while (now() < silentSince + 1.0) {
-                loop(1.0, 0.0);
+                assertEquals(0.0, loop(1.0, 0.0), "the returned speed must say that the wheel rolls");
                 assertTrue(rolls(), now() - silentSince + " s after the last message");
+                loops++;
             }
+            assertTrue(loops > 10, "test setup: " + loops + " loops");
             setEncoderRate(100.0);
         }
         waitUntilDriven();
@@ -201,18 +204,48 @@ class SilentSteerMotorTest {
         }
     }
 
-    /** If the loop stands still after it read them, the readings are old. One loop later they are not. */
+    /** The check is made when the module is read, so a stall after it changes nothing in that loop. */
     @Test
-    void aStallInTheMiddleOfALoopCostsThatLoopOnly() throws Exception {
+    void aStallInTheMiddleOfALoopLetsNoHealthyWheelGo() throws Exception {
         waitUntilDriven();
         for (int i = 0; i < 5; i++) {
             module.periodic();
             Thread.sleep(175);
             module.runSetpoint(new SwerveModuleVelocity(1.0, Rotation2d.ZERO));
-            assertTrue(rolls());
+            assertFalse(rolls());
             loop(1.0, 0.0);
             assertFalse(rolls());
         }
+    }
+
+    /** Characterization drives by voltage. It must let the wheel go just as soon. */
+    @Test
+    void characterizationLetsAWheelGoWhenItsCancoderGoesSilent() throws Exception {
+        waitUntilDriven();
+        characterize();
+        assertFalse(rolls());
+        setEncoderRate(0.0);
+        double silentSince = lastMessageTime(encoder.getAbsolutePosition(false));
+        while (now() < silentSince + STOP_LIMIT_SECS) {
+            characterize();
+        }
+        int loops = 0;
+        while (now() < silentSince + 1.0) {
+            characterize();
+            assertTrue(rolls(), now() - silentSince + " s after the last message");
+            loops++;
+        }
+        assertTrue(loops > 10, "test setup: " + loops + " loops");
+        setEncoderRate(100.0);
+        waitUntilDriven();
+    }
+
+    private void characterize() throws InterruptedException {
+        Unmanaged.feedEnable(1000);
+        moveSteering(0.0);
+        Thread.sleep(20);
+        module.periodic();
+        module.runCharacterization(1.0);
     }
 
     private void waitUntilDriven() throws InterruptedException {

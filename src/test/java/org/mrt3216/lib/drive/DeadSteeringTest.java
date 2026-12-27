@@ -26,6 +26,7 @@ class DeadSteeringTest {
     private static final class FakeModuleIO implements ModuleIO {
         boolean turnConnected = true;
         boolean encoderConnected = true;
+        boolean feedbackFresh = true;
         String drive = "";
         double driveOutput = Double.NaN;
         double turnRotations = Double.NaN;
@@ -36,6 +37,7 @@ class DeadSteeringTest {
             inputs.driveConnected = true;
             inputs.turnConnected = turnConnected;
             inputs.turnEncoderConnected = encoderConnected;
+            inputs.turnFeedbackFresh = feedbackFresh;
             inputs.turnPosition = turnPosition;
         }
 
@@ -126,18 +128,22 @@ class DeadSteeringTest {
     }
 
     @Test
-    void withoutItsEncoderTheWheelIsNotDrivenEither() {
-        io.encoderConnected = false;
-        assertEquals(0.0, run().velocity);
-        assertEquals("coast", io.drive);
+    void withoutItsEncoderOrFreshFeedbackTheWheelIsNotDrivenEither() {
+        for (boolean silentForLong : new boolean[] {true, false}) {
+            io.encoderConnected = !silentForLong;
+            io.feedbackFresh = silentForLong;
+            assertEquals(0.0, run().velocity, "the logged setpoint must say the wheel is not driven");
+            assertEquals("coast", io.drive);
 
-        io.drive = "";
-        module.runCharacterization(6.0);
-        assertEquals("coast", io.drive);
+            io.drive = "";
+            module.runCharacterization(6.0);
+            assertEquals("coast", io.drive);
 
-        io.encoderConnected = true;
-        assertEquals(2.0, run().velocity, 1e-9);
-        assertEquals("velocity", io.drive);
+            io.encoderConnected = true;
+            io.feedbackFresh = true;
+            assertEquals(2.0, run().velocity, 1e-9);
+            assertEquals("velocity", io.drive);
+        }
     }
 
     @Test

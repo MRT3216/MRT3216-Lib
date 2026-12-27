@@ -339,6 +339,11 @@ public class ModuleIOTalonFX implements ModuleIO {
         // Turn inputs
         inputs.turnConnected = turnConnectedDebounce.calculate(turnStatus.isOK());
         inputs.turnEncoderConnected = turnEncoderConnectedDebounce.calculate(turnEncoderStatus.isOK());
+        // Known limits: a wheel is driven for the first 0.1 s of silence, and a robot loop that stands
+        // still after this check drives once by the old readings. A late loop reads again first.
+        inputs.turnFeedbackFresh =
+                PhoenixOdometryThread.isArriving(turnVelocity, MAX_STEER_AGE_SECS)
+                        && PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_STEER_AGE_SECS);
         inputs.turnAbsolutePosition = Rotation2d.fromRotations(turnAbsolutePosition.getValueAsDouble());
         inputs.turnPosition = Rotation2d.fromRotations(turnPosition.getValueAsDouble());
         inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());
@@ -450,17 +455,6 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
-        // Without news from the steer motor its last speed stays frozen, and would keep driving a stopped
-        // wheel. Without its CANcoder the wheel can point anywhere. So the wheel rolls freely, long before
-        // the debounced "disconnected". Known limits: it is still driven for the first 0.1 s, and
-        // setDriveOpenLoop (characterization only) waits for "disconnected". A late robot loop costs
-        // nothing: these are read again at the start of each loop. If a loop stands still for over 0.1 s
-        // after that, the wheel rolls for that one loop.
-        if (!PhoenixOdometryThread.isArriving(turnVelocity, MAX_STEER_AGE_SECS)
-                || !PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_STEER_AGE_SECS)) {
-            coastDrive();
-            return;
-        }
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
         double velocityRotPerSec =
                 coupledDriveSetpoint(
