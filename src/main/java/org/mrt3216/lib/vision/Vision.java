@@ -53,11 +53,12 @@ import org.wpilib.util.Alert;
  * HeadingCheck}), logged under {@code Vision/HeadingCheck}, and raises an alert when they disagree
  * by more than {@link #HEADING_MISMATCH_LIMIT_DEG}: vision does not correct heading, so a robot that
  * booted facing the wrong way is otherwise only noticed when field-relative driving goes wrong. The
- * one exception is {@link #correctHeadingAfterRestart}.
+ * exceptions are {@link #correctHeadingAfterRestart} and {@link #correctHeadingBeforeMatch}.
  *
  * <p>It compares each PhotonVision camera's own tag map with the robot's as far as multi-tag frames
  * show it ({@link TagMapCheck}, logged under {@code Vision/Camera<i>/TagMapCheck}) and raises an
- * alert when they differ. The alert changes nothing about fusion.
+ * alert when they differ. The alert changes nothing about fusion, but a camera that recently saw a tag
+ * its own map has elsewhere never turns the heading.
  *
  * <p>A PhotonVision camera that still reports connected but has sent no frame for {@link
  * #FRAME_TIMEOUT_SECS} raises a "stalled" alert (a frozen pipeline or a USB camera that dropped
@@ -511,7 +512,7 @@ public class Vision extends SubsystemBase {
                         heading -> {
                             double visionYaw = pose.getRotation().getZ();
                             headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
-                            if (!tagMapChecks[i].isMismatched()) { // its heading is wrong however steady
+                            if (tagMapChecks[i].wrongTags().isEmpty()) { // the alert comes too late for this
                                 restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
                             }
                         });

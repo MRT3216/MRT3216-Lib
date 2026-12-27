@@ -49,7 +49,8 @@ sets the pose to its start, wherever the robot stands. For the drive team:
   check the mounts after a hard hit. If the heading is wrong, press the button.
 - The log does not say who set the heading. `Vision/RestartHeading/CorrectionDeg` shows each time the cameras did.
 
-A camera whose wrong-tag-map alert is on never turns the heading. Its positions are still used.
+A camera whose own tag map differs from the robot's never turns the heading: one such tag among its last 50 is enough,
+also before the wrong-tag-map alert comes on. Its positions are still used.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

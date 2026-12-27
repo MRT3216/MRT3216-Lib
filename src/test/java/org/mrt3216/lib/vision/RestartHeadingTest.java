@@ -90,16 +90,24 @@ class RestartHeadingTest {
                     restart.update(now, true, field, false);
                     restart.addSample(now, Math.toRadians(error), 0.0);
                 }
-                double turn = Math.toDegrees(restart.correction().orElse(0.0));
-                assertEquals(Math.abs(error) > 2.0 ? error : 0.0, turn, 1e-6);
+                if (Math.abs(error) > 2.0) {
+                    assertEquals(error, Math.toDegrees(restart.correction().orElseThrow()), 1e-6);
+                } else {
+                    assertNone("it is right already");
+                }
                 restart.corrected();
                 assertNone("what was seen before says nothing about the new heading");
+                now += 60.0; // it may wait long before a match
             }
             solves(30, 90.0); // enabled
             assertEquals(State.DONE, restart.state());
             restart.update(now, true, field, false);
             assertNone("nor when it is disabled again");
         }
+        restart = new RestartHeading();
+        restart.alsoBeforeMatch();
+        restart.update(now, true, false, true); // enabled at first contact, away from a field
+        assertEquals(State.DONE, restart.state());
     }
 
     /** Before the Driver Station answers, field and enabled say nothing. */

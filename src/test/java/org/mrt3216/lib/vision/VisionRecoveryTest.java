@@ -552,7 +552,6 @@ class VisionRecoveryTest {
         assertEquals(0, headingTurns);
     }
 
-    /** Asked for in the middle of a match, the robot already enabled: that is no restart. */
     @Test
     void placedAtAnyAngleTheCamerasFindTheHeadingBeforeTheFirstEnable() {
         noStation();
@@ -579,6 +578,7 @@ class VisionRecoveryTest {
         vision.correctHeadingBeforeMatch();
         driverStation(true, false, false);
         ticks(60, 0.0);
+        assertEquals(90.0, drive.getRotation().getDegrees(), 1e-6);
         drive.setPose(START);
         ticks(100, 0.0);
         assertEquals(START.getRotation(), drive.getRotation());
@@ -617,6 +617,40 @@ class VisionRecoveryTest {
         }
     }
 
+    /**
+     * Two slow cameras on one coprocessor share its wrong map, so together they are steady for long
+     * enough before either has the 20 sightings an alert needs, or the 26 after 50 right ones.
+     */
+    @Test
+    void theWrongTagMapCountsBeforeItsAlertIsOn() {
+        for (int choice = 0; choice < 4; choice++) {
+            boolean rightAtFirst = choice % 2 == 1;
+            boolean enabled = choice > 1;
+            if (vision != null) {
+                CommandScheduler.getInstance().unregisterSubsystem(vision);
+            }
+            noStation();
+            cameras.clear();
+            addCameras("slow-map-a" + choice, "slow-map-b" + choice);
+            vision.correctHeadingBeforeMatch();
+            vision.correctHeadingAfterRestart();
+            facing(0.0);
+            if (rightAtFirst) {
+                ticks(60, 0.0);
+            }
+            driverStation(true, enabled, false);
+            cameras.forEach(
+                    camera -> camera.wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(10.0)));
+            for (int i = 0; i < 60; i++) {
+                cameras.get(0).dark = i % 4 != 0;
+                cameras.get(1).dark = i % 4 != 2;
+                ticks(1, 0.0);
+            }
+            assertEquals(0, headingTurns, "" + choice);
+        }
+    }
+
+    /** Asked for in the middle of a match, the robot already enabled: that is no restart. */
     @Test
     void askingLateDoesNotLookLikeARestart() {
         driverStation(true, false, false);
