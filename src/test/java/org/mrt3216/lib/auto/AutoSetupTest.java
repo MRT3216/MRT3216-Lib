@@ -219,8 +219,8 @@ class AutoSetupTest {
         assertTrue(ended[0]);
     }
 
-    /** Along a 4 m path planned for 2 m/s; the position jumps back by some meters after 1 s. */
-    private double[] fastestAndLastX(double jump) {
+    /** A 4 m path planned for 2 m/s. */
+    private static Command straightPath() {
         PathPlannerPath path =
                 new PathPlannerPath(
                         PathPlannerPath.waypointsFromPoses(START, GOAL),
@@ -228,9 +228,14 @@ class AutoSetupTest {
                         null,
                         new GoalEndState(0.0, Rotation2d.ZERO));
         path.preventFlipping = true;
+        return AutoBuilder.followPath(path);
+    }
+
+    /** Along {@link #straightPath}; the position jumps back by some meters after 1 s. */
+    private double[] fastestAndLastX(double jump) {
         setEnabled(true);
         loops(1);
-        Command follow = AutoBuilder.followPath(path);
+        Command follow = straightPath();
         scheduler.schedule(follow);
         double fastest = 0.0;
         for (int i = 0; i < 400 && (i == 0 || scheduler.isScheduled(follow)); i++) {
@@ -249,9 +254,56 @@ class AutoSetupTest {
         for (double jump : new double[] {0.3, 1.0}) {
             shutDown();
             boot();
-            double fastest = fastestAndLastX(jump)[0];
-            assertTrue(fastest <= 2.5 + 1e-6, "jumped " + jump + " m: drove at " + fastest + " m/s");
+            double[] result = fastestAndLastX(jump);
+            assertEquals(2.5, result[0], 1e-6, "top speed after a jump of " + jump + " m");
+            assertEquals(GOAL.getX(), result[1], 0.05, "the end after a jump of " + jump + " m");
         }
+    }
+
+    /** What the drive is told right after the position jumped sideways, back and around in a path. */
+    private ChassisVelocities commandAfterADiagonalJump() {
+        setEnabled(true);
+        loops(1);
+        scheduler.schedule(straightPath());
+        loops(50);
+        drive.pose =
+                new Pose2d(drive.pose.getX() - 0.6, drive.pose.getY() + 0.4, Rotation2d.fromDegrees(20.0));
+        loops(1);
+        return drive.velocities;
+    }
+
+    @Test
+    void theCapKeepsTheDirectionAndTheTurningSpeedAndIsOffUnlessAskedFor() {
+        ChassisVelocities capped = commandAfterADiagonalJump();
+        shutDown();
+        boot();
+        AutoBuilder.resetForTesting();
+        AutoSetup.configurePathPlanner(drive); // no limit
+        ChassisVelocities free = commandAfterADiagonalJump();
+
+        // 2 m/s planned, plus 5 times the error of 0.6 m and 0.4 m; turning back at 5 times 20 degrees.
+        double freeSpeed = Math.hypot(free.vx, free.vy);
+        assertEquals(Math.hypot(2.0 + 5.0 * 0.6, 5.0 * 0.4), freeSpeed, 0.3);
+        assertEquals(-5.0 * Math.toRadians(20.0), free.omega, 0.1);
+
+        assertEquals(free.vx * 2.5 / freeSpeed, capped.vx, 1e-6);
+        assertEquals(free.vy * 2.5 / freeSpeed, capped.vy, 1e-6);
+        assertEquals(free.omega, capped.omega, 1e-6);
+    }
+
+    @Test
+    void pathfindingIsCappedToo() throws InterruptedException {
+        awaitTheLastPath();
+        setEnabled(true);
+        Command toGoal = AutoBuilder.pathfindToPose(GOAL, new PathConstraints(4.0, 4.0, 6.0, 6.0));
+        scheduler.schedule(toGoal);
+        awaitTheLastPath();
+        double fastest = 0.0;
+        for (int i = 0; i < 100; i++) {
+            loops(1);
+            fastest = Math.max(fastest, Math.hypot(drive.velocities.vx, drive.velocities.vy));
+        }
+        assertEquals(2.5, fastest, 1e-6);
     }
 
     /** Passes already and must keep passing. */
