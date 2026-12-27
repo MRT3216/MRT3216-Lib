@@ -266,6 +266,14 @@ public final class PhoenixOdometryThread extends Thread {
         return statusOk && latencySecs >= 0.0 && latencySecs <= MAX_SIGNAL_AGE_SECS;
     }
 
+    /**
+     * Whether a stall made every reading old. This only decides whether to read again: a sample is
+     * dropped at {@link #MAX_POSITION_AGE_SECS} (40 ms), and {@link #isArriving} checks that for each
+     * signal afterwards, also when reading again failed. So two readings on either side of 20 ms both
+     * still count, and lose no distance. On either side of 40 ms neither is fresh, so both are read
+     * again: motors that work send every 4 to 10 ms, so one is never fresh while another is over 40 ms
+     * old. One silent motor must not make every sample be read twice.
+     */
     private static boolean noneFresh(BaseStatusSignal[] signals) {
         for (BaseStatusSignal signal : signals) {
             if (isArriving(signal, MAX_SIGNAL_AGE_SECS)) {
