@@ -13,6 +13,9 @@ package org.mrt3216.lib.util;
  * give no evidence, because the gyro does not move. The check is {@link Verdict#UNKNOWN} until there
  * is evidence, reads {@link Verdict#WRONG} only after clear contrary evidence, and {@link
  * Verdict#OK} only after clear agreement.
+ *
+ * <p>Tilt is not checked: a gyro mounted on its side can read {@link Verdict#OK} on flat ground and
+ * still give a wrong heading on a ramp. Check the mount by hand (README, "Gyro mount").
  */
 public final class ImuMountCheck {
     /** Outcome of one check. */

@@ -38,6 +38,12 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.
 
+## Gyro mount
+
+After you mount or move the gyro, set its mount pose in Tuner X. Then check there, with the robot
+level, that pitch and roll read about 0. Do this before anyone drives: no alert reports a tilted
+gyro. `Drive/GyroYawReversed` only reports a yaw that turns the wrong way.
+
 ## How robots use it
 
 A robot repo adds this repo as a **git submodule** at `lib/`, and its `build.gradle` has:
