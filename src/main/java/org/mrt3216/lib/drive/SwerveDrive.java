@@ -97,6 +97,11 @@ public class SwerveDrive extends SubsystemBase
                     "Gyro yaw turns the opposite way to the wheels. Check the gyro mount and"
                             + " its configuration.",
                     Alert.Level.HIGH);
+    private static final Alert imuMountAlert =
+            new Alert(
+                    "Drive/GyroMountSuspect",
+                    "Gyro mount looks wrong (tilted or flipped). Check Drive/ImuMount/.",
+                    Alert.Level.MEDIUM);
     private static final Alert odometryHeldAlert =
             new Alert(
                     "Drive/OdometryHeld",
@@ -220,12 +225,27 @@ public class SwerveDrive extends SubsystemBase
                 || !gyroInputs.yawVelocityValid
                 || Double.isNaN(dt)) {
             // Old or default wheel speeds and yaw rate are no evidence.
+            imuMountCheck.skipLevel();
             return;
         }
-        imuMountCheck.update(dt, measured.get().omega, gyroInputs.yawVelocityRadPerSec);
+        ChassisVelocities wheels = measured.get();
+        imuMountCheck.update(dt, wheels.omega, gyroInputs.yawVelocityRadPerSec);
+        if (gyroInputs.diagnosticsConnected) {
+            imuMountCheck.updateLevel(
+                    dt,
+                    Math.hypot(wheels.vx, wheels.vy),
+                    gyroInputs.yawVelocityRadPerSec,
+                    gyroInputs.pitchPosition.getRadians(),
+                    gyroInputs.rollPosition.getRadians());
+        } else {
+            imuMountCheck.skipLevel(); // late pitch or roll: only the yaw check goes on
+        }
         boolean yawReversed = imuMountCheck.yawSense() == ImuMountCheck.Verdict.WRONG;
+        boolean tilted = imuMountCheck.levelAtRest() == ImuMountCheck.Verdict.WRONG;
         imuYawReversedAlert.set(yawReversed && RobotBase.isReal());
+        imuMountAlert.set(tilted && RobotBase.isReal());
         Logger.recordOutput("Drive/ImuMount/YawSense", imuMountCheck.yawSense());
+        Logger.recordOutput("Drive/ImuMount/LevelAtRest", imuMountCheck.levelAtRest());
     }
 
     @Override

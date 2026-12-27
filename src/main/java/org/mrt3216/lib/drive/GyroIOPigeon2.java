@@ -27,6 +27,8 @@ public class GyroIOPigeon2 implements GyroIO {
     private final Pigeon2 pigeon;
     private final StatusSignal<Angle> yaw;
     private final StatusSignal<AngularVelocity> yawVelocity;
+    private final StatusSignal<Angle> pitch;
+    private final StatusSignal<Angle> roll;
     private final Queue<Double> yawPositionQueue;
     private final Queue<Double> yawTimestampQueue;
     private final Queue<Double> yawFrameTimeQueue;
@@ -70,6 +72,8 @@ public class GyroIOPigeon2 implements GyroIO {
         this.resetOccurred = resetOccurred;
         yaw = pigeon.getYaw();
         yawVelocity = pigeon.getAngularVelocityZWorld();
+        pitch = pigeon.getPitch();
+        roll = pigeon.getRoll();
 
         // None given: leave what the Pigeon has. Defaults would wipe the mount calibration that Tuner X
         // stored in it.
@@ -101,6 +105,7 @@ public class GyroIOPigeon2 implements GyroIO {
     private void applyStatusRates() {
         yaw.setUpdateFrequency(odometryFrequencyHz);
         yawVelocity.setUpdateFrequency(50.0);
+        BaseStatusSignal.setUpdateFrequencyForAll(50.0, pitch, roll);
         pigeon.optimizeBusUtilization();
     }
 
@@ -128,5 +133,9 @@ public class GyroIOPigeon2 implements GyroIO {
                 PhoenixOdometryThread.frameTime(yaw));
         inputs.yawPosition = Rotation2d.fromDegrees(yaw.getValueAsDouble());
         inputs.yawVelocityRadPerSec = Units.degreesToRadians(yawVelocity.getValueAsDouble());
+        // Mount-check signals: their status does not decide whether the gyro is connected.
+        inputs.diagnosticsConnected = BaseStatusSignal.refreshAll(pitch, roll).isOK();
+        inputs.pitchPosition = Rotation2d.fromDegrees(pitch.getValueAsDouble());
+        inputs.rollPosition = Rotation2d.fromDegrees(roll.getValueAsDouble());
     }
 }

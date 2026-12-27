@@ -326,6 +326,47 @@ class SwerveDrivePeriodicTest {
         }
     }
 
+    /**
+     * Pitch and roll reach the mount check: a gyro on its side is found at the first stop. While
+     * they are late there is no tilt verdict, but the yaw check goes on.
+     */
+    @Test
+    void mountCheckFindsATiltedGyroOnceItsPitchIsFresh() {
+        assertTrue(HAL.initialize());
+        SimHooks.pauseTiming();
+        try (FakeMathClock mathClock = new FakeMathClock()) {
+            LateFrameGyroIO tilted = new LateFrameGyroIO();
+            tilted.pitchDegrees = 90.0;
+            SwerveDrive tiltedDrive =
+                    new SwerveDrive(
+                            config(), tilted, modules[0], modules[1], modules[2], modules[3]);
+            spinWheels(3.0);
+            tilted.yawRateRadPerSec = 3.0;
+            timedLoops(tiltedDrive, mathClock, 30);
+            assertEquals(ImuMountCheck.Verdict.OK, tiltedDrive.imuMountCheck().yawSense());
+
+            tilted.attitudeOk = true;
+            for (FakeModuleIO module : modules) {
+                module.driveVelocityRadPerSec = 1.0 / WHEEL_RADIUS;
+                module.turnPosition = Rotation2d.ZERO;
+            }
+            timedLoops(tiltedDrive, mathClock, 5);
+            spinWheels(0.0);
+            tilted.yawRateRadPerSec = 0.0;
+            timedLoops(tiltedDrive, mathClock, 40);
+            tilted.attitudeOk = false;
+            timedLoops(tiltedDrive, mathClock, 60);
+            tilted.attitudeOk = true;
+            timedLoops(tiltedDrive, mathClock, 40);
+            // A second of rest in one piece: the 0.8 s from before the gap do not count.
+            assertEquals(ImuMountCheck.Verdict.UNKNOWN, tiltedDrive.imuMountCheck().levelAtRest());
+            timedLoops(tiltedDrive, mathClock, 20);
+            assertEquals(ImuMountCheck.Verdict.WRONG, tiltedDrive.imuMountCheck().levelAtRest());
+        } finally {
+            SimHooks.resumeTiming();
+        }
+    }
+
     /** Loops of 20 ms on every clock the drive reads. */
     private void timedLoops(SwerveDrive target, FakeMathClock mathClock, int loops) {
         for (int i = 0; i < loops; i++) {
@@ -604,6 +645,8 @@ class SwerveDrivePeriodicTest {
         boolean allOk = true;
         double yawDegrees = 0.0;
         double yawRateRadPerSec = 0.0;
+        boolean attitudeOk = false;
+        double pitchDegrees = 0.0;
 
         @Override
         public void updateInputs(GyroIOInputs inputs) {
@@ -611,6 +654,8 @@ class SwerveDrivePeriodicTest {
             yaws.add(yawDegrees);
             filter.update(inputs, allOk, true, allOk, timestamps, yaws, new ArrayDeque<>(), 0.0);
             inputs.yawVelocityRadPerSec = yawRateRadPerSec;
+            inputs.diagnosticsConnected = attitudeOk;
+            inputs.pitchPosition = Rotation2d.fromDegrees(pitchDegrees);
         }
     }
 

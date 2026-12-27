@@ -41,9 +41,9 @@ the 2027 vision review doc.
 ## Gyro mount
 
 After you mount or move the gyro, set its mount pose in Tuner X. Then check there, with the robot
-level, that pitch and roll read about 0. Check again before each match day and after a hard hit,
-because the gyro can slip. No alert reports a tilted gyro: it was removed on purpose (issue 264).
-`Drive/GyroYawReversed` only reports a yaw that turns the wrong way.
+level, that pitch and roll read about 0. While the robot is in use, two alerts watch the mount:
+`Drive/GyroYawReversed` when the yaw turns the wrong way, and `Drive/GyroMountSuspect` when pitch or
+roll is over 10 degrees after the robot has driven and then stood still for a second.
 
 ## How robots use it
 
