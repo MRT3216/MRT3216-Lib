@@ -76,7 +76,10 @@ public final class VisionProcessor {
         MULTITAG_REPROJECTION,
         /** Single tag: the camera has no solve for it (PhotonVision's ambiguity of -1), or no number. */
         NO_SOLVE,
-        /** The std dev is not above zero: a trust value in {@link VisionParams} is wrong. */
+        /**
+         * The std dev is not a number above zero: a trust value in {@link VisionParams} or the camera's
+         * own factor is wrong.
+         */
         BAD_STD_DEV
     }
 
@@ -264,8 +267,11 @@ public final class VisionProcessor {
                     cameraIndex, camera, observation, inputs, now, yawRate, params, accepted, rejected);
         }
         // The trust values are live on the dashboard while tuning, and one NaN would make the pose NaN until
-        // it is reset. Written so that a NaN fails too.
-        for (Measurement bad : accepted.stream().filter(m -> !(m.stdDevXY() > 0.0)).toList()) {
+        // it is reset. An infinite one would count as used without any weight.
+        for (Measurement bad :
+                accepted.stream()
+                        .filter(m -> !(Double.isFinite(m.stdDevXY()) && m.stdDevXY() > 0.0))
+                        .toList()) {
             accepted.remove(bad);
             rejected.add(
                     new Rejection(
@@ -381,8 +387,9 @@ public final class VisionProcessor {
         RejectReason tagReason = null;
         for (TagObservation candidate : frameTags) {
             RejectReason reason = checkTag(candidate.id());
-            // Written so that a NaN fails too. PhotonVision sends -1 with 3D mode off, and a zero transform.
-            if (reason == null && !(candidate.ambiguity() >= 0.0)) {
+            // PhotonVision sends -1 with 3D mode off, and a zero transform.
+            if (reason == null
+                    && !(Double.isFinite(candidate.ambiguity()) && candidate.ambiguity() >= 0.0)) {
                 reason = RejectReason.NO_SOLVE;
             }
             if (reason != null) {

@@ -31,6 +31,7 @@ class VisionBadNumbersTest {
     private static final double NOW = 10.0;
     private static final double FRAME_TIME = NOW - 0.05;
     private static final double NAN = Double.NaN;
+    private static final double INFINITE = Double.POSITIVE_INFINITY;
 
     private static final Pose3d TAG_1 = new Pose3d(8.0, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.PI));
     private static final Pose3d TAG_2 = new Pose3d(8.0, 5.5, 0.0, new Rotation3d(0.0, 0.0, Math.PI));
@@ -165,7 +166,7 @@ class VisionBadNumbersTest {
         TagObservation unsolved =
                 new TagObservation(0, 1, Transform3d.ZERO, Transform3d.ZERO, -1.0, false);
         for (RobotHistory robot : List.of(NO_HEADING, STRAIGHT)) {
-            for (TagObservation bad : List.of(unsolved, tag1(-1.0), tag1(NAN))) {
+            for (TagObservation bad : List.of(unsolved, tag1(-1.0), tag1(NAN), tag1(INFINITE))) {
                 assertRefused(RejectReason.NO_SOLVE, run(singleTag(bad), robot), "alone " + bad);
                 assertUsed(ELSEWHERE, run(singleTag(bad, tag2(0.05)), robot), "first " + bad);
                 assertUsed(ELSEWHERE, run(singleTag(tag2(0.05), bad), robot), "last " + bad);
@@ -185,9 +186,9 @@ class VisionBadNumbersTest {
 
     /** A measurement with a NaN std dev makes the pose NaN, and only a pose reset ends that. */
     @Test
-    void aStdDevThatIsNotAboveZeroRefusesTheMeasurement() {
+    void aStdDevThatIsNotANumberAboveZeroRefusesTheMeasurement() {
         CameraConfig precise = CAMERA.withAllowConstrained(true);
-        for (double bad : new double[] {NAN, 0.0, -0.02}) {
+        for (double bad : new double[] {NAN, 0.0, -0.02, INFINITE}) {
             for (double min : new double[] {0.0, DEFAULTS.minStdDevMeters()}) {
                 VisionParams params = trust(bad, bad, bad, bad, min);
                 for (VisionIOInputs inputs : List.of(multiTag(ROBOT), singleTag(tag1(0.05)), megatag2())) {
@@ -198,7 +199,7 @@ class VisionBadNumbersTest {
                 }
             }
         }
-        for (double min : new double[] {NAN, 0.0}) {
+        for (double min : new double[] {NAN, 0.0, INFINITE}) {
             // On top of the tag: 0 m away gives a std dev of 0, which only the floor makes usable.
             Result floor = run(CAMERA, multiTagAt(0.0), STRAIGHT, trust(0.02, 0.04, 0.01, 0.02, min), false);
             assertRefused(RejectReason.BAD_STD_DEV, floor, "floor " + min);
@@ -214,7 +215,7 @@ class VisionBadNumbersTest {
     /** A camera whose own factor is 0 would otherwise get the floor, the most trust there is. */
     @Test
     void aCameraFactorThatIsNotAboveZeroRefusesTheMeasurement() {
-        for (double bad : new double[] {NAN, 0.0, -1.0}) {
+        for (double bad : new double[] {NAN, 0.0, -1.0, INFINITE}) {
             CameraConfig camera = CAMERA.withAllowConstrained(true).withStdDevFactor(bad);
             for (VisionIOInputs inputs : List.of(multiTag(ROBOT), singleTag(tag1(0.05)), megatag2())) {
                 for (boolean precision : new boolean[] {false, true}) {
