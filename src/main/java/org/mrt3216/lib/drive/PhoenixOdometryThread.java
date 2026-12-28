@@ -207,9 +207,9 @@ public final class PhoenixOdometryThread extends Thread {
         return signal.getStatus().isOK() && signal.getTimestamp().getLatency() <= maxAgeSecs;
     }
 
-    private static boolean allArriving(BaseStatusSignal[] signals) {
+    private static boolean allArriving(BaseStatusSignal[] signals, double maxAgeSecs) {
         for (BaseStatusSignal signal : signals) {
-            if (!isArriving(signal)) {
+            if (!isArriving(signal, maxAgeSecs)) {
                 return false;
             }
         }
@@ -305,12 +305,12 @@ public final class PhoenixOdometryThread extends Thread {
         // Save new data to queues
         ODOMETRY_LOCK.lock();
         try {
-            // Always read again. This thread can stand still between the wait and here: Java stops every
-            // thread to clean up memory, or the main loop holds the lock. The values are then from before
-            // that, and the drive would throw them away with the distance driven since. This does not
-            // wait. Without a stall a device can now and then be one message ahead of the others, which
-            // does not add up: positions are totals.
-            if (phoenixSignals.length > 0) {
+            // This thread can stand still between the wait and here: Java stops every thread to clean up
+            // memory, or the main loop holds the lock. The values are then from before that, and the
+            // drive would throw them away with the distance driven since. So read again, which does not
+            // wait. Fresh values are kept: they belong together, and a new read could pair a new wheel
+            // angle with an older wheel position.
+            if (!allArriving(phoenixSignals, MAX_SIGNAL_AGE_SECS)) {
                 BaseStatusSignal.refreshAll(phoenixSignals);
             }
 
@@ -329,7 +329,7 @@ public final class PhoenixOdometryThread extends Thread {
             }
             boolean[] arriving = new boolean[arrivingSignals.size()];
             for (int i = 0; i < arriving.length; i++) {
-                arriving[i] = allArriving(arrivingSignals.get(i));
+                arriving[i] = allArriving(arrivingSignals.get(i), MAX_POSITION_AGE_SECS);
             }
             double[] frameTimes = new double[frameTimeSignals.size()];
             for (int i = 0; i < frameTimes.length; i++) {

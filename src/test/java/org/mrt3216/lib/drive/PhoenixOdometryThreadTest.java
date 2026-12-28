@@ -191,6 +191,45 @@ class PhoenixOdometryThreadTest {
         }
     }
 
+    /**
+     * Readings that are all fresh belong together and are kept, although newer ones came in during the
+     * 12 ms. With one old reading, all are read again.
+     */
+    @Test
+    void aReadingIsKeptOnlyWhenEveryValueIsFresh() throws InterruptedException {
+        CANBus bus = new CANBus("");
+        try (TalonFX talon = new TalonFX(57, bus);
+                TalonFX other = new TalonFX(58, bus)) {
+            StatusSignal<Angle> position = SimulatedMotors.awaitAnswer(talon).getPosition();
+            StatusSignal<Angle> otherPosition = SimulatedMotors.awaitAnswer(other).getPosition();
+            SimulatedMotors.setRate(position, RATE_HZ);
+            SimulatedMotors.setRate(otherPosition, RATE_HZ);
+            PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
+            thread.configure(RATE_HZ, true);
+            thread.registerSignal(position);
+            thread.registerSignal(otherPosition);
+            Queue<Boolean> otherGood = thread.makeArrivingQueue(otherPosition);
+            Queue<Double> frameTimes = thread.makeFrameTimeQueue(position);
+
+            // A kept value is at least 12 ms old, a new one about 4 ms. Several tries, because a busy
+            // machine can make a stall longer or a frame late.
+            sampleUntil(thread, otherGood, true, frameTimes);
+            double age = 0.0;
+            for (int i = 0; i < 5 && age < 0.012; i++) {
+                age = ageAfterStall(thread, frameTimes, 12);
+            }
+            assertTrue(age >= 0.012, "fresh readings were replaced, " + age + " s old");
+
+            SimulatedMotors.setRate(other.getPosition(false), 0.0);
+            otherGood.clear();
+            sampleUntil(thread, otherGood, false, frameTimes);
+            for (int i = 0; i < 5 && age >= 0.012; i++) {
+                age = ageAfterStall(thread, frameTimes, 12);
+            }
+            assertTrue(age < 0.012, "not read again with one old reading, " + age + " s old");
+        }
+    }
+
     /** Takes one sample that stands still before its read; how old its value was when that ended. */
     private static double ageAfterStall(PhoenixOdometryThread thread, Queue<Double> frameTimes, long ms)
             throws InterruptedException {
