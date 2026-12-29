@@ -12,6 +12,7 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.Utils;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.List;
 import java.util.Queue;
@@ -173,6 +174,9 @@ class PhoenixOdometryThreadTest {
         CANBus bus = new CANBus("");
         try (TalonFX talon = new TalonFX(56, bus)) {
             StatusSignal<Angle> position = SimulatedMotors.awaitAnswer(talon).getPosition();
+            // The simulator keeps settings on disk by motor number: another test's gear ratio, say.
+            SimulatedMotors.readBack(
+                    () -> talon.getConfigurator().apply(new TalonFXConfiguration(), CALL_TIMEOUT_SECS));
             SimulatedMotors.setRate(position, RATE_HZ);
             PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
             thread.configure(RATE_HZ, true);
