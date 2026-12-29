@@ -57,6 +57,8 @@ class DriveToPoseTest {
         ChassisVelocities lastCommand = null;
         int runVelocityCalls = 0;
         int stopCalls = 0;
+        boolean positionLost = false;
+        boolean velocityMeasured = true;
 
         /**
          * SwerveDrive registers named alerts, which WPILib refuses to create twice in one JVM, so
@@ -73,6 +75,8 @@ class DriveToPoseTest {
             shared.lastCommand = null;
             shared.runVelocityCalls = 0;
             shared.stopCalls = 0;
+            shared.positionLost = false;
+            shared.velocityMeasured = true;
             return shared;
         }
 
@@ -88,6 +92,16 @@ class DriveToPoseTest {
         @Override
         public ChassisVelocities getFieldVelocities() {
             return fieldVelocities;
+        }
+
+        @Override
+        public boolean isPositionLost() {
+            return positionLost;
+        }
+
+        @Override
+        public boolean isVelocityMeasured() {
+            return velocityMeasured;
         }
 
         @Override
@@ -834,6 +848,42 @@ class DriveToPoseTest {
                         distance + " m away after " + loops + " loops: overshoots " + overshoot + " m");
             }
         }
+    }
+
+    // --- Lost readings -----------------------------------------------------------------------
+
+    @Test
+    void aLostPositionStopsAndEndsBothKindsOfCommandWithoutArriving() {
+        for (boolean finishAtGoal : new boolean[] {true, false}) {
+            for (double x : new double[] {0.0, 2.0}) { // under way, and on the target
+                FakeDrive drive = FakeDrive.fresh();
+                DriveToPose command =
+                        command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, finishAtGoal);
+                run(drive, command, 3);
+                drive.pose = pose(x, 0.0, 0.0);
+                drive.positionLost = true;
+                command.execute();
+                assertEquals(3, drive.runVelocityCalls, "no more driving");
+                assertEquals(1, drive.stopCalls);
+                assertTrue(command.isFinished());
+                assertFalse(command.atGoal());
+                command.end(false);
+                assertFalse(command.atGoal(), "what a next step asks");
+            }
+        }
+    }
+
+    /** A missing speed reads as zero, which would look like standing on the target. */
+    @Test
+    void aSpeedThatIsNotMeasuredIsNotArrived() {
+        FakeDrive drive = FakeDrive.fresh();
+        DriveToPose command = command(drive, new Pose2d[] {pose(2.0, 0.0, 0.0)}, true);
+        drive.pose = pose(2.0, 0.0, 0.0);
+        drive.velocityMeasured = false;
+        assertFalse(command.atGoal());
+        assertFalse(command.isFinished(), "one missing reading does not end it either");
+        drive.velocityMeasured = true;
+        assertTrue(command.isFinished());
     }
 
     // --- end ---------------------------------------------------------------------------------

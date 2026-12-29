@@ -185,6 +185,9 @@ class DeadWheelSpeedTest {
     /** The robot stands on its target. Before, the lost motor's last speed kept the command going. */
     @Test
     void driveToPoseFinishesWithADeadDriveMotor() {
+        for (FakeModuleIO module : modules) {
+            module.missesTheFirstSample = false; // or no two samples in a row count: no position
+        }
         move(2.5, 0.0, 0.0);
         modules[1].fault = Fault.DRIVE_MOTOR;
         move(1.0, 0.0, 0.0);

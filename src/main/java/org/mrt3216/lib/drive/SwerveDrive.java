@@ -122,6 +122,14 @@ public class SwerveDrive extends SubsystemBase
     private final OdometryGuard odometryGuard;
     // The first sample only sets the modules' starting positions, so it always holds.
     private boolean odometryStarted = false;
+    /**
+     * Without wheel readings this long, seconds, the position is lost. An estimate: well above the
+     * reader stalls of over 40 ms seen in a match log.
+     */
+    private static final double POSITION_LOST_SECS = 0.25;
+
+    /** The last loop in which enough wheels said how the robot moved. */
+    private double lastTrackedSecs = Double.NEGATIVE_INFINITY;
     private final SwerveDrivePoseEstimator poseEstimator;
     private final VisionCorrections visionCorrections;
     /**
@@ -308,6 +316,9 @@ public class SwerveDrive extends SubsystemBase
                 }
             }
             odometryHeld |= odometryGuard.isHolding();
+            if (!odometryGuard.isHolding()) {
+                lastTrackedSecs = Timer.getTimestamp();
+            }
 
             Rotation2d yaw = newYawSample(i);
             yawFromWheelsThisLoop |= !gyroHeading.usesGyro(yaw);
@@ -335,6 +346,8 @@ public class SwerveDrive extends SubsystemBase
         if (sampleCount > 0) {
             odometryHeldAlert.set(odometryHeld && odometryStarted);
             odometryStarted = true;
+        } else if (odometryStarted && isPositionLost()) {
+            odometryHeldAlert.set(true); // no samples at all: the reading thread stopped
         }
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
@@ -503,6 +516,19 @@ public class SwerveDrive extends SubsystemBase
      */
     public ChassisVelocities getChassisVelocities() {
         return measuredVelocities().orElseGet(ChassisVelocities::new);
+    }
+
+    /** Whether enough modules answer to measure the speed. If not, the measured speed reads zero. */
+    public boolean isVelocityMeasured() {
+        return measuredVelocities().isPresent();
+    }
+
+    /**
+     * Whether the wheels have not said for 0.25 s how the robot moved (or never did). The estimated
+     * position then stands still while the robot may not, so nothing should drive by it.
+     */
+    public boolean isPositionLost() {
+        return Timer.getTimestamp() - lastTrackedSecs > POSITION_LOST_SECS;
     }
 
     private Optional<ChassisVelocities> measuredVelocities() {
