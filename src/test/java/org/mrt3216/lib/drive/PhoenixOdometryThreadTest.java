@@ -165,7 +165,8 @@ class PhoenixOdometryThreadTest {
 
     /**
      * The thread stands still between its wait and its read, here because the main loop holds the lock.
-     * Its readings are then old, and the drive would drop them with the distance driven meanwhile.
+     * Its readings are then old, and the drive would drop them with the distance driven meanwhile. The
+     * wheel turns during each stall, so a new time with the old position does not pass.
      */
     @Test
     void afterAStallTheReadingsAreNewOnes() throws InterruptedException {
@@ -175,19 +176,32 @@ class PhoenixOdometryThreadTest {
             SimulatedMotors.setRate(position, RATE_HZ);
             PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
             thread.configure(RATE_HZ, true);
-            thread.registerSignal(position);
+            Queue<Double> positions = thread.registerSignal(position);
             Queue<Boolean> good = thread.makeArrivingQueue(position);
             Queue<Double> frameTimes = thread.makeFrameTimeQueue(position);
-            sampleUntil(thread, good, true, frameTimes);
+            sampleUntil(thread, good, true, frameTimes, positions);
 
-            double age = ageAfterStall(thread, frameTimes, 200);
+            double age = ageAfterStall(thread, frameTimes, 200, () -> turnTo(talon, 5.0));
             assertTrue(good.remove(), "the motor never stopped sending");
             assertTrue(age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS, "read " + age + " s old");
+            assertEquals(5.0, positions.remove(), 0.01, "the position from before the stall");
 
             // A short stall leaves readings that still count, but stamped as if they were new
-            sampleUntil(thread, good, true, frameTimes);
-            age = ageAfterStall(thread, frameTimes, 30);
+            sampleUntil(thread, good, true, frameTimes, positions);
+            age = ageAfterStall(thread, frameTimes, 30, () -> turnTo(talon, 9.0));
+            assertEquals(9.0, positions.remove(), 0.01, "the position from before the short stall");
             assertTrue(age <= PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS, "read " + age + " s old");
+        }
+    }
+
+    /** Turns the simulated wheel, and waits until its motor sends the new position. */
+    private static void turnTo(TalonFX talon, double rotations) throws InterruptedException {
+        talon.getSimState().setRawRotorPosition(rotations);
+        StatusSignal<Angle> sent = talon.getPosition(false).clone();
+        long end = System.nanoTime() + 5_000_000_000L;
+        while (Math.abs(sent.refresh(false).getValueAsDouble() - rotations) > 0.01) {
+            assertTrue(System.nanoTime() < end, "the simulated wheel did not turn");
+            Thread.sleep(1);
         }
     }
 
@@ -212,49 +226,80 @@ class PhoenixOdometryThreadTest {
             Queue<Double> frameTimes = thread.makeFrameTimeQueue(position);
 
             sampleUntil(thread, otherGood, true, frameTimes);
-            assertTrue(keptWhileFresh(thread, position, frameTimes), "fresh readings were replaced");
+            assertTrue(
+                    keptWhen(thread, position, otherPosition, true, frameTimes),
+                    "fresh readings were replaced");
 
             SimulatedMotors.setRate(other.getPosition(false), 0.0);
             otherGood.clear();
             sampleUntil(thread, otherGood, false, frameTimes);
-            assertFalse(keptWhileFresh(thread, position, frameTimes), "one was old, but none read again");
+            assertFalse(
+                    keptWhen(thread, position, otherPosition, false, frameTimes),
+                    "one was old, but none read again");
         }
     }
 
     /**
-     * Whether a sample keeps the frame from its wait although a newer one came in before its read.
-     * Tries again when a busy machine made that frame too old meanwhile: only a fresh one tells.
+     * Whether a sample keeps the frame of {@code signal} from its wait although a newer one came in
+     * before its read. Only a sample counts for which it is sure that, at its read, {@code signal} was
+     * fresh and {@code other} was fresh or not, as {@code otherFresh} says. A busy machine can make a
+     * frame late, so it tries again.
      */
-    private static boolean keptWhileFresh(
-            PhoenixOdometryThread thread, StatusSignal<Angle> signal, Queue<Double> frameTimes)
+    private static boolean keptWhen(
+            PhoenixOdometryThread thread,
+            StatusSignal<Angle> signal,
+            StatusSignal<Angle> other,
+            boolean otherFresh,
+            Queue<Double> frameTimes)
             throws InterruptedException {
         StatusSignal<Angle> newest = signal.clone();
-        double[] waited = new double[1];
+        double[] waited = new double[2];
+        // Read while the sample waits for the lock: nothing changes the thread's signals until its read.
+        boolean[] statusOk = new boolean[2];
+        boolean[] otherWasFresh = new boolean[1];
         long end = System.nanoTime() + 5_000_000_000L;
         while (System.nanoTime() < end) {
-            sampleAfterStall(thread, () -> {
-                waited[0] = PhoenixOdometryThread.frameTime(signal);
-                do {
-                    Thread.sleep(1);
-                    newest.refresh(false);
-                } while (PhoenixOdometryThread.frameTime(newest) <= waited[0] && System.nanoTime() < end);
-            });
+            sampleAfterStall(
+                    thread,
+                    () -> {
+                        waited[0] = PhoenixOdometryThread.frameTime(signal);
+                        waited[1] = PhoenixOdometryThread.frameTime(other);
+                        do {
+                            Thread.sleep(1);
+                            newest.refresh(false);
+                        } while (PhoenixOdometryThread.frameTime(newest) <= waited[0]
+                                && System.nanoTime() < end);
+                        statusOk[0] = signal.getStatus().isOK();
+                        statusOk[1] = other.getStatus().isOK();
+                        otherWasFresh[0] = isFreshNow(statusOk[1], waited[1]);
+                    });
             boolean kept = frameTimes.remove() == waited[0];
             boolean newerCame = PhoenixOdometryThread.frameTime(newest) > waited[0];
-            // Its age only grew since the read, so if it is fresh now, it was then.
-            double age = Utils.getCurrentTimeSeconds() - waited[0];
-            if (newerCame && (kept || age <= PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS)) {
+            // Ages only grow: one that is fresh now was fresh at the read, and one that was not fresh
+            // before the read was not fresh at it.
+            boolean otherAsWanted =
+                    otherFresh ? isFreshNow(statusOk[1], waited[1]) : !otherWasFresh[0];
+            if (newerCame && isFreshNow(statusOk[0], waited[0]) && otherAsWanted) {
                 return kept;
             }
         }
         throw new AssertionError("no try was quick enough to tell");
     }
 
-    /** Takes one sample that stands still before its read; how old its value was when that ended. */
-    private static double ageAfterStall(PhoenixOdometryThread thread, Queue<Double> frameTimes, long ms)
+    private static boolean isFreshNow(boolean statusOk, double frameTime) {
+        return PhoenixOdometryThread.isFresh(statusOk, Utils.getCurrentTimeSeconds() - frameTime);
+    }
+
+    /**
+     * Takes one sample that stands still before its read, while {@code meanwhile} happens; how old its
+     * value was when that ended.
+     */
+    private static double ageAfterStall(
+            PhoenixOdometryThread thread, Queue<Double> frameTimes, long ms, Stall meanwhile)
             throws InterruptedException {
         double[] released = new double[1];
         sampleAfterStall(thread, () -> {
+            meanwhile.run();
             Thread.sleep(ms);
             released[0] = Utils.getCurrentTimeSeconds();
         });
@@ -275,18 +320,22 @@ class PhoenixOdometryThreadTest {
                 Thread.currentThread().interrupt();
             }
         });
+        reader.setDaemon(true); // one that hangs fails the test, not the whole run
+        long end = System.nanoTime() + 5_000_000_000L;
         PhoenixOdometryThread.ODOMETRY_LOCK.lock();
         try {
             reader.start();
             while (!((ReentrantLock) PhoenixOdometryThread.ODOMETRY_LOCK).hasQueuedThread(reader)) {
                 assertTrue(reader.isAlive(), "it did not wait for the lock");
+                assertTrue(System.nanoTime() < end, "it never got to the lock");
                 Thread.sleep(1);
             }
             stall.run();
         } finally {
             PhoenixOdometryThread.ODOMETRY_LOCK.unlock();
         }
-        reader.join();
+        reader.join(5000);
+        assertFalse(reader.isAlive(), "the sample never finished");
     }
 
     /**
