@@ -18,6 +18,7 @@ import org.mrt3216.lib.auto.DriveToPose;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.simulation.AlertSim;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
@@ -39,6 +40,8 @@ class LostPositionTest {
         boolean answers = true;
         /** The reading thread stopped, for every wheel: no samples, but the motors still answer. */
         boolean sampled = true;
+        /** How old this loop's sample is. The wheel went on turning since. */
+        double sampleAgeSecs = 0.0;
 
         @Override
         public void updateInputs(ModuleIOInputs inputs) {
@@ -52,8 +55,9 @@ class LostPositionTest {
             inputs.odometryDrivePositionsRad = new double[count];
             inputs.odometryTurnPositions = new Rotation2d[count];
             inputs.odometryValid = new boolean[count];
-            Arrays.fill(inputs.odometryTimestamps, Timer.getTimestamp());
-            Arrays.fill(inputs.odometryDrivePositionsRad, positionRad);
+            Arrays.fill(inputs.odometryTimestamps, Timer.getTimestamp() - sampleAgeSecs);
+            Arrays.fill(
+                    inputs.odometryDrivePositionsRad, positionRad - speedRadPerSec * sampleAgeSecs);
             Arrays.fill(inputs.odometryTurnPositions, angle);
             Arrays.fill(inputs.odometryValid, answers);
         }
@@ -93,6 +97,7 @@ class LostPositionTest {
     @AfterEach
     void putRight() {
         answerAll();
+        drive.setPose(Pose2d.ZERO);
         loop(); // alerts are shared by every drive in this JVM, so none may stay on
         loop();
         DriverStationSim.setEnabled(false);
@@ -244,6 +249,137 @@ class LostPositionTest {
         assertTrue(silent.isPositionLost());
         silent.periodic();
         assertTrue(silent.isPositionLost());
+    }
+
+    /** Under way at speed, nothing heard for half a second while the wheels go on turning, then all back. */
+    private void loseTheWheelsAndGetThemBack() {
+        underWay(8.0);
+        for (FakeModuleIO module : modules) {
+            module.answers = false;
+        }
+        for (int i = 0; i < 25; i++) {
+            loop();
+        }
+        drive.stop();
+        answerAll();
+        for (int i = 0; i < 5; i++) {
+            loop();
+        }
+        assertTrue(trueX() - drive.getPose().getX() > 1.0, "drove on unseen");
+    }
+
+    private void camera(double x, double headingDegrees, double capturedSecs) {
+        drive.addVisionMeasurement(
+                new Pose2d(x, 0.0, Rotation2d.fromDegrees(headingDegrees)),
+                capturedSecs,
+                VecBuilder.fill(0.01, 0.01, 1e9));
+    }
+
+    /** The wheels are heard again, but not how far the robot went meanwhile. */
+    @Test
+    void aNewCommandDoesNotDriveByAPositionThatMissedMotion() {
+        loseTheWheelsAndGetThemBack();
+        double from = trueX();
+        for (double offset : new double[] {0.0, 2.0}) { // "already there", and a drive
+            double toX = drive.getPose().getX() + offset;
+            DriveToPose next =
+                    new DriveToPose(
+                            drive,
+                            () -> new Pose2d(toX, 0.0, Rotation2d.ZERO),
+                            DriveToPose.Config.defaults(),
+                            true);
+            next.initialize();
+            assertEquals(1, loopsUntilItEnds(next));
+            assertFalse(next.atGoal());
+        }
+        loop();
+        assertEquals(from, trueX(), 1e-9, "did not move");
+        assertTrue(missedMotionAlert());
+        assertFalse(heldAlert(), "the wheels answer again");
+    }
+
+    @Test
+    void settingThePoseMakesThePositionGoodAgain() {
+        loseTheWheelsAndGetThemBack();
+        assertTrue(drive.isPositionLost());
+        drive.setPose(new Pose2d(trueX(), 0.0, Rotation2d.ZERO));
+        assertFalse(drive.isPositionLost());
+        loop();
+        assertFalse(missedMotionAlert());
+
+        // Not while the wheels are still silent.
+        for (FakeModuleIO module : modules) {
+            module.answers = false;
+        }
+        for (int i = 0; i < 20; i++) {
+            loop();
+        }
+        drive.setPose(Pose2d.ZERO);
+        assertTrue(drive.isPositionLost());
+    }
+
+    /** Turning the heading, as vision does by itself, says nothing about where the robot is. */
+    @Test
+    void turningTheHeadingDoesNotMakeThePositionGood() {
+        loseTheWheelsAndGetThemBack();
+        drive.turnHeading(Rotation2d.fromDegrees(5.0));
+        loop();
+        assertTrue(drive.isPositionLost());
+    }
+
+    @Test
+    void aCameraThatAgreesMakesThePositionGoodAgain() {
+        loseTheWheelsAndGetThemBack();
+        double now = Timer.getTimestamp();
+        camera(drive.getPose().getX(), 0.0, now - 0.3);
+        assertTrue(drive.isPositionLost(), "a picture from before the wheels were heard again");
+        camera(drive.getPose().getX(), 30.0, now);
+        assertTrue(drive.isPositionLost(), "the heading is off");
+        camera(Double.NaN, 0.0, Double.NaN);
+        assertTrue(drive.isPositionLost(), "not a number");
+        drive.addVisionMeasurement(
+                new Pose2d(trueX(), 0.0, Rotation2d.ZERO), now, VecBuilder.fill(50.0, 50.0, 1e9));
+        assertTrue(trueX() - drive.getPose().getX() > 0.5);
+        assertTrue(drive.isPositionLost(), "one weak picture leaves the position far off");
+        int pictures = 0;
+        while (drive.isPositionLost() && pictures < 50) {
+            loop();
+            camera(trueX(), 0.0, Timer.getTimestamp());
+            pictures++;
+        }
+        assertFalse(drive.isPositionLost());
+        assertEquals(trueX(), drive.getPose().getX(), 0.5);
+    }
+
+    /**
+     * The main loop hung for half a second, the reader did not. Its queues hold 20 samples and drop
+     * the newest when full, so the first loop afterwards gets only old ones. The next loop knows how
+     * far the robot went, so this is no lost position.
+     */
+    @Test
+    void aLongLoopStallIsNotMissedMotion() {
+        DriveToPose command = underWay(8.0);
+        SimHooks.stepTiming(0.5);
+        for (FakeModuleIO module : modules) {
+            module.positionRad += module.speedRadPerSec * 0.5;
+            module.sampleAgeSecs = 0.42;
+        }
+        loop();
+        for (FakeModuleIO module : modules) {
+            module.sampleAgeSecs = 0.0;
+        }
+        command.execute();
+        assertFalse(command.isFinished());
+        loop();
+        command.execute();
+        assertFalse(command.isFinished());
+        assertFalse(drive.isPositionLost());
+        assertEquals(trueX(), drive.getPose().getX(), 0.05);
+    }
+
+    private static boolean missedMotionAlert() {
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(alert -> alert.text.startsWith("The robot may have moved unseen"));
     }
 
     private static SwerveConfig config() {

@@ -108,6 +108,12 @@ public class SwerveDrive extends SubsystemBase
                     "Too few swerve modules are answering to track the robot's position."
                             + " Only vision moves it now.",
                     Alert.Level.HIGH);
+    private static final Alert missedMotionAlert =
+            new Alert(
+                    "Drive/MissedMotion",
+                    "The robot may have moved unseen while the wheels were silent. Driving to a target"
+                            + " is off until a camera confirms the position or it is set again.",
+                    Alert.Level.HIGH);
     private final ImuMountCheck imuMountCheck = new ImuMountCheck();
     private double lastImuCheckTime = Double.NaN;
 
@@ -130,6 +136,21 @@ public class SwerveDrive extends SubsystemBase
 
     /** The last loop in which enough wheels said how the robot moved. */
     private double lastTrackedSecs = Double.NEGATIVE_INFINITY;
+
+    /** A camera confirms the position when it is at most this far from it, meters, once fused. */
+    private static final double CONFIRM_DISTANCE_METERS = 0.5;
+
+    /** And the heading when it is at most this far from it, radians. */
+    private static final double CONFIRM_HEADING_RAD = Math.toRadians(10.0);
+
+    /**
+     * The position was lost after it was known. The wheels don't tell later how far the robot went
+     * meanwhile, so this stays until the position is set or a camera confirms it.
+     */
+    private boolean missedMotion = false;
+
+    /** The last loop that ended without wheel readings for too long. */
+    private double lastSilentSecs = Double.NEGATIVE_INFINITY;
     private final SwerveDrivePoseEstimator poseEstimator;
     private final VisionCorrections visionCorrections;
     /**
@@ -346,9 +367,16 @@ public class SwerveDrive extends SubsystemBase
         if (sampleCount > 0) {
             odometryHeldAlert.set(odometryHeld && odometryStarted);
             odometryStarted = true;
-        } else if (odometryStarted && isPositionLost()) {
+        } else if (odometryStarted && wheelsSilent()) {
             odometryHeldAlert.set(true); // no samples at all: the reading thread stopped
         }
+        // Asked after this loop's samples, so a main loop that hung while the reader went on is no loss.
+        if (wheelsSilent() && Double.isFinite(lastTrackedSecs)) {
+            missedMotion = true;
+            lastSilentSecs = Timer.getTimestamp();
+        }
+        missedMotionAlert.set(missedMotion);
+        Logger.recordOutput("Drive/PositionLost", isPositionLost());
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
         MatchSummary.shared().recordConnection("Drive/Gyro", gyroInputs.connected);
@@ -526,8 +554,15 @@ public class SwerveDrive extends SubsystemBase
     /**
      * Whether the wheels have not said for 0.25 s how the robot moved (or never did). The estimated
      * position then stands still while the robot may not, so nothing should drive by it.
+     *
+     * <p>It stays lost when the wheels are heard again, because the motion in between is missing: until
+     * {@link #setPose}, or until a camera picture taken after that agrees with the position.
      */
     public boolean isPositionLost() {
+        return missedMotion || wheelsSilent();
+    }
+
+    private boolean wheelsSilent() {
         return Timer.getTimestamp() - lastTrackedSecs > POSITION_LOST_SECS;
     }
 
@@ -636,6 +671,7 @@ public class SwerveDrive extends SubsystemBase
             headingSetByDriverCount++;
         }
         resetEstimate(pose);
+        missedMotion = false;
         if (simTruePose != null && !simPlaced) {
             simTruePose.reset(getModulePositions(), pose);
         }
@@ -711,6 +747,26 @@ public class SwerveDrive extends SubsystemBase
     public void addVisionMeasurement(
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
         visionCorrections.add(visionRobotPose, timestampSeconds, stdDevs);
+        if (missedMotion
+                && timestampSeconds > lastSilentSecs
+                && agreesWithEstimate(visionRobotPose, timestampSeconds)) {
+            missedMotion = false;
+        }
+    }
+
+    /**
+     * Whether the estimate is near a vision pose just fused: each one only moves it part of the way.
+     * False for NaN.
+     */
+    private boolean agreesWithEstimate(Pose2d visionRobotPose, double timestampSeconds) {
+        double distance =
+                getPose().getTranslation().getDistance(visionRobotPose.getTranslation());
+        double headingError =
+                headingAt(timestampSeconds)
+                        .orElse(getRotation())
+                        .minus(visionRobotPose.getRotation())
+                        .getRadians();
+        return distance <= CONFIRM_DISTANCE_METERS && Math.abs(headingError) <= CONFIRM_HEADING_RAD;
     }
 
     /** Estimated heading at a past time, from the pose estimator's history (about 1.5 s). */
