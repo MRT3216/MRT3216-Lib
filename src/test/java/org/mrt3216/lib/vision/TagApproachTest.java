@@ -26,11 +26,13 @@ import org.wpilib.command2.SubsystemBase;
 import org.wpilib.command2.button.Trigger;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
+import org.wpilib.fields.Fields;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.simulation.DriverStationSim;
 
 class TagApproachTest {
@@ -317,13 +319,90 @@ class TagApproachTest {
         Pose2d robot = new Pose2d(5.0, 3.0, Rotation2d.ZERO);
         assertTrue(target(field(facingAway), robot).isEmpty());
 
-        // Farther away, but it faces the robot.
+        // Farther away and off to the side, but it faces the robot, with nothing in between.
         FieldTag facingRobot =
-                new FieldTag(2, new Pose3d(7.0, 3.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI)));
+                new FieldTag(2, new Pose3d(7.0, 5.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI)));
         Pose2d target = target(field(facingAway, facingRobot), robot).orElseThrow();
         assertEquals(6.0, target.getX(), EPS);
-        assertEquals(3.0, target.getY(), EPS);
+        assertEquals(5.0, target.getY(), EPS);
         assertEquals(0.0, target.getRotation().getRadians(), EPS);
+    }
+
+    /** The drive is a straight line, so a tag seen from behind can stand in the way of another one. */
+    @Test
+    void noTargetWhenTheDriveThereHitsATagSeenFromBehind() {
+        Pose2d robot = new Pose2d(3.0, 3.0, Rotation2d.ZERO);
+        FieldTag facingRobot =
+                new FieldTag(2, new Pose3d(6.5, 3.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI)));
+        assertEquals(5.5, target(field(facingRobot), robot).orElseThrow().getX(), EPS);
+        // The bumpers reach 0.42 m from the center: to the side of the path, and ahead at its end.
+        for (double[] inTheWay : new double[][] {{4.5, 3.0}, {4.5, 3.41}, {4.5, 2.59}, {5.91, 3.0}}) {
+            Field field = field(facingAway(inTheWay[0], inTheWay[1]), facingRobot);
+            assertTrue(target(field, robot).isEmpty(), "tag at " + inTheWay[0] + ", " + inTheWay[1]);
+        }
+        for (double[] beside : new double[][] {{4.5, 3.43}, {4.5, 2.57}, {5.93, 3.0}}) {
+            Field field = field(facingAway(beside[0], beside[1]), facingRobot);
+            assertTrue(target(field, robot).isPresent(), "tag at " + beside[0] + ", " + beside[1]);
+        }
+    }
+
+    /** The narrow side counts, so that a tag it says is hit is hit at any heading. */
+    @Test
+    void theNarrowSideOfTheRobotDecidesWhatIsInTheWay() {
+        Pose2d robot = new Pose2d(3.0, 3.0, Rotation2d.ZERO);
+        Field field =
+                field(
+                        facingAway(4.5, 3.4),
+                        new FieldTag(2, new Pose3d(6.5, 3.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI))));
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 0.9, 0.7).isPresent());
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 0.7, 0.9).isPresent());
+        assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 0.9, 0.9).isEmpty());
+    }
+
+    /** The robot already stands where it would drive to. */
+    @Test
+    void aDriveOfNoLengthIsCheckedToo() {
+        FieldTag facingRobot =
+                new FieldTag(2, new Pose3d(6.0, 3.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI)));
+        Pose2d there = new Pose2d(5.0, 3.0, Rotation2d.ZERO);
+        assertTrue(target(field(facingRobot, facingAway(5.5, 3.0)), there).isPresent());
+        assertTrue(target(field(facingRobot, facingAway(5.3, 3.0)), there).isEmpty());
+    }
+
+    /** From some spots the nearest tag that faces the robot is across a field element. */
+    @Test
+    void onRealFieldsNoDriveGoesOverATagSeenFromBehind() {
+        for (Fields real : List.of(Fields.FRC_2025_REEFSCAPE_WELDED, Fields.FRC_2026_REBUILT_WELDED)) {
+            Field field = Field.loadField(real);
+            int targets = 0;
+            for (double x = 0.5; x < field.getFieldLength() - 0.5; x += 0.1) {
+                for (double y = 0.5; y < field.getFieldWidth() - 0.5; y += 0.1) {
+                    Pose2d robot = new Pose2d(x, y, Rotation2d.ZERO);
+                    Optional<Pose2d> target = target(field, robot);
+                    if (target.isEmpty()) {
+                        continue;
+                    }
+                    targets++;
+                    for (int step = 0; step <= 100; step++) {
+                        Translation2d at =
+                                robot.getTranslation()
+                                        .interpolate(target.get().getTranslation(), step / 100.0);
+                        for (FieldTag tag : field.getTags()) {
+                            Pose2d face = tag.getPose().toPose2d();
+                            boolean behind = robot.relativeTo(face).getX() < 0.0;
+                            assertTrue(
+                                    !behind || at.getDistance(face.getTranslation()) >= SIZE / 2.0 - 1e-9,
+                                    real + " from " + robot + " hits tag " + tag.getID());
+                        }
+                    }
+                }
+            }
+            assertTrue(targets > 9000, real + ": only " + targets + " spots have a target");
+        }
+    }
+
+    private static FieldTag facingAway(double x, double y) {
+        return new FieldTag(1, new Pose3d(x, y, 0.5, Rotation3d.ZERO));
     }
 
     /** Level with the face is not in front of it, whichever way the tag looks. */

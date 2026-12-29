@@ -27,7 +27,9 @@ public final class TagApproach {
     /**
      * The pose {@code approachDistanceMeters} in front of the nearest tag that faces the robot,
      * facing it. Tags the robot is behind are skipped: the spot in front of them is on the other side
-     * of the field element, and the drive there is a straight line.
+     * of the field element, and the drive there is a straight line. There is no target either when that
+     * line to the chosen tag runs over a tag the robot is behind. Field elements without a tag are not
+     * known here, and neither is how far an element reaches around its tag.
      *
      * <p>It trusts {@code robot}: check that a camera has confirmed the position lately before calling.
      *
@@ -37,8 +39,8 @@ public final class TagApproach {
      * @param approachDistanceMeters how far in front of the tag to stop
      * @param robotLengthMeters robot length with bumpers (front to back)
      * @param robotWidthMeters robot width with bumpers (side to side)
-     * @return the pose, or empty when no tag facing the robot is within range or any corner of the
-     *     robot would be outside the field at the target
+     * @return the pose, or empty when no tag facing the robot is within range, a tag it is behind is in
+     *     the way, or any corner of the robot would be outside the field at the target
      */
     public static Optional<Pose2d> poseInFrontOfNearestTag(
             Field field,
@@ -73,7 +75,27 @@ public final class TagApproach {
         if (!footprintInsideField(field, target, robotLengthMeters, robotWidthMeters)) {
             return Optional.empty();
         }
+        // The nearest the robot's edge gets to its center, so a tag closer than this is hit at any heading.
+        double reach = Math.min(robotLengthMeters, robotWidthMeters) / 2.0;
+        for (FieldTag tag : field.getTags()) {
+            if (!facesRobot(tag, robot)
+                    && distanceToPath(
+                                    tag.getPose().toPose2d().getTranslation(),
+                                    robot.getTranslation(),
+                                    target.getTranslation())
+                            < reach) {
+                return Optional.empty();
+            }
+        }
         return Optional.of(target);
+    }
+
+    /** How near a point is to the straight line between two others, meters. */
+    private static double distanceToPath(Translation2d point, Translation2d from, Translation2d to) {
+        Translation2d path = to.minus(from);
+        double lengthSquared = path.getSquaredNorm();
+        double along = lengthSquared > 0.0 ? point.minus(from).dot(path) / lengthSquared : 0.0;
+        return point.getDistance(from.plus(path.times(Math.clamp(along, 0.0, 1.0))));
     }
 
     /** True when the robot's center is on the side the tag's face points to (the tag's +X side). */
