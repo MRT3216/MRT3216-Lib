@@ -334,6 +334,46 @@ class LostPositionTest {
         assertFalse(drive.isPositionLost());
     }
 
+    /**
+     * A frame taken before a heading reset is ignored, so it corrects nothing. It looks as if it
+     * agrees: the estimate has no history from before the reset, only where the robot is now.
+     */
+    @Test
+    void aCameraFrameFromBeforeAHeadingResetEndsNothing() {
+        DriverStationSim.setDsAttached(true); // so that setPose below is the driver's
+        DriverStationSim.notifyNewData();
+        try {
+            for (boolean byDriver : new boolean[] {true, false}) {
+                answerAll();
+                drive.setPose(new Pose2d(1.0, 1.0, Rotation2d.ZERO));
+                drive.setPose(Pose2d.ZERO);
+                loop();
+                loop();
+                loseThePositionAndHearTheWheelsAgain();
+                double taken = Timer.getTimestamp();
+                loop();
+                if (byDriver) {
+                    drive.setPose(new Pose2d(drive.getPose().getTranslation(), Rotation2d.ZERO));
+                } else {
+                    drive.turnHeading(Rotation2d.ZERO); // as vision does by itself
+                }
+                double off = drive.getPose().getX() - trueX();
+                cameraSees(off, 0.0, taken);
+                assertTrue(drive.isPositionLost(), "in the loop of the reset");
+                loop();
+                cameraSees(off, 0.0, taken);
+                assertTrue(drive.isPositionLost(), "a loop later");
+                loop();
+                assertTrue(lostAlert());
+                cameraSees(off);
+                assertFalse(drive.isPositionLost(), "a frame from after the reset is used");
+            }
+        } finally {
+            DriverStationSim.setDsAttached(false);
+            DriverStationSim.notifyNewData();
+        }
+    }
+
     @Test
     void aSetPositionEndsTheLossButTheDriversHeadingButtonDoesNot() {
         loseThePositionAndHearTheWheelsAgain();
@@ -385,6 +425,33 @@ class LostPositionTest {
         assertTrue(silent.isPositionLost());
         silent.periodic();
         assertTrue(silent.isPositionLost());
+    }
+
+    /** The reading thread never started: not one sample since the robot code began. */
+    @Test
+    void whenTheReadingThreadNeverStartsTheAlertComesOn() {
+        for (FakeModuleIO module : modules) {
+            module.sampled = false;
+        }
+        SimHooks.stepTiming(1.0); // the rest of the robot code takes a while to start
+        drive = new SwerveDrive(config(), new GyroIO() {}, modules[0], modules[1], modules[2], modules[3]);
+        SimHooks.stepTiming(1.0);
+        for (int i = 0; i <= 11; i++) {
+            loop();
+            assertFalse(heldAlert(), "the thread may still be starting, loop " + i);
+        }
+        loop();
+        loop();
+        loop();
+        assertTrue(heldAlert());
+        assertTrue(drive.isPositionLost());
+        assertFalse(lostAlert(), "nothing was driven, so no distance is missing");
+
+        answerAll(); // it started late after all
+        loop();
+        loop();
+        assertFalse(heldAlert());
+        assertFalse(drive.isPositionLost());
     }
 
     private static SwerveConfig config() {

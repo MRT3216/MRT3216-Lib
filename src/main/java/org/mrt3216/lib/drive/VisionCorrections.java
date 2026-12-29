@@ -92,15 +92,19 @@ final class VisionCorrections {
         return recent.size();
     }
 
-    /** Applies one measurement, then again those captured after it. */
-    void add(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
+    /**
+     * Applies one measurement, then again those captured after it.
+     *
+     * @return whether it was used. An ignored one says nothing about the estimate.
+     */
+    boolean add(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
         if (!(newestOdometry - timestamp <= KEEP_SECS)) {
             // No odometry since a reset (the estimator ignores it), or older than what is kept: it
             // could only take newer corrections away.
-            return;
+            return false;
         }
         if (justReset || timestamp < usableFrom) {
-            return;
+            return false;
         }
         estimator.addVisionMeasurement(pose, timestamp, stdDevs);
         for (Measurement measurement : recent) {
@@ -111,5 +115,6 @@ final class VisionCorrections {
         }
         recent.add(new Measurement(timestamp, pose, stdDevs));
         recent.sort(Comparator.comparingDouble(Measurement::timestamp)); // stable
+        return true;
     }
 }

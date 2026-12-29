@@ -135,6 +135,9 @@ public class SwerveDrive extends SubsystemBase
      */
     private static final double POSITION_LOST_SECS = 0.25;
 
+    /** The first loop. The wheels have {@link #POSITION_LOST_SECS} from here to be heard at all. */
+    private double firstLoopSecs = Double.NaN;
+
     /** The last loop in which enough wheels said how the robot moved. */
     private double lastTrackedSecs = Double.NEGATIVE_INFINITY;
 
@@ -283,6 +286,10 @@ public class SwerveDrive extends SubsystemBase
 
     @Override
     public void periodic() {
+        if (Double.isNaN(firstLoopSecs)) {
+            firstLoopSecs = Timer.getTimestamp();
+        }
+
         // Outside the odometry lock: a slow CAN status read must not delay odometry sampling.
         canBusIO.updateInputs(canBusInputs);
         Logger.processInputs("Drive/CanBus", canBusInputs);
@@ -368,8 +375,9 @@ public class SwerveDrive extends SubsystemBase
         if (sampleCount > 0) {
             odometryHeldAlert.set(odometryHeld && odometryStarted);
             odometryStarted = true;
-        } else if (odometryStarted && wheelsSilentTooLong()) {
-            odometryHeldAlert.set(true); // no samples at all: the reading thread stopped
+        } else if (wheelsSilentTooLong()
+                && Timer.getTimestamp() - firstLoopSecs > POSITION_LOST_SECS) {
+            odometryHeldAlert.set(true); // no samples at all: the reading thread stopped or never began
         }
         updatePositionLost();
 
@@ -774,8 +782,10 @@ public class SwerveDrive extends SubsystemBase
     @Override
     public void addVisionMeasurement(
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
-        visionCorrections.add(visionRobotPose, timestampSeconds, stdDevs);
-        confirmPosition(visionRobotPose, timestampSeconds);
+        // An ignored frame, such as one from before a heading reset, did not correct the estimate.
+        if (visionCorrections.add(visionRobotPose, timestampSeconds, stdDevs)) {
+            confirmPosition(visionRobotPose, timestampSeconds);
+        }
     }
 
     /** Estimated heading at a past time, from the pose estimator's history (about 1.5 s). */
