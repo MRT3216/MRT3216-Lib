@@ -16,8 +16,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.auto.DriveToPose;
 import org.wpilib.hardware.hal.HAL;
+import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.simulation.AlertSim;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
@@ -93,6 +95,7 @@ class LostPositionTest {
     @AfterEach
     void putRight() {
         answerAll();
+        drive.setPose(new Pose2d(1.0, 1.0, Rotation2d.ZERO));
         loop(); // alerts are shared by every drive in this JVM, so none may stay on
         loop();
         DriverStationSim.setEnabled(false);
@@ -153,8 +156,44 @@ class LostPositionTest {
     }
 
     private static boolean heldAlert() {
-        return Arrays.stream(AlertSim.getActive())
-                .anyMatch(alert -> alert.text.startsWith("Too few swerve modules"));
+        return alertStartsWith("Too few swerve modules");
+    }
+
+    private static boolean lostAlert() {
+        return alertStartsWith("The robot lost track");
+    }
+
+    private static boolean alertStartsWith(String text) {
+        return Arrays.stream(AlertSim.getActive()).anyMatch(alert -> alert.text.startsWith(text));
+    }
+
+    /** Four wheels go silent at speed until the command stops the robot, then answer again. */
+    private void loseThePositionAndHearTheWheelsAgain() {
+        DriveToPose command = underWay(8.0);
+        for (FakeModuleIO module : modules) {
+            module.answers = false;
+        }
+        loop();
+        loopsUntilItEnds(command);
+        loop();
+        answerAll();
+        for (int i = 0; i < 20; i++) {
+            loop();
+        }
+        assertTrue(drive.isVelocityMeasured(), "the wheels answer again");
+        assertTrue(trueX() - drive.getPose().getX() > 0.4, "the missing distance stays missing");
+    }
+
+    /** A camera frame of where the robot stands, taken now, {@code off} meters wrong. */
+    private void cameraSees(double off) {
+        cameraSees(off, 0.0, Timer.getTimestamp());
+    }
+
+    private void cameraSees(double off, double headingDegrees, double timestamp) {
+        drive.addVisionMeasurement(
+                new Pose2d(trueX() + off, 0.0, Rotation2d.fromDegrees(headingDegrees)),
+                timestamp,
+                VecBuilder.fill(0.1, 0.1, Double.POSITIVE_INFINITY));
     }
 
     @Test
@@ -232,6 +271,108 @@ class LostPositionTest {
         assertTrue(modules[0].speedRadPerSec * WHEEL_RADIUS > 1.8);
         assertFalse(onTarget.atGoal());
         assertFalse(onTarget.isFinished());
+    }
+
+    /** Before, two good samples were enough, and the next command drove by a position 0.5 m off. */
+    @Test
+    void theNextCommandDoesNotDriveByThePositionFromBeforeTheLoss() {
+        loseThePositionAndHearTheWheelsAgain();
+        double stopped = trueX();
+        assertTrue(drive.isPositionLost());
+        assertTrue(lostAlert());
+        assertFalse(heldAlert(), "that one is about the wheels, and they answer");
+        DriveToPose there =
+                new DriveToPose(drive, drive::getPose, DriveToPose.Config.defaults(), true);
+        assertFalse(there.atGoal(), "at the wrong place");
+        DriveToPose next =
+                new DriveToPose(
+                        drive,
+                        () -> new Pose2d(8.0, 0.0, Rotation2d.ZERO),
+                        DriveToPose.Config.defaults(),
+                        false);
+        next.initialize();
+        next.execute();
+        assertTrue(next.isFinished());
+        next.end(false);
+        loop();
+        assertEquals(stopped, trueX(), 1e-9, "did not drive");
+    }
+
+    @Test
+    void aCameraThatAgreesEndsTheLossAndTheNextCommandArrives() {
+        loseThePositionAndHearTheWheelsAgain();
+        cameraSees(0.0);
+        assertTrue(drive.isPositionLost(), "one frame moves the estimate only part of the way");
+        for (int i = 0; i < 100 && drive.isPositionLost(); i++) {
+            loop();
+            cameraSees(0.0);
+        }
+        assertFalse(drive.isPositionLost());
+        assertEquals(trueX(), drive.getPose().getX(), 0.2);
+        loop();
+        assertFalse(lostAlert());
+        DriveToPose next =
+                new DriveToPose(
+                        drive,
+                        () -> new Pose2d(6.0, 0.0, Rotation2d.ZERO),
+                        DriveToPose.Config.defaults(),
+                        true);
+        next.initialize();
+        loopsUntilItEnds(next);
+        assertTrue(next.atGoal());
+    }
+
+    @Test
+    void aCameraFrameFromBeforeTheWheelsCameBackOrWithAnotherHeadingEndsNothing() {
+        loseThePositionAndHearTheWheelsAgain();
+        double estimate = drive.getPose().getX();
+        cameraSees(estimate - trueX(), 0.0, Timer.getTimestamp() - 21 * DT);
+        assertTrue(drive.isPositionLost(), "the robot may have moved after that frame");
+        cameraSees(estimate - trueX(), 15.0, Timer.getTimestamp());
+        assertTrue(drive.isPositionLost(), "the heading is 15 degrees off");
+        cameraSees(estimate - trueX(), 5.0, Timer.getTimestamp());
+        assertFalse(drive.isPositionLost());
+    }
+
+    @Test
+    void aSetPositionEndsTheLossButTheDriversHeadingButtonDoesNot() {
+        loseThePositionAndHearTheWheelsAgain();
+        DriverStationSim.setDsAttached(true);
+        DriverStationSim.notifyNewData();
+        drive.setPose(new Pose2d(drive.getPose().getTranslation(), Rotation2d.fromDegrees(30.0)));
+        assertTrue(drive.isPositionLost());
+        drive.setPose(new Pose2d(3.0, 1.0, Rotation2d.ZERO));
+        assertFalse(drive.isPositionLost());
+
+        // Set while the wheels are silent, it is lost again at the next loop: the robot may move.
+        for (FakeModuleIO module : modules) {
+            module.answers = false;
+        }
+        for (int i = 0; i < 15; i++) {
+            loop();
+        }
+        drive.setPose(new Pose2d(5.0, 1.0, Rotation2d.ZERO));
+        assertTrue(drive.isPositionLost());
+        answerAll();
+        loop();
+        loop();
+        assertTrue(drive.isPositionLost(), "no loop saw the wheels answer before the position was set");
+    }
+
+    /** An auto sets its start, often where the robot already believes it is. */
+    @Test
+    void anAutosStartingPoseEndsTheLossAlsoAtTheSamePlace() {
+        loseThePositionAndHearTheWheelsAgain();
+        DriverStationSim.setDsAttached(true);
+        DriverStationSim.setRobotMode(RobotMode.AUTONOMOUS);
+        DriverStationSim.notifyNewData();
+        try {
+            drive.setPose(drive.getPose());
+            assertFalse(drive.isPositionLost());
+        } finally {
+            DriverStationSim.setRobotMode(RobotMode.TELEOPERATED);
+            DriverStationSim.notifyNewData();
+        }
     }
 
     @Test
