@@ -11,9 +11,11 @@ import static org.mrt3216.lib.SimulatedMotors.CALL_TIMEOUT_SECS;
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.hardware.TalonFX;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -159,6 +161,61 @@ class PhoenixOdometryThreadTest {
             }
         } while (got != wanted && System.nanoTime() < end);
         assertEquals(wanted, got);
+    }
+
+    /**
+     * The thread stands still between its wait and its read, here because the main loop holds the lock.
+     * Its readings are then old, and the drive would drop them with the distance driven meanwhile.
+     */
+    @Test
+    void afterAStallTheReadingsAreNewOnes() throws InterruptedException {
+        CANBus bus = new CANBus("");
+        try (TalonFX talon = new TalonFX(56, bus)) {
+            StatusSignal<Angle> position = SimulatedMotors.awaitAnswer(talon).getPosition();
+            SimulatedMotors.setRate(position, RATE_HZ);
+            PhoenixOdometryThread thread = new PhoenixOdometryThread(); // never started: read by hand
+            thread.configure(RATE_HZ, true);
+            thread.registerSignal(position);
+            Queue<Boolean> good = thread.makeArrivingQueue(position);
+            Queue<Double> frameTimes = thread.makeFrameTimeQueue(position);
+            sampleUntil(thread, good, true, frameTimes);
+
+            double age = ageAfterStall(thread, frameTimes, 200);
+            assertTrue(good.remove(), "the motor never stopped sending");
+            assertTrue(age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS, "read " + age + " s old");
+
+            // A short stall leaves readings that still count, but stamped as if they were new
+            sampleUntil(thread, good, true, frameTimes);
+            age = ageAfterStall(thread, frameTimes, 30);
+            assertTrue(age <= PhoenixOdometryThread.MAX_SIGNAL_AGE_SECS, "read " + age + " s old");
+        }
+    }
+
+    /** Takes one sample that stands still before its read; how old its value was when that ended. */
+    private static double ageAfterStall(PhoenixOdometryThread thread, Queue<Double> frameTimes, long ms)
+            throws InterruptedException {
+        Thread reader = new Thread(() -> {
+            try {
+                thread.sampleOnce();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        double released;
+        PhoenixOdometryThread.ODOMETRY_LOCK.lock();
+        try {
+            reader.start();
+            while (!((ReentrantLock) PhoenixOdometryThread.ODOMETRY_LOCK).hasQueuedThread(reader)) {
+                assertTrue(reader.isAlive(), "it did not wait for the lock");
+                Thread.sleep(1);
+            }
+            Thread.sleep(ms);
+            released = Utils.getCurrentTimeSeconds();
+        } finally {
+            PhoenixOdometryThread.ODOMETRY_LOCK.unlock();
+        }
+        reader.join();
+        return released - frameTimes.remove();
     }
 
     /**

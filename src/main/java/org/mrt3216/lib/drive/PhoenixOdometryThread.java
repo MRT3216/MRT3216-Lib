@@ -305,6 +305,15 @@ public final class PhoenixOdometryThread extends Thread {
         // Save new data to queues
         ODOMETRY_LOCK.lock();
         try {
+            // Always read again. This thread can stand still between the wait and here: Java stops every
+            // thread to clean up memory, or the main loop holds the lock. The values are then from before
+            // that, and the drive would throw them away with the distance driven since. This does not
+            // wait. Without a stall a device can now and then be one message ahead of the others, which
+            // does not add up: positions are totals.
+            if (phoenixSignals.length > 0) {
+                BaseStatusSignal.refreshAll(phoenixSignals);
+            }
+
             // Sample time is now minus the average CAN latency. Phoenix timestamps use a
             // different clock from the robot's, so this is close but not exact.
             double timestamp = sampleTime(Timer.getMonotonicTimestamp(), phoenixSignals);
