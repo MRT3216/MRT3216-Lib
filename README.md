@@ -2,7 +2,7 @@
 
 Shared robot code for FRC Team 3216, used by MRT3216-2027-Testy and the 2027 competition robot.
 
-- WPILib **2027.1-1.0-beta** (Systemcore), Java 25, Commands v3
+- WPILib **2027.1-1.1-beta** (Systemcore), Java 25, Commands v3
 - AdvantageKit for logging and replay, Phoenix 6 swerve, PhotonVision and Limelight vision,
   BLine autos, YAMS mechanisms
 
@@ -156,7 +156,7 @@ This compiles the lib and runs its unit tests (`src/test`). CI runs the same com
 
 | Library | Version |
 |---|---|
-| WPILib / GradleRIO | 2027.1-1.0-beta |
+| WPILib / GradleRIO | 2027.1-1.1-beta |
 | AdvantageKit | 27.0.0-beta-1 |
 | Phoenix 6 | 27.0.0-beta-1 (devices need 27.0 firmware) |
 | PhotonLib | dev-v2027.0.0-alpha-2-112-g319fc015 (a snapshot built for the beta; no release yet) |

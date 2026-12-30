@@ -1,6 +1,6 @@
 # The WPILib beta branch
 
-Lib and Testy on WPILib 2027.1-1.0-beta with Commands v3 and BLine (Daniel, December 24, 2026). It is
+Lib and Testy on WPILib 2027.1-1.1-beta with Commands v3 and BLine (Daniel, December 24, 2026). It is
 for simulation. `main` stays on alpha 7, Commands v2 and PathPlanner.
 
 ## Before this can go to `main`

@@ -3,7 +3,7 @@
 // unit-tested on its own, in CI and on a laptop.
 plugins {
     id "java"
-    id "org.wpilib.GradleRIO" version "2027.1-1.0-beta"
+    id "org.wpilib.GradleRIO" version "2027.1-1.1-beta"
 }
 
 java {
