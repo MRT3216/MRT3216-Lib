@@ -16,6 +16,7 @@ import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform2d;
 import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.util.MathUtil;
 
 /** Chooses the spot in front of the nearest AprilTag, once, for a drive-to-tag button. */
 public final class TagApproach {
@@ -25,14 +26,18 @@ public final class TagApproach {
     /** Touching a tag counts as hitting it, also when rounding says it just misses. */
     private static final double CONTACT_METERS = 1e-6;
 
+    /** This close to half a turn, the robot may turn either way. */
+    private static final double HALF_TURN_TOLERANCE_RADIANS = Math.toRadians(10.0);
+
     private TagApproach() {}
 
     /**
      * The pose {@code approachDistanceMeters} in front of the nearest tag that faces the robot,
      * facing it. Tags the robot is behind are skipped: the spot in front of them is on the other side
      * of the field element, and the drive there is a straight line. There is no target either when that
-     * line to the chosen tag runs over a tag the robot is behind. Field elements without a tag are not
-     * known here, and neither is how far an element reaches around its tag.
+     * line to the chosen tag runs over a tag the robot is behind, or when a corner can swing over one while
+     * the robot turns to its new heading. Field elements without a tag are not known here, and neither is
+     * how far an element reaches around its tag.
      *
      * <p>It trusts {@code robot}: check that a camera has confirmed the position lately before calling.
      *
@@ -113,7 +118,13 @@ public final class TagApproach {
                 return true;
             }
         }
-        // In between it is turning, so beside the path a corner counts.
+        // It may turn at any time, also before it moves or once it is there: a corner swings past what is
+        // between the two headings.
+        if (cornerSwingsOver(
+                fromStart, path, robot.getRotation(), target.getRotation(), halfLength, halfWidth)) {
+            return true;
+        }
+        // Well on the way it can have any heading, so beside the path a corner always counts.
         double lengthSquared = path.getSquaredNorm();
         double along = lengthSquared > 0.0 ? fromStart.dot(path) / lengthSquared : 0.0;
         double reach =
@@ -151,6 +162,59 @@ public final class TagApproach {
             last = Math.min(last, Math.max(one, other));
         }
         return first <= last;
+    }
+
+    /**
+     * True when a corner can touch {@code point} while the robot turns the short way from one heading to the
+     * other, wherever along {@code path} it does that. Only a corner has to be looked at: between two
+     * corners the outline is closer to the center, so what it reaches there it also reaches at the first or
+     * the last heading.
+     */
+    private static boolean cornerSwingsOver(
+            Translation2d point,
+            Translation2d path,
+            Rotation2d from,
+            Rotation2d to,
+            double halfLength,
+            double halfWidth) {
+        // The part of the path on which the point is no farther from the center than a corner.
+        double radius = Math.hypot(halfLength, halfWidth) + CONTACT_METERS;
+        double length = path.getNorm();
+        double along = length > 0.0 ? point.dot(path) / length : 0.0;
+        double beside = Math.sqrt(Math.max(0.0, point.getSquaredNorm() - along * along));
+        if (beside > radius) {
+            return false;
+        }
+        double halfChord = Math.sqrt(radius * radius - beside * beside);
+        double first = Math.max(0.0, along - halfChord);
+        double last = Math.min(length, along + halfChord);
+        if (first > last) {
+            return false;
+        }
+        Translation2d step = length > 0.0 ? path.div(length) : Translation2d.ZERO;
+        Translation2d seenFirst = point.minus(step.times(first));
+        Translation2d seenLast = point.minus(step.times(last));
+        if (seenFirst.getNorm() < CONTACT_METERS || seenLast.getNorm() < CONTACT_METERS) {
+            return true; // under the center
+        }
+        // The directions in which the center sees the point there, and those a corner swings through.
+        double seenFrom = Math.atan2(seenFirst.getY(), seenFirst.getX());
+        double seenTurn = MathUtil.angleModulus(Math.atan2(seenLast.getY(), seenLast.getX()) - seenFrom);
+        double turn = MathUtil.angleModulus(to.getRadians() - from.getRadians());
+        if (Math.abs(turn) > Math.PI - HALF_TURN_TOLERANCE_RADIANS) {
+            return true; // about half a turn can go either way round
+        }
+        double halfOfBoth = (Math.abs(seenTurn) + Math.abs(turn)) / 2.0 + CONTACT_METERS;
+        for (double x : new double[] {-halfLength, halfLength}) {
+            for (double y : new double[] {-halfWidth, halfWidth}) {
+                double cornerMiddle = Math.atan2(y, x) + from.getRadians() + turn / 2.0;
+                double apart = MathUtil.angleModulus(seenFrom + seenTurn / 2.0 - cornerMiddle);
+                if (Math.abs(apart) <= halfOfBoth) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** True when the robot's center is on the side the tag's face points to (the tag's +X side). */
