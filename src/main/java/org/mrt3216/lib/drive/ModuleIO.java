@@ -32,13 +32,7 @@ public interface ModuleIO {
         public boolean driveProLicenseMissing = false;
 
         public boolean turnConnected = false;
-        /** True from an IO that has no encoder of its own to report, so its wheel is still driven. */
-        public boolean turnEncoderConnected = true;
-        /**
-         * Whether the turn motor and the turn encoder were both heard a moment ago. False long before the
-         * two debounced flags above. True from an IO that cannot tell, or a log from before this field.
-         */
-        public boolean turnFeedbackFresh = true;
+        public boolean turnEncoderConnected = false;
         public Rotation2d turnAbsolutePosition = Rotation2d.ZERO;
         public Rotation2d turnPosition = Rotation2d.ZERO;
         public double turnVelocityRadPerSec = 0.0;
