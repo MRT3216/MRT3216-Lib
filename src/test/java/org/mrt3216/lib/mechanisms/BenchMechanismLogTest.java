@@ -13,7 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.SeparateJvm;
-import org.wpilib.command2.Command;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.simulation.DriverStationSim;
 
 /**
@@ -61,11 +62,11 @@ class BenchMechanismLogTest {
             assertFalse(log.flag(OUTPUTS + "PositionLost"));
 
             Command goTo = mechanism.goToCommand(2.0);
-            goTo.initialize();
-            goTo.execute();
+            Scheduler.getDefault().schedule(goTo);
+            Scheduler.getDefault().run();
             for (double next : new double[] {1.0, 1.99, 2.01}) {
                 position[0] = next;
-                log.loop(mechanism::periodic);
+                log.loop(Scheduler.getDefault()::run);
                 assertEquals(next, log.number(INPUTS + "PositionRotations"));
                 assertEquals(2.0, log.number(OUTPUTS + "GoalRotations"));
                 assertEquals(next == 2.01, log.flag(OUTPUTS + "AtSetpoint"), "two readings there, at " + next);

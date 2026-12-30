@@ -279,11 +279,6 @@ class GyroReturnTest {
                 4.0,
                 RATE_HZ,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 }

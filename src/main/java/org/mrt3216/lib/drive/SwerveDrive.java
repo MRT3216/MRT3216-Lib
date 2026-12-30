@@ -5,20 +5,24 @@
 
 package org.mrt3216.lib.drive;
 
+import static org.wpilib.units.Units.Seconds;
 import static org.wpilib.units.Units.Volts;
 
 import java.util.Arrays;
 import java.util.Optional;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.util.EnergyTracker;
+import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.util.RateHistory;
 import org.mrt3216.lib.vision.VisionConsumer;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.SubsystemBase;
-import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.sysid.SysIdRoutine;
+import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
@@ -41,10 +45,17 @@ import org.wpilib.util.Alert;
  *
  * <p>Every decision reads logged inputs (never hardware directly), so a match log can be replayed
  * through this code and give the same answers. Robot code builds one with the IO implementations
- * for real, sim or replay, then wires PathPlanner with {@code AutoSetup.configurePathPlanner}.
+ * for real, sim or replay, then sets up BLine paths with {@code AutoSetup.configureBLine}.
  */
-public class SwerveDrive extends SubsystemBase
-        implements VisionConsumer, VisionConsumer.HeadingControl {
+public class SwerveDrive implements Mechanism, VisionConsumer, VisionConsumer.HeadingControl {
+    /**
+     * The pose until something sets one: facing away from the blue drivers, so a blue robot placed that
+     * way drives right at once. In WPILib's center frame that is 180 degrees, not 0. The alliance is not
+     * known yet, so red still has to reset its heading, or start with an auto that sets the pose.
+     */
+    static final Pose2d POSE_AT_START =
+            new Pose2d(Translation2d.ZERO, FieldFrame.CURRENT.awayFromDrivers(Alliance.BLUE));
+
     private final SwerveConfig config;
     private final GyroIO gyroIO;
     private final GyroIOInputsAutoLogged gyroInputs = new GyroIOInputsAutoLogged();
@@ -170,11 +181,11 @@ public class SwerveDrive extends SubsystemBase
         odometryGuard = new OdometryGuard(moduleTranslations, config.maxLinearSpeedMetersPerSec());
         poseEstimator =
                 new SwerveDrivePoseEstimator(
-                        kinematics, gyroHeading.heading(), odometryGuard.positions(), Pose2d.ZERO);
+                        kinematics, gyroHeading.heading(), odometryGuard.positions(), POSE_AT_START);
         visionCorrections = new VisionCorrections(poseEstimator::addVisionMeasurement);
         simTruePose =
                 RobotBase.isSimulation()
-                        ? new SimTruePose(kinematics, odometryGuard.positions(), Pose2d.ZERO)
+                        ? new SimTruePose(kinematics, odometryGuard.positions(), POSE_AT_START)
                         : null;
 
         // Start odometry thread (does nothing if no real hardware registered)
@@ -183,17 +194,19 @@ public class SwerveDrive extends SubsystemBase
         sysId =
                 new SysIdRoutine(
                         new SysIdRoutine.Config(
-                                null,
-                                null,
-                                null,
+                                SysIdRoutine.Config.DEFAULT_RAMP_RATE,
+                                SysIdRoutine.Config.DEFAULT_STEP_VOLTAGE,
+                                SysIdRoutine.Config.DEFAULT_TIMEOUT,
                                 (state) -> Logger.recordOutput("Drive/SysIdState", state.toString())),
-                        new SysIdRoutine.Mechanism(
+                        new SysIdRoutine.SysIdMechanism(
                                 // Checked before every voltage, the first one too: the command itself
                                 // is only asked whether it is done after it has driven.
                                 (voltage) ->
                                         runCharacterization(sysIdLimitReached() ? 0.0 : voltage.in(Volts)),
                                 null,
                                 this));
+
+        Scheduler.getDefault().addPeriodic(this::periodic);
     }
 
     /**
@@ -251,7 +264,10 @@ public class SwerveDrive extends SubsystemBase
         Logger.recordOutput("Drive/ImuMount/AccelDirection", imuMountCheck.accelDirection());
     }
 
-    @Override
+    /**
+     * Reads the hardware and updates odometry. Commands v3 has no {@code periodic()} on a mechanism,
+     * so the constructor registers this with the scheduler, which runs it before buttons and commands.
+     */
     public void periodic() {
         // Outside the odometry lock: a slow CAN status read must not delay odometry sampling.
         canBusIO.updateInputs(canBusInputs);
@@ -450,17 +466,20 @@ public class SwerveDrive extends SubsystemBase
             throw new IllegalArgumentException(
                     "A drive SysId test needs its clear floor in meters, above zero. Got " + roomMeters);
         }
-        return run(() -> runCharacterization(0.0))
-                .withTimeout(1.0)
-                .andThen(
-                        runOnce(
-                                () -> {
-                                    for (int i = 0; i < modules.length; i++) {
-                                        sysIdStartMeters[i] = modules[i].getPositionMeters();
-                                    }
-                                    sysIdRoomMeters = roomMeters;
-                                }))
-                .andThen(test.until(this::sysIdLimitReached));
+        Command pointForward =
+                runRepeatedly(() -> runCharacterization(0.0))
+                        .named("Point Modules Forward")
+                        .withTimeout(Seconds.of(1.0));
+        Command measureFromHere =
+                run(co -> {
+                            for (int i = 0; i < modules.length; i++) {
+                                sysIdStartMeters[i] = modules[i].getPositionMeters();
+                            }
+                            sysIdRoomMeters = roomMeters;
+                        })
+                        .named("Measure SysId Room");
+        Command limited = test.until(this::sysIdLimitReached).named(test.name() + " Within Room");
+        return pointForward.andThen(measureFromHere).andThen(limited).named("Drive " + test.name());
     }
 
     /** The wheel that went farthest or fastest decides, so one dead module cannot hide the motion. */

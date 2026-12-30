@@ -20,17 +20,18 @@ import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
 import org.mrt3216.lib.SimulatedMotors;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.Mechanism;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
-import yams.commands2.config.SmartMotorControllerConfig;
+import yams.commands3.config.SmartMotorControllerConfig;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.SmartMotorController;
 import yams.core.motorcontrollers.remote.TalonFXWrapper;
@@ -70,7 +71,7 @@ class MechanismIOYamsTest {
     /** With {@code vendorMotor}, YAMS says that this is the motor controller, not the TalonFX. */
     private static SmartMechanism mechanism(int canId, Object vendorMotor) {
         assertTrue(HAL.initialize());
-        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        var config = new SmartMotorControllerConfig(new Mechanism() {}).withGearing(10.0);
         TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
         return new BareMechanism(
                 new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
@@ -84,7 +85,7 @@ class MechanismIOYamsTest {
     private static TalonFXWrapper wrappingMotor(int canId, boolean continuous) {
         assertTrue(HAL.initialize());
         var config =
-                new SmartMotorControllerConfig(new SubsystemBase() {})
+                new SmartMotorControllerConfig(new Mechanism() {})
                         .withGearing(10.0)
                         .withClosedLoopController(20.0, 0.0, 0.0);
         if (continuous) {
@@ -145,22 +146,28 @@ class MechanismIOYamsTest {
             try (ScriptedTimes motor = new ScriptedTimes(saysItIsConnected ? 45 : 46)) {
                 motor.see(5.0, 5.02, 5.04);
                 Command goTo = motor.mechanism.goToCommand(0.0);
-                goTo.initialize();
-                goTo.execute();
+                Scheduler scheduler = Scheduler.getDefault();
+                scheduler.schedule(goTo);
+                scheduler.run();
                 motor.answers = saysItIsConnected;
                 motor.time = 5.05; // one more had arrived before the goal was set
                 for (int i = 0; i < 40; i++) {
-                    motor.mechanism.periodic();
-                    goTo.execute();
+                    scheduler.run();
                     assertFalse(motor.mechanism.atSetpoint(), "loop " + i);
-                    assertFalse(goTo.isFinished(), "loop " + i);
+                    assertTrue(scheduler.isRunning(goTo), "loop " + i);
                 }
                 // It answers again, still where it was.
                 motor.answers = true;
-                motor.see(5.9);
-                goTo.execute();
-                motor.see(5.92, 5.94);
-                assertTrue(goTo.isFinished());
+                // A disconnected motor had lost its goal, so it is set again on the first answer, and
+                // only what comes after that counts.
+                double[] times =
+                        saysItIsConnected ? new double[] {5.9, 5.92} : new double[] {5.9, 5.92, 5.94};
+                for (double t : times) {
+                    assertTrue(scheduler.isRunning(goTo), "before " + t);
+                    motor.time = t;
+                    scheduler.run();
+                }
+                assertFalse(scheduler.isRunning(goTo));
             }
         }
         DriverStationSim.resetData();
@@ -182,7 +189,7 @@ class MechanismIOYamsTest {
             assertFalse(mechanism.positionLost(), "still at " + mechanism.getPositionRotations());
             assertEquals(3.0, mechanism.getPositionRotations(), 0.02);
         } finally {
-            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+            TestScheduler.clear();
         }
     }
 
@@ -298,7 +305,7 @@ class MechanismIOYamsTest {
 
         @Override
         public void close() {
-            CommandScheduler.getInstance().unregisterSubsystem(mechanism);
+            TestScheduler.clear();
         }
     }
 
@@ -510,7 +517,7 @@ class MechanismIOYamsTest {
     @Test
     void theLoggedPositionIsTheOneThatIsTimed() throws InterruptedException {
         assertTrue(HAL.initialize());
-        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        var config = new SmartMotorControllerConfig(new Mechanism() {}).withGearing(10.0);
         TalonFX talon = SimulatedMotors.awaitAnswer(new TalonFX(35, new CANBus("")));
         MechanismIOYams io =
                 new MechanismIOYams(
@@ -561,7 +568,7 @@ class MechanismIOYamsTest {
     /** YAMS reads the position a little later than its time is read; {@code meanwhile} runs in between. */
     private static SmartMechanism slowlyRead(int canId, Runnable meanwhile) {
         var config =
-                new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+                new SmartMotorControllerConfig(new Mechanism() {}).withGearing(10.0);
         TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
         return new BareMechanism(
                 new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
@@ -634,7 +641,7 @@ class MechanismIOYamsTest {
                         arrives[0] = false;
                     }
                 };
-        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        var config = new SmartMotorControllerConfig(new Mechanism() {}).withGearing(10.0);
         TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(17, new CANBus("")));
         SmartMechanism mechanism =
                 new BareMechanism(
@@ -671,7 +678,7 @@ class MechanismIOYamsTest {
     private static SmartMechanism mechanismWithEncoder(
             int canId, Object encoder, boolean used, TalonFXConfiguration talonConfig) {
         var config =
-                new SmartMotorControllerConfig(new SubsystemBase() {})
+                new SmartMotorControllerConfig(new Mechanism() {})
                         .withGearing(10.0)
                         .withVendorConfig(talonConfig)
                         .withExternalEncoder(encoder)
@@ -682,7 +689,7 @@ class MechanismIOYamsTest {
 
     private static SmartMechanism withPhoenixConfig(int canId, TalonFXConfiguration talonConfig) {
         var config =
-                new SmartMotorControllerConfig(new SubsystemBase() {})
+                new SmartMotorControllerConfig(new Mechanism() {})
                         .withGearing(10.0)
                         .withVendorConfig(talonConfig);
         TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
@@ -698,7 +705,7 @@ class MechanismIOYamsTest {
             for (boolean inverted : new boolean[] {false, true}) {
                 String what = gearing + " to 1, inverted " + inverted;
                 var config =
-                        new SmartMotorControllerConfig(new SubsystemBase() {})
+                        new SmartMotorControllerConfig(new Mechanism() {})
                                 .withGearing(gearing)
                                 .withMotorInverted(inverted);
                 var motor = new TalonFXWrapper(talon, DCMotor.getKrakenX60(1), config);

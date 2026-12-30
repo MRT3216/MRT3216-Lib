@@ -1,0 +1,26 @@
+diff --git a/build.gradle b/build.gradle
+index ad6cac1..e214836 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -26,7 +26,7 @@ repositories {
+ }
+ 
+ ext {
+-    wpiVersion = "2027.0.0-alpha-7"
++    wpiVersion = "2027.1-1.0-beta"
+ }
+ 
+ configurations {
+diff --git a/src/test/java/bline/commands/ExecutionContractTest.java b/src/test/java/bline/commands/ExecutionContractTest.java
+index dd6fcf3..25dc5c9 100644
+--- a/src/test/java/bline/commands/ExecutionContractTest.java
++++ b/src/test/java/bline/commands/ExecutionContractTest.java
+@@ -27,7 +27,7 @@ class ExecutionContractTest {
+ 
+     private static class Robot {
+         final Subsystem subsystem = new Subsystem() {};
+-        final Mechanism mechanism = new Mechanism() {};
++        final Mechanism mechanism = new Mechanism() { @Override public boolean controllableDuringDisabled() { return true; } };
+         Pose2d pose = new Pose2d();
+         ChassisVelocities output = new ChassisVelocities();
+         int resets;

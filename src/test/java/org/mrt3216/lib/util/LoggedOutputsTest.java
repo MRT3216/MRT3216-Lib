@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.SeparateJvm;
 import org.wpilib.networktables.DoubleEntry;
@@ -34,6 +35,7 @@ class LoggedOutputsTest {
         }
 
         private static void check() throws Exception {
+            Logger.setTunablePrefix(""); // as MrtRobot does, so the names start with /Tuning
             LogCapture log = LogCapture.startLogger();
             matchSummary(log);
             systemLoad(log);

@@ -19,11 +19,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.SubsystemBase;
-import org.wpilib.command2.button.Trigger;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Mechanism;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.Trigger;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
 import org.wpilib.hardware.hal.HAL;
@@ -48,37 +47,37 @@ class TagApproachTest {
     @Test
     void choosesNearestTagAndFacesItFromOneMeterAway() {
         Field field = field(
-                new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)),
-                new FieldTag(2, new Pose3d(3.0, 4.0, 0.5, Rotation3d.ZERO)));
-        Pose2d target = target(field, new Pose2d(5.0, 4.0, Rotation2d.ZERO)).orElseThrow();
-        assertEquals(4.0, target.getX(), EPS);
-        assertEquals(4.0, target.getY(), EPS);
+                new FieldTag(1, new Pose3d(0.0, 0.0, 0.5, Rotation3d.ZERO)),
+                new FieldTag(2, new Pose3d(-5.0, 0.0, 0.5, Rotation3d.ZERO)));
+        Pose2d target = target(field, new Pose2d(-3.0, 0.0, Rotation2d.ZERO)).orElseThrow();
+        assertEquals(-4.0, target.getX(), EPS);
+        assertEquals(0.0, target.getY(), EPS);
         assertEquals(0.0, target.getRotation().minus(Rotation2d.PI).getRadians(), EPS);
     }
 
     @Test
     void returnsNoTargetWhenNoTagIsInRange() {
-        Field field = field(new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)));
-        assertTrue(target(field, Pose2d.ZERO).isEmpty());
+        Field field = field(new FieldTag(1, new Pose3d(0.0, 0.0, 0.5, Rotation3d.ZERO)));
+        assertTrue(target(field, new Pose2d(-8.0, -4.0, Rotation2d.ZERO)).isEmpty());
         assertTrue(target(field(), Pose2d.ZERO).isEmpty());
     }
 
     @Test
     void returnsNoTargetWhenApproachWouldLeaveField() {
-        Field field = field(new FieldTag(1, new Pose3d(15.5, 4.0, 0.5, Rotation3d.ZERO)));
-        assertTrue(target(field, new Pose2d(14.0, 4.0, Rotation2d.ZERO)).isEmpty());
+        Field field = field(new FieldTag(1, new Pose3d(7.5, 0.0, 0.5, Rotation3d.ZERO)));
+        assertTrue(target(field, new Pose2d(6.0, 0.0, Rotation2d.ZERO)).isEmpty());
     }
 
     @Test
     void returnsNoTargetWhenTheBumpersWouldCrossTheBoundary() {
-        // The robot's center (15.95, 4) is on the 16 m field, but its back bumper would be at 16.37.
-        Field field = field(new FieldTag(1, new Pose3d(14.95, 4.0, 0.5, Rotation3d.ZERO)));
-        assertTrue(target(field, new Pose2d(13.0, 4.0, Rotation2d.ZERO)).isEmpty());
+        // The robot's center (7.95, 0) is on the 16 m field (X from -8 to 8), but its back bumper would be at 8.37.
+        Field field = field(new FieldTag(1, new Pose3d(6.95, 0.0, 0.5, Rotation3d.ZERO)));
+        assertTrue(target(field, new Pose2d(5.0, 0.0, Rotation2d.ZERO)).isEmpty());
 
-        // With room for the whole footprint (back bumper at 15.92) the target is accepted.
-        Field roomy = field(new FieldTag(1, new Pose3d(14.5, 4.0, 0.5, Rotation3d.ZERO)));
-        Pose2d roomyTarget = target(roomy, new Pose2d(13.0, 4.0, Rotation2d.ZERO)).orElseThrow();
-        assertEquals(15.5, roomyTarget.getX(), EPS);
+        // With room for the whole footprint (back bumper at 7.92) the target is accepted.
+        Field roomy = field(new FieldTag(1, new Pose3d(6.5, 0.0, 0.5, Rotation3d.ZERO)));
+        Pose2d roomyTarget = target(roomy, new Pose2d(5.0, 0.0, Rotation2d.ZERO)).orElseThrow();
+        assertEquals(7.5, roomyTarget.getX(), EPS);
     }
 
     @Test
@@ -86,9 +85,9 @@ class TagApproachTest {
         Field field = field();
         // 0.5 m from the side wall: fits facing along the wall (half width 0.42), not across it.
         assertTrue(TagApproach.footprintInsideField(
-                field, new Pose2d(8.0, 0.5, Rotation2d.ZERO), 1.2, 0.84));
+                field, new Pose2d(0.0, -3.5, Rotation2d.ZERO), 1.2, 0.84));
         assertFalse(TagApproach.footprintInsideField(
-                field, new Pose2d(8.0, 0.5, Rotation2d.fromDegrees(90.0)), 1.2, 0.84));
+                field, new Pose2d(0.0, -3.5, Rotation2d.fromDegrees(90.0)), 1.2, 0.84));
     }
 
     @Test
@@ -97,14 +96,14 @@ class TagApproachTest {
         // it fits 0.75 m from the wall but not 0.70 m.
         Field field = field();
         Rotation2d diagonal = Rotation2d.fromDegrees(45.0);
-        assertTrue(TagApproach.footprintInsideField(field, new Pose2d(8.0, 0.75, diagonal), 1.2, 0.84));
-        assertFalse(TagApproach.footprintInsideField(field, new Pose2d(8.0, 0.70, diagonal), 1.2, 0.84));
+        assertTrue(TagApproach.footprintInsideField(field, new Pose2d(0.0, -3.25, diagonal), 1.2, 0.84));
+        assertFalse(TagApproach.footprintInsideField(field, new Pose2d(0.0, -3.3, diagonal), 1.2, 0.84));
     }
 
     @Test
     void invalidSettingsNeverProduceATarget() {
-        Field field = field(new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)));
-        Pose2d robot = new Pose2d(7.0, 4.0, Rotation2d.ZERO);
+        Field field = field(new FieldTag(1, new Pose3d(0.0, 0.0, 0.5, Rotation3d.ZERO)));
+        Pose2d robot = new Pose2d(-1.0, 0.0, Rotation2d.ZERO);
         double nan = Double.NaN;
         assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, SIZE, SIZE).isPresent());
         assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, nan, 1.0, SIZE, SIZE).isEmpty());
@@ -123,7 +122,7 @@ class TagApproachTest {
                     OFFICIAL_FIELD,
                     "official");
 
-    private static final class FakeDrive extends SubsystemBase {}
+    private static final class FakeDrive implements Mechanism {}
 
     private final AtomicBoolean xHeld = new AtomicBoolean(false);
     private final AtomicBoolean fms = new AtomicBoolean(false);
@@ -133,13 +132,13 @@ class TagApproachTest {
     private FakeDrive drive;
     private Command teleop;
 
-    private CommandScheduler bind() {
+    private Scheduler bind() {
         assertTrue(HAL.initialize());
         DriverStationSim.setEnabled(true);
         DriverStationSim.notifyNewData();
-        CommandScheduler scheduler = CommandScheduler.getInstance();
+        Scheduler scheduler = Scheduler.getDefault();
         drive = new FakeDrive();
-        teleop = Commands.idle(drive).ignoringDisable(true);
+        teleop = drive.idle();
         drive.setDefaultCommand(teleop);
         TagMapInterlock interlock = new TagMapInterlock(PRACTICE, fms::get);
         interlock
@@ -151,46 +150,42 @@ class TagApproachTest {
                                     return nextTarget.get();
                                 },
                                 target ->
-                                        Commands.run(() -> driveTargets.add(target), drive)
-                                                .ignoringDisable(true)));
+                                        drive.runRepeatedly(() -> driveTargets.add(target)).named("Approach")));
         scheduler.run();
-        assertTrue(teleop.isScheduled(), "teleop drive runs by default");
+        assertTrue(scheduler.isRunning(teleop), "teleop drive runs by default");
         return scheduler;
     }
 
     /** Other test classes share this JVM's scheduler: start from an empty one. */
     @BeforeEach
     void freshScheduler() {
-        CommandScheduler.getInstance().cancelAll();
-        CommandScheduler.getInstance().unregisterAllSubsystems();
-        CommandScheduler.getInstance().getActiveButtonLoop().clear();
+        HAL.initialize();
+        Scheduler.getDefault().cancelAll();
+        Scheduler.getDefault().getDefaultEventLoop().clear();
     }
 
     @AfterEach
     void clearScheduler() {
-        CommandScheduler.getInstance().cancelAll();
-        CommandScheduler.getInstance().getActiveButtonLoop().clear();
-        if (drive != null) {
-            CommandScheduler.getInstance().unregisterSubsystem(drive);
-        }
+        Scheduler.getDefault().cancelAll();
+        Scheduler.getDefault().getDefaultEventLoop().clear();
         DriverStationSim.setEnabled(false);
         DriverStationSim.notifyNewData();
     }
 
     @Test
     void noValidTargetLeavesTheTeleopDriveRunning() {
-        CommandScheduler scheduler = bind();
+        Scheduler scheduler = bind();
         xHeld.set(true);
         scheduler.run();
         scheduler.run();
         assertEquals(1, targetCalls.get());
-        assertTrue(teleop.isScheduled(), "X with no tag in range does not take the drive");
+        assertTrue(scheduler.isRunning(teleop), "X with no tag in range does not take the drive");
         assertTrue(driveTargets.isEmpty());
     }
 
     @Test
     void heldXDrivesToTheTargetChosenAtThePressThenReleasesTheDrive() {
-        CommandScheduler scheduler = bind();
+        Scheduler scheduler = bind();
         Pose2d first = new Pose2d(4.0, 4.0, Rotation2d.PI);
         nextTarget.set(Optional.of(first));
         xHeld.set(true);
@@ -200,14 +195,14 @@ class TagApproachTest {
             scheduler.run();
         }
         assertEquals(1, targetCalls.get(), "the target is chosen once per press");
-        assertFalse(teleop.isScheduled(), "the approach has the drive");
+        assertFalse(scheduler.isRunning(teleop), "the approach has the drive");
         assertFalse(driveTargets.isEmpty());
         assertTrue(driveTargets.stream().allMatch(first::equals), "the target stays fixed while held");
 
         xHeld.set(false);
         scheduler.run();
         scheduler.run();
-        assertTrue(teleop.isScheduled(), "releasing X gives the drive back to teleop");
+        assertTrue(scheduler.isRunning(teleop), "releasing X gives the drive back to teleop");
         int afterRelease = driveTargets.size();
         scheduler.run();
         assertEquals(afterRelease, driveTargets.size(), "the approach stopped");
@@ -215,7 +210,7 @@ class TagApproachTest {
 
     @Test
     void aSecondPressChoosesAFreshTargetExactlyOnce() {
-        CommandScheduler scheduler = bind();
+        Scheduler scheduler = bind();
         Pose2d first = new Pose2d(4.0, 4.0, Rotation2d.PI);
         Pose2d second = new Pose2d(9.0, 2.0, Rotation2d.ZERO);
         nextTarget.set(Optional.of(first));
@@ -237,17 +232,17 @@ class TagApproachTest {
     @Test
     void trippingTheTagMapInterlockCancelsAHeldApproach() {
         assertTrue(PRACTICE.practice(), () -> PRACTICE.loadError().orElse(""));
-        CommandScheduler scheduler = bind();
+        Scheduler scheduler = bind();
         nextTarget.set(Optional.of(new Pose2d(4.0, 4.0, Rotation2d.PI)));
         xHeld.set(true);
         scheduler.run();
         scheduler.run();
-        assertFalse(teleop.isScheduled());
+        assertFalse(scheduler.isRunning(teleop));
 
         fms.set(true);
         scheduler.run();
         scheduler.run();
-        assertTrue(teleop.isScheduled(), "the interlock cancels the approach while X is held");
+        assertTrue(scheduler.isRunning(teleop), "the interlock cancels the approach while X is held");
         int afterTrip = driveTargets.size();
         scheduler.run();
         assertEquals(afterTrip, driveTargets.size());
@@ -255,8 +250,8 @@ class TagApproachTest {
 
     @Test
     void everySizeAndDistanceMustBeARealNumberInItsRange() {
-        Field field = field(new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)));
-        Pose2d robot = new Pose2d(9.0, 4.0, Rotation2d.ZERO);
+        Field field = field(new FieldTag(1, new Pose3d(0.0, 0.0, 0.5, Rotation3d.ZERO)));
+        Pose2d robot = new Pose2d(1.0, 0.0, Rotation2d.ZERO);
         double infinite = Double.POSITIVE_INFINITY;
         double[][] good = {{4.0, 1.0, SIZE, SIZE}, {infinite, 1.0, SIZE, SIZE}, {4.0, 0.0, SIZE, SIZE}};
         double[][] bad = {
@@ -285,38 +280,38 @@ class TagApproachTest {
 
     @Test
     void theRangeIncludesTheLimitAndMayBeZero() {
-        Field field = field(new FieldTag(1, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO)));
-        assertTrue(target(field, new Pose2d(12.0, 4.0, Rotation2d.ZERO)).isPresent(), "4 m away");
-        assertTrue(target(field, new Pose2d(12.01, 4.0, Rotation2d.ZERO)).isEmpty());
-        Pose2d onTheTag = new Pose2d(8.0, 4.0, Rotation2d.ZERO);
+        Field field = field(new FieldTag(1, new Pose3d(0.0, 0.0, 0.5, Rotation3d.ZERO)));
+        assertTrue(target(field, new Pose2d(4.0, 0.0, Rotation2d.ZERO)).isPresent(), "4 m away");
+        assertTrue(target(field, new Pose2d(4.01, 0.0, Rotation2d.ZERO)).isEmpty());
+        Pose2d onTheTag = new Pose2d(0.0, 0.0, Rotation2d.ZERO);
         assertTrue(TagApproach.poseInFrontOfNearestTag(field, onTheTag, 0.0, 1.0, SIZE, SIZE).isPresent());
     }
 
     @Test
     void theNearestTagWinsWhereverItIsInTheListAndTheFirstOfTwoEquals() {
-        FieldTag near = new FieldTag(1, new Pose3d(6.0, 4.0, 0.5, Rotation3d.ZERO));
-        FieldTag far = new FieldTag(2, new Pose3d(8.0, 4.0, 0.5, Rotation3d.ZERO));
-        FieldTag opposite = new FieldTag(3, new Pose3d(4.0, 4.0, 0.5, Rotation3d.ZERO));
-        Pose2d robot = new Pose2d(5.0, 4.0, Rotation2d.ZERO);
+        FieldTag near = new FieldTag(1, new Pose3d(-2.0, 0.0, 0.5, Rotation3d.ZERO));
+        FieldTag far = new FieldTag(2, new Pose3d(0.0, 0.0, 0.5, Rotation3d.ZERO));
+        FieldTag opposite = new FieldTag(3, new Pose3d(-4.0, 0.0, 0.5, Rotation3d.ZERO));
+        Pose2d robot = new Pose2d(-3.0, 0.0, Rotation2d.ZERO);
         for (Field field : List.of(field(near, far), field(far, near), field(near, opposite))) {
-            assertEquals(7.0, target(field, robot).orElseThrow().getX(), EPS);
+            assertEquals(-1.0, target(field, robot).orElseThrow().getX(), EPS);
         }
         // Level with the robot along the field, but across it.
-        FieldTag across = new FieldTag(4, new Pose3d(5.0, 1.0, 0.5, Rotation3d.ZERO));
-        assertEquals(7.0, target(field(across, near), robot).orElseThrow().getX(), EPS);
+        FieldTag across = new FieldTag(4, new Pose3d(-3.0, -3.0, 0.5, Rotation3d.ZERO));
+        assertEquals(-1.0, target(field(across, near), robot).orElseThrow().getX(), EPS);
     }
 
     /** Straight out from the tag, with the length of the robot along that line. */
     @Test
     void theTargetIsInLineWithTheTagAndTheRobotsLengthPointsAtIt() {
         // The tag looks along the side wall, 0.5 m from it: 1.2 m long fits there, 1.2 m wide does not.
-        Field field = field(new FieldTag(1, new Pose3d(8.0, 0.5, 0.5, Rotation3d.ZERO)));
-        Pose2d robot = new Pose2d(9.0, 1.0, Rotation2d.ZERO);
+        Field field = field(new FieldTag(1, new Pose3d(0.0, -3.5, 0.5, Rotation3d.ZERO)));
+        Pose2d robot = new Pose2d(1.0, -3.0, Rotation2d.ZERO);
         Optional<Pose2d> target =
                 TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 1.2, 0.8);
         assertTrue(target.isPresent(), "0.8 m wide fits");
-        assertEquals(9.0, target.get().getX(), EPS);
-        assertEquals(0.5, target.get().getY(), EPS);
+        assertEquals(1.0, target.get().getX(), EPS);
+        assertEquals(-3.5, target.get().getY(), EPS);
         assertTrue(TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, 1.0, 0.8, 1.2).isEmpty());
     }
 
@@ -324,8 +319,8 @@ class TagApproachTest {
     @Test
     void theFootprintMayTouchEachWallButNotCrossIt() {
         Field field = field();
-        double[][] touching = {{0.5, 4.0}, {15.5, 4.0}, {8.0, 0.5}, {8.0, 7.5}};
-        double[][] crossing = {{0.49, 4.0}, {15.51, 4.0}, {8.0, 0.49}, {8.0, 7.51}};
+        double[][] touching = {{-7.5, 0.0}, {7.5, 0.0}, {0.0, -3.5}, {0.0, 3.5}};
+        double[][] crossing = {{-7.51, 0.0}, {7.51, 0.0}, {0.0, -3.51}, {0.0, 3.51}};
         for (int wall = 0; wall < 4; wall++) {
             Pose2d touches = new Pose2d(touching[wall][0], touching[wall][1], Rotation2d.ZERO);
             Pose2d crosses = new Pose2d(crossing[wall][0], crossing[wall][1], Rotation2d.ZERO);

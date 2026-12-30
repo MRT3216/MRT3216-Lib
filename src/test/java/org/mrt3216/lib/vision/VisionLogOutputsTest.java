@@ -19,9 +19,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.Logger;
+import org.mrt3216.lib.TestScheduler;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.fields.FieldTag;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
@@ -150,7 +152,7 @@ class VisionLogOutputsTest {
         logger("entry").set(null, entryBefore);
         logger("outputTable").set(null, outputsBefore);
         SimHooks.resumeTiming();
-        CommandScheduler.getInstance().unregisterSubsystem(vision);
+        TestScheduler.clear();
     }
 
     private static Field logger(String name) throws ReflectiveOperationException {
@@ -165,7 +167,7 @@ class VisionLogOutputsTest {
     }
 
     private void useInstead(VisionConsumer drive, CameraConfig config, VisionIO io) {
-        CommandScheduler.getInstance().unregisterSubsystem(vision);
+        TestScheduler.clear();
         vision =
                 new Vision(drive, FIELD, Set.of(), VisionParams.defaults(), List.of(config), io);
     }
@@ -173,16 +175,15 @@ class VisionLogOutputsTest {
     /** Runs the command to its end as the scheduler does, and returns how long it took. */
     private double run(Command command) {
         double start = Timer.getTimestamp();
-        vision.periodic();
-        command.initialize();
+        Scheduler scheduler = Scheduler.getDefault();
+        scheduler.schedule(command);
+        assertTrue(scheduler.isScheduledOrRunning(command), "refused");
         for (int i = 0; i < 500; i++) {
-            command.execute();
-            if (command.isFinished()) {
-                command.end(false);
+            scheduler.run(); // vision first, then the command
+            if (!scheduler.isScheduledOrRunning(command)) {
                 return Timer.getTimestamp() - start;
             }
             SimHooks.stepTiming(0.02);
-            vision.periodic();
         }
         throw new AssertionError("still running after 10 s");
     }
@@ -216,7 +217,7 @@ class VisionLogOutputsTest {
     @Test
     void aMountThatDiffersFromCadIsLoggedInCentimetersAndDegrees() {
         Command command = vision.transformCheckCommand(1, 1, () -> ROBOT);
-        assertTrue(command.runsWhenDisabled(), "the robot stands still, disabled, for this");
+        assertTrue(RobotState.isDisabled(), "the robot stands still, disabled, for this");
         double seconds = run(command);
         assertEquals(2.0, seconds, 0.1, "averages for 2 s");
         assertEquals(100.0, logged().get(key("Samples")).getInteger(), 5.0);

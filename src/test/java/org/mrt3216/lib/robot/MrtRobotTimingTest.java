@@ -17,10 +17,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.util.MatchSummary;
-import org.wpilib.command2.Command;
+import org.wpilib.command3.Command;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.simulation.DriverStationSim;
-import org.wpilib.simulation.RoboRioSim;
+import org.wpilib.simulation.SystemcoreSim;
 import org.wpilib.system.RobotController;
 
 /**
@@ -147,6 +147,8 @@ class MrtRobotTimingTest {
         if (libraryPath != null) {
             command.add("-Djava.library.path=" + libraryPath);
         }
+        // Commands v3 needs this; GradleRIO passes it to tests, the simulator and the robot.
+        command.addAll(List.of("--add-opens", "java.base/jdk.internal.vm=ALL-UNNAMED"));
         command.addAll(
                 List.of("-cp", System.getProperty("java.class.path"), RobotProcess.class.getName()));
         command.addAll(List.of(args));
@@ -180,7 +182,7 @@ class MrtRobotTimingTest {
             HAL.initialize();
             DriverStationSim.setEnabled(false);
             DriverStationSim.notifyNewData();
-            RoboRioSim.setVInVoltage(11.0); // low, so only the hold time keeps the alert off
+            SystemcoreSim.setVInVoltage(11.0); // low, so only the hold time keeps the alert off
 
             long start = System.nanoTime();
             MinimalRobot robot = new MinimalRobot(List.of(args).contains(CRASH));

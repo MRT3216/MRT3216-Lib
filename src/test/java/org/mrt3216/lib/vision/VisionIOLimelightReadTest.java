@@ -64,8 +64,8 @@ class VisionIOLimelightReadTest {
         hasTarget = table.getDoubleTopic("tv").publish();
         tx = table.getDoubleTopic("tx").publish();
         ty = table.getDoubleTopic("ty").publish();
-        megatag1 = table.getDoubleArrayTopic("botpose_wpiblue").publish();
-        megatag2 = table.getDoubleArrayTopic("botpose_orb_wpiblue").publish();
+        megatag1 = table.getDoubleArrayTopic("botpose").publish();
+        megatag2 = table.getDoubleArrayTopic("botpose_orb").publish();
     }
 
     @AfterEach
@@ -101,8 +101,9 @@ class VisionIOLimelightReadTest {
     void headingAndTurnRateGoOutInDegrees() {
         try (var sent = table.getDoubleArrayTopic("robot_orientation_set").subscribe(new double[0])) {
             io.setRobotOrientation(Rotation2d.fromDegrees(30.0), Math.PI / 2);
+            // Its X points away from the blue wall, WPILib's toward it: half a turn.
             // yaw, yaw rate, pitch, pitch rate, roll, roll rate
-            assertArrayEquals(new double[] {30.0, 90.0, 0.0, 0.0, 0.0, 0.0}, sent.get(), EPS);
+            assertArrayEquals(new double[] {-150.0, 90.0, 0.0, 0.0, 0.0, 0.0}, sent.get(), EPS);
         }
     }
 
@@ -163,11 +164,12 @@ class VisionIOLimelightReadTest {
         RobotPoseObservation second = inputs.robotPoses[1];
         // MegaTag 1 is only logged and MegaTag 2 is fused, so the two must not trade places.
         assertEquals(RobotPoseType.MEGATAG_1, first.type());
-        assertEquals(4.0, first.robotPose().getX(), EPS);
+        assertEquals(-4.0, first.robotPose().getX(), EPS);
+        assertEquals(-2.0, first.robotPose().getY(), EPS);
         assertEquals(2, first.tagCount());
         assertEquals(0, first.firstTagIndex());
         assertEquals(RobotPoseType.MEGATAG_2, second.type());
-        assertEquals(5.0, second.robotPose().getX(), EPS);
+        assertEquals(-5.0, second.robotPose().getX(), EPS);
         assertEquals(1, second.tagCount());
         assertEquals(2, second.firstTagIndex());
         assertArrayEquals(new int[] {3, 4, 5}, inputs.robotPoseTagIds);
@@ -195,7 +197,7 @@ class VisionIOLimelightReadTest {
                 parse(botpose(4.0, 0.0, 5), new ArrayList<>()).get(0).robotPose().getRotation();
         assertEquals(1.0, Math.toDegrees(rotation.getX()), 1e-6);
         assertEquals(-2.0, Math.toDegrees(rotation.getY()), 1e-6);
-        assertEquals(90.0, Math.toDegrees(rotation.getZ()), 1e-6);
+        assertEquals(-90.0, Math.toDegrees(rotation.getZ()), 1e-6, "turned half way");
     }
 
     /** The average tag distance is the tenth number, but only a whole header can be trusted. */

@@ -49,6 +49,7 @@ final class RobotStorageLog extends WPILOGWriter {
 
     RobotStorageLog(Path folder, LongSupplier freeBytes, BooleanSupplier stickMounted) {
         super(folder.toString());
+        withNoCompression(); // the Logs site reads .wpilog, not .wpilogxz
         this.folder = folder.toFile();
         this.freeBytes = freeBytes;
         this.stickMounted = stickMounted;
@@ -83,7 +84,7 @@ final class RobotStorageLog extends WPILOGWriter {
 
     @Override
     public void putTable(LogTable table) {
-        long now = table.getTimestamp();
+        long now = table.getTimestampNanos();
         if (firstNanos < 0) {
             firstNanos = now;
         }

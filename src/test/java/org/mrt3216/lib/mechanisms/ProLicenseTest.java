@@ -19,12 +19,12 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
-import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command3.Mechanism;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.units.Units;
-import yams.commands2.config.SmartMotorControllerConfig;
+import yams.commands3.config.SmartMotorControllerConfig;
 import yams.core.mechanisms.SmartMechanism;
 import yams.core.motorcontrollers.remote.TalonFXWrapper;
 
@@ -63,7 +63,7 @@ class ProLicenseTest {
     }
 
     private static SmartMotorControllerConfig config() {
-        return new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        return new SmartMotorControllerConfig(new Mechanism() {}).withGearing(10.0);
     }
 
     @Test

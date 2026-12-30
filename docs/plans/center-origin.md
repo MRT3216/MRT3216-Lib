@@ -1,5 +1,7 @@
 # Moving to WPILib 2027's center origin
 
+**Done on the beta branch, in Lib and Testy, in simulation (docs/wpilib-beta.md).**
+
 WPILib 2027 beta 1 moves the field origin from the blue corner to the center of the field and points
 X toward the blue wall ([coordinate system](https://docs.wpilib.org/en/2027/docs/software/basic-programming/coordinate-system.html),
 [allwpilib #9590](https://github.com/wpilibsuite/allwpilib/pull/9590)). Nothing fails to compile: a

@@ -13,6 +13,9 @@ import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
+import org.wpilib.simulation.DriverStationSim;
+import org.wpilib.command3.Scheduler;
 import org.mrt3216.lib.auto.DriveToPose;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.wpilib.hardware.hal.HAL;
@@ -190,13 +193,22 @@ class DeadWheelSpeedTest {
         move(1.0, 0.0, 0.0);
         DriveToPose command =
                 new DriveToPose(drive, drive::getPose, DriveToPose.Config.defaults(), true);
-        command.initialize();
-        command.execute();
-        assertFalse(command.isFinished(), "it still moves");
-        move(0.0, 0.0, 0.0);
-        command.execute();
-        assertTrue(command.isFinished());
-        command.end(false);
+        TestScheduler.clear(); // move() runs the drive's periodic itself
+        DriverStationSim.setEnabled(true);
+        DriverStationSim.notifyNewData();
+        try {
+            Scheduler scheduler = Scheduler.getDefault();
+            scheduler.schedule(command);
+            scheduler.run();
+            assertTrue(scheduler.isRunning(command), "it still moves");
+            move(0.0, 0.0, 0.0);
+            scheduler.run();
+            assertFalse(scheduler.isRunning(command));
+        } finally {
+            TestScheduler.clear();
+            DriverStationSim.resetData();
+            DriverStationSim.notifyNewData();
+        }
     }
 
     /** The gyro turns the other way than wheels that no longer answer: that proves nothing. */
@@ -236,11 +248,6 @@ class DeadWheelSpeedTest {
                 4.0,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

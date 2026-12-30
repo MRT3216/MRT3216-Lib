@@ -33,7 +33,7 @@ class VisionProcessorTest {
     private static final double EPS = 1e-6;
 
     /** Tag 1 at x = 8 m facing back toward lower x. */
-    private static final Pose3d TAG_1 = new Pose3d(8.0, 4.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI));
+    private static final Pose3d TAG_1 = new Pose3d(0.0, 0.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI));
 
     private static final Field FIELD =
             new Field("Test", "2027", "Test", null, 16.0, 8.0, "FRC", List.of(new FieldTag(1, TAG_1)));
@@ -45,7 +45,7 @@ class VisionProcessorTest {
     private static final CameraConfig CAMERA = new CameraConfig("Test", ROBOT_TO_CAMERA);
 
     /** The robot's true pose: 2.3 m from the tag's x, facing it. */
-    private static final Pose3d ROBOT = new Pose3d(5.7, 4.0, 0.0, Rotation3d.ZERO);
+    private static final Pose3d ROBOT = new Pose3d(-2.3, 0.0, 0.0, Rotation3d.ZERO);
 
     private static RobotHistory history(Rotation2d heading, double yawRate) {
         return new RobotHistory() {
@@ -200,7 +200,7 @@ class VisionProcessorTest {
     @Test
     void singleTagPicksTheSolutionThatMatchesTheGyro() {
         // The "best" solve is the mirror image: it puts the robot turned 30 degrees.
-        Pose3d wrong = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Pose3d wrong = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
         Result result = process(singleTagFrame(cameraToTag(wrong), cameraToTag(ROBOT), 0.4), STILL_FACING_TAG);
 
         assertEquals(1, result.accepted().size());
@@ -213,7 +213,7 @@ class VisionProcessorTest {
 
     @Test
     void singleTagRejectedWhenNeitherSolutionMatchesTheGyro() {
-        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Pose3d turned = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
         Result result = process(singleTagFrame(cameraToTag(turned), cameraToTag(turned), 0.1), STILL_FACING_TAG);
         assertRejected(result, RejectReason.HEADING_MISMATCH);
     }
@@ -221,7 +221,7 @@ class VisionProcessorTest {
     /** Unless told otherwise, the robot's heading is trusted over a multi-tag solve. */
     @Test
     void multiTagFacingTheWrongWayIsRejectedByDefault() {
-        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(40.0)));
+        Pose3d turned = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(40.0)));
         assertRejected(
                 process(multiTagFrame(turned, NOW - 0.05), STILL_FACING_TAG),
                 RejectReason.HEADING_MISMATCH);
@@ -242,7 +242,7 @@ class VisionProcessorTest {
 
     @Test
     void singleTagBeyondCameraRangeIsRejected() {
-        Pose3d far = new Pose3d(2.0, 4.0, 0.0, Rotation3d.ZERO);
+        Pose3d far = new Pose3d(-6.0, 0.0, 0.0, Rotation3d.ZERO);
         Result result = process(singleTagFrame(cameraToTag(far), cameraToTag(far), 0.1), STILL_FACING_TAG);
         assertRejected(result, RejectReason.TOO_FAR);
     }
@@ -344,13 +344,13 @@ class VisionProcessorTest {
 
     @Test
     void impossiblePosesAreRejected() {
-        Pose3d offField = new Pose3d(-2.0, 4.0, 0.0, Rotation3d.ZERO);
+        Pose3d offField = new Pose3d(-10.0, 0.0, 0.0, Rotation3d.ZERO);
         assertRejected(process(multiTagFrame(offField, NOW - 0.05), STILL_FACING_TAG), RejectReason.OUTSIDE_FIELD);
 
-        Pose3d flying = new Pose3d(5.7, 4.0, 1.0, Rotation3d.ZERO);
+        Pose3d flying = new Pose3d(-2.3, 0.0, 1.0, Rotation3d.ZERO);
         assertRejected(process(multiTagFrame(flying, NOW - 0.05), STILL_FACING_TAG), RejectReason.Z_ERROR);
 
-        Pose3d tipped = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, Math.toRadians(20.0), 0.0));
+        Pose3d tipped = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, Math.toRadians(20.0), 0.0));
         assertRejected(process(multiTagFrame(tipped, NOW - 0.05), STILL_FACING_TAG), RejectReason.ROLL_PITCH);
     }
 
@@ -360,7 +360,7 @@ class VisionProcessorTest {
         double margin = VisionParams.defaults().fieldMarginMeters();
         assertTrue(margin > 0.05);
         for (double past : new double[] {margin - 0.01, margin + 0.01}) {
-            double[][] spots = {{-past, 4.0}, {16.0 + past, 4.0}, {8.0, -past}, {8.0, 8.0 + past}};
+            double[][] spots = {{-8.0 - past, 0.0}, {8.0 + past, 0.0}, {0.0, -4.0 - past}, {0.0, 4.0 + past}};
             for (double[] spot : spots) {
                 Pose3d pose = new Pose3d(spot[0], spot[1], 0.0, Rotation3d.ZERO);
                 Result result = process(multiTagFrame(pose, NOW - 0.05), STILL_FACING_TAG);
@@ -408,7 +408,7 @@ class VisionProcessorTest {
     @Test
     void closeTagsNeverClaimBetterThanTheStdDevFloor() {
         // 0.5 m from the tag: k * d^2 would be about 5 mm.
-        Pose3d close = new Pose3d(7.2, 4.0, 0.0, Rotation3d.ZERO);
+        Pose3d close = new Pose3d(-0.8, 0.0, 0.0, Rotation3d.ZERO);
         Result result = process(multiTagFrame(close, NOW - 0.05), STILL_FACING_TAG);
 
         assertEquals(1, result.accepted().size());
@@ -476,12 +476,12 @@ class VisionProcessorTest {
         for (double bad : NOT_FINITE) {
             List<Pose3d> poses =
                     List.of(
-                            new Pose3d(bad, 4.0, 0.0, Rotation3d.ZERO),
-                            new Pose3d(5.7, bad, 0.0, Rotation3d.ZERO),
-                            new Pose3d(5.7, 4.0, bad, Rotation3d.ZERO),
-                            new Pose3d(5.7, 4.0, 0.0, new Rotation3d(bad, 0.0, 0.0)),
-                            new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, bad, 0.0)),
-                            new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, bad)));
+                            new Pose3d(bad, 0.0, 0.0, Rotation3d.ZERO),
+                            new Pose3d(-2.3, bad, 0.0, Rotation3d.ZERO),
+                            new Pose3d(-2.3, 0.0, bad, Rotation3d.ZERO),
+                            new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(bad, 0.0, 0.0)),
+                            new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, bad, 0.0)),
+                            new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, bad)));
             for (Pose3d pose : poses) {
                 assertRejected(
                         process(megatag2(NOW - 0.05, pose, 2.0), STILL_FACING_TAG),
@@ -521,7 +521,7 @@ class VisionProcessorTest {
     @Test
     void anAlternateSolveThatIsNotARealNumberIsRejected() {
         // The best solve is good but faces the wrong way, so the gyro picks the alternate.
-        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Pose3d turned = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
         Transform3d good = cameraToTag(ROBOT);
         assertEquals(
                 1,
@@ -544,7 +544,7 @@ class VisionProcessorTest {
     /** Every number is real, but the distance squared is beyond the largest one a double can hold. */
     @Test
     void anAlternateSolveWhoseDistanceOverflowsIsRejected() {
-        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Pose3d turned = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
         Transform3d alternate =
                 new Transform3d(new Translation3d(1e200, 0.0, 0.0), cameraToTag(ROBOT).getRotation());
         assertTrue(Double.isInfinite(alternate.getTranslation().getNorm()));
@@ -583,7 +583,7 @@ class VisionProcessorTest {
     @Test
     void aBestSolveThatIsNotARealNumberIsRejectedEvenWithAGoodAlternate() {
         Transform3d good = cameraToTag(ROBOT);
-        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Pose3d turned = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
         for (double bad : NOT_FINITE) {
             Transform3d best =
                     new Transform3d(
@@ -597,8 +597,8 @@ class VisionProcessorTest {
     void theRangeLimitAlsoAppliesToTheAlternateSolve() {
         // The best solve is in range but faces the wrong way; the alternate matches the gyro from
         // beyond the camera's range.
-        Pose3d nearTurned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
-        Pose3d far = new Pose3d(2.0, 4.0, 0.0, Rotation3d.ZERO);
+        Pose3d nearTurned = new Pose3d(-2.3, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Pose3d far = new Pose3d(-6.0, 0.0, 0.0, Rotation3d.ZERO);
         double limit = CAMERA.maxSingleTagDistanceMeters();
         assertTrue(cameraToTag(nearTurned).getTranslation().getNorm() < limit);
         assertTrue(cameraToTag(far).getTranslation().getNorm() > limit);

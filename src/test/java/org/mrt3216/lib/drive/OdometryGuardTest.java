@@ -12,10 +12,8 @@ import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Arrays;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.drive.OdometryGuard.Reject;
-import org.wpilib.command2.CommandScheduler;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -103,12 +101,6 @@ class OdometryGuardTest {
     private double clock = 0.0;
     /** One per loop: the samples of a loop were all taken before it began. */
     private double loopStart = 0.0;
-
-    /** Leaves no drive behind for the next test class to run. */
-    @AfterEach
-    void unregisterTheDrive() {
-        CommandScheduler.getInstance().unregisterSubsystem(drive);
-    }
 
     /** Rolls every wheel at {@code metersPerSec} for {@code seconds}, five samples a loop. */
     private void roll(double metersPerSec, double seconds) {
@@ -492,11 +484,6 @@ class OdometryGuardTest {
                 MAX_SPEED,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

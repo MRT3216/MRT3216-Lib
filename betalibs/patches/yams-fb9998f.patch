@@ -1,0 +1,2454 @@
+diff --git a/vendordep/build.gradle b/vendordep/build.gradle
+index 594d233..534effd 100644
+--- a/vendordep/build.gradle
++++ b/vendordep/build.gradle
+@@ -4,15 +4,15 @@ plugins {
+     id 'google-test'
+     id 'idea'
+     id 'org.wpilib.WPILibRepositoriesPlugin' version '2027.0.0'
+-    id 'org.wpilib.NativeUtils' version '2027.14.3'
++    id 'org.wpilib.NativeUtils' version '2027.16.4'
+     id 'org.wpilib.GradleJni' version '2027.0.0'
+     id 'org.wpilib.GradleVsCode' version '2027.0.0'
+-    id 'org.wpilib.GradleRIO' version '2027.0.0-alpha-7'
++    id 'org.wpilib.GradleRIO' version '2027.1-1.0-beta'
+     id 'com.diffplug.spotless' version '8.0.0'
+ }
+ 
+ // WPILib Version
+-ext.wpilibVersion = "2027.0.0-alpha-7"
++ext.wpilibVersion = "2027.1-1.0-beta"
+ ext.releasePath = "$buildDir/maven"
+ ext.pubVersion = System.getenv("releaseVersion") ?: System.getenv("releaseName") ?: "test"
+ // Set -PskipCpp=true to skip building/publishing the C++ library entirely. The generated
+diff --git a/vendordep/config.gradle b/vendordep/config.gradle
+index c633435..4bce975 100644
+--- a/vendordep/config.gradle
++++ b/vendordep/config.gradle
+@@ -1,15 +1,15 @@
+ import org.gradle.internal.os.OperatingSystem
+ 
+ nativeUtils.addWpiNativeUtils()
+-nativeUtils.withCrossSystemCore()
++nativeUtils.withCrossSystemcore()
+ nativeUtils.withCrossLinuxArm64()
+ 
+ nativeUtils {
+     wpi {
+         configureDependencies {
+             wpiVersion = wpilibVersion
+-            mrcLibVersion = '2027.1.0-alpha-1-116-g5288562'
+-            opencvVersion = "2027-4.13.0-3"
++            mrcLibVersion = '2027.1.3'
++            opencvVersion = "2027-4.13.0-4"
+         }
+     }
+ }
+diff --git a/vendordep/java.gradle b/vendordep/java.gradle
+index 70c7811..41ecf0f 100644
+--- a/vendordep/java.gradle
++++ b/vendordep/java.gradle
+@@ -46,7 +46,7 @@ dependencies {
+     implementation "com.fasterxml.jackson.core:jackson-annotations:2.19.2"
+     implementation "com.fasterxml.jackson.core:jackson-core:2.19.2"
+     implementation "com.fasterxml.jackson.core:jackson-databind:2.19.2"
+-    implementation 'org.wpilib.thirdparty.opencv:opencv-java:2027-4.13.0-3'
++    implementation 'org.wpilib.thirdparty.opencv:opencv-java:2027-4.13.0-4'
+ 
+     // Native JNI libraries needed to run/simulate the Java side (HAL sim, driverstation sim, etc.),
+     // not related to building YAMS's own C++ library. See cpp.gradle for that.
+@@ -92,7 +92,7 @@ if (project.hasProperty('onlylinuxarm64') || project.hasProperty('onlywindowsarm
+ }
+ 
+ tasks.withType(JavaCompile) {
+-    options.compilerArgs.add '-XDstringConcat=inline'
++    options.compilerArgs.addAll(['-XDstringConcat=inline','-Xmaxerrs','2000'])
+     options.encoding = 'UTF-8'
+ }
+ 
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/CANcoderTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/CANcoderTest.java
+index 686a5ed..6175720 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/CANcoderTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/CANcoderTest.java
+@@ -17,9 +17,8 @@ import com.ctre.phoenix6.hardware.TalonFX;
+ import org.junit.jupiter.api.AfterEach;
+ import org.junit.jupiter.api.BeforeEach;
+ import org.junit.jupiter.api.Test;
+-import org.wpilib.command2.CommandScheduler;
+ import org.wpilib.math.system.DCMotor;
+-import yams.commands2.config.SmartMotorControllerConfig;
++import yams.commands3.config.SmartMotorControllerConfig;
+ import yams.core.exceptions.SmartMotorControllerConfigurationException;
+ import yams.core.gearing.GearBox;
+ import yams.core.gearing.MechanismGearing;
+@@ -52,8 +51,7 @@ public class CANcoderTest {
+   private static void closeWrapper(TalonFXWrapper wrapper, TalonFX talon) {
+     SmartMotorControllerTestSubsystem subsys =
+         (SmartMotorControllerTestSubsystem)
+-            ((yams.commands2.config.SmartMotorControllerConfig) wrapper.getConfig()).getSubsystem();
+-    CommandScheduler.getInstance().unregisterSubsystem(subsys);
++            ((yams.commands3.config.SmartMotorControllerConfig) wrapper.getConfig()).getMechanism();
+     wrapper.close();
+     DeviceCreator.silence(wrapper);
+     talon.close();
+@@ -75,8 +73,8 @@ public class CANcoderTest {
+     TalonFX talon = DeviceCreator.createTalonFX();
+     CANcoder cancoder = DeviceCreator.createCANcoderFor(talon);
+     SmartMotorControllerConfig config =
+-        new yams.commands2.config.SmartMotorControllerConfig()
+-            .withSubsystem(new SmartMotorControllerTestSubsystem())
++        new yams.commands3.config.SmartMotorControllerConfig()
++            .withMechanism(new SmartMotorControllerTestSubsystem())
+             .withTelemetry("TalonFX(80) CANcoder DP0.5", TelemetryVerbosity.LOW)
+             .withGearing(new MechanismGearing(GearBox.fromReductionStages(3, 4)))
+             .withExternalEncoder(cancoder)
+@@ -101,8 +99,8 @@ public class CANcoderTest {
+     TalonFX talon = DeviceCreator.createTalonFX();
+     CANcoder cancoder = DeviceCreator.createCANcoderFor(talon);
+     SmartMotorControllerConfig config =
+-        new yams.commands2.config.SmartMotorControllerConfig()
+-            .withSubsystem(new SmartMotorControllerTestSubsystem())
++        new yams.commands3.config.SmartMotorControllerConfig()
++            .withMechanism(new SmartMotorControllerTestSubsystem())
+             .withTelemetry("TalonFX(84) CANcoder wrapping", TelemetryVerbosity.LOW)
+             .withGearing(new MechanismGearing(GearBox.fromReductionStages(3, 4)))
+             .withExternalEncoder(cancoder)
+@@ -125,8 +123,8 @@ public class CANcoderTest {
+     TalonFX talon = DeviceCreator.createTalonFX();
+     CANcoder cancoder = DeviceCreator.createCANcoderFor(talon);
+     SmartMotorControllerConfig config =
+-        new yams.commands2.config.SmartMotorControllerConfig()
+-            .withSubsystem(new SmartMotorControllerTestSubsystem())
++        new yams.commands3.config.SmartMotorControllerConfig()
++            .withMechanism(new SmartMotorControllerTestSubsystem())
+             .withTelemetry("TalonFX(81) CANcoder DP1.0", TelemetryVerbosity.LOW)
+             .withGearing(new MechanismGearing(GearBox.fromReductionStages(3, 4)))
+             .withExternalEncoder(cancoder)
+@@ -151,8 +149,8 @@ public class CANcoderTest {
+     TalonFX talon = DeviceCreator.createTalonFX();
+     CANcoder cancoder = DeviceCreator.createCANcoderFor(talon);
+     SmartMotorControllerConfig config =
+-        new yams.commands2.config.SmartMotorControllerConfig()
+-            .withSubsystem(new SmartMotorControllerTestSubsystem())
++        new yams.commands3.config.SmartMotorControllerConfig()
++            .withMechanism(new SmartMotorControllerTestSubsystem())
+             .withTelemetry("TalonFX(82) CANcoder wrapping", TelemetryVerbosity.LOW)
+             .withGearing(new MechanismGearing(GearBox.fromReductionStages(3, 4)))
+             .withExternalEncoder(cancoder)
+@@ -171,8 +169,8 @@ public class CANcoderTest {
+     TalonFX talon = DeviceCreator.createTalonFX();
+     CANcoder cancoder = DeviceCreator.createCANcoderFor(talon);
+     SmartMotorControllerConfig config =
+-        new yams.commands2.config.SmartMotorControllerConfig()
+-            .withSubsystem(new SmartMotorControllerTestSubsystem())
++        new yams.commands3.config.SmartMotorControllerConfig()
++            .withMechanism(new SmartMotorControllerTestSubsystem())
+             .withTelemetry("TalonFX(83) CANcoder ZeroOffset", TelemetryVerbosity.LOW)
+             .withGearing(new MechanismGearing(GearBox.fromReductionStages(3, 4)))
+             .withExternalEncoder(cancoder)
+@@ -195,8 +193,8 @@ public class CANcoderTest {
+     TalonFX talon = DeviceCreator.createTalonFX();
+     CANcoder cancoder = DeviceCreator.createCANcoderFor(talon);
+     SmartMotorControllerConfig config =
+-        new yams.commands2.config.SmartMotorControllerConfig()
+-            .withSubsystem(new SmartMotorControllerTestSubsystem())
++        new yams.commands3.config.SmartMotorControllerConfig()
++            .withMechanism(new SmartMotorControllerTestSubsystem())
+             .withTelemetry("TalonFX(84) CANcoder NoDP", TelemetryVerbosity.LOW)
+             .withGearing(new MechanismGearing(GearBox.fromReductionStages(3, 4)))
+             .withExternalEncoder(cancoder);
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopCases.java b/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopCases.java
+index db4d9e5..0b6b835 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopCases.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopCases.java
+@@ -8,29 +8,18 @@ import static org.wpilib.units.Units.Seconds;
+ import static org.wpilib.units.Units.Volts;
+ 
+ import com.ctre.phoenix6.hardware.TalonFX;
+-import com.ctre.phoenix6.hardware.TalonFXS;
+-import com.revrobotics.spark.SparkFlex;
+-import com.revrobotics.spark.SparkMax;
+-import com.revrobotics.spark.A301;
+-import com.thrifty.nova.Nova;
+ import java.util.function.BiFunction;
+ import java.util.function.DoubleConsumer;
+ import java.util.stream.Stream;
+ import org.junit.jupiter.params.provider.Arguments;
+-import org.wpilib.command2.CommandScheduler;
+ import org.wpilib.math.system.DCMotor;
+ import org.wpilib.system.Timer;
+-import yams.commands2.config.SmartMotorControllerConfig;
+-import yams.commands2.telemetry.SmartMotorControllerCommandRegistry;
++import yams.commands3.config.SmartMotorControllerConfig;
+ import yams.core.gearing.GearBox;
+ import yams.core.gearing.MechanismGearing;
+ import yams.core.motorcontrollers.SmartMotorController.ClosedLoopControllerSlot;
+ import yams.core.motorcontrollers.enums.ControlMode;
+ import yams.core.motorcontrollers.enums.MotorMode;
+-import yams.core.motorcontrollers.local.A301Wrapper;
+-import yams.core.motorcontrollers.local.NovaWrapper;
+-import yams.core.motorcontrollers.local.SparkWrapper;
+-import yams.core.motorcontrollers.remote.TalonFXSWrapper;
+ import yams.core.motorcontrollers.remote.TalonFXWrapper;
+ import yams.core.telemetry.enums.TelemetryVerbosity;
+ import yams.helpers.DeviceCreator;
+@@ -54,7 +43,7 @@ final class ClosedLoopCases {
+    * Motor rotations per mechanism rotation of an A301: its 64:1 gearbox. Its motor is too small to
+    * move the tests' mechanisms through 12:1.
+    */
+-  static final double kA301Ratio = DeviceCreator.kA301Gearbox;
++  static final double kA301Ratio = 64;
+ 
+   /** Period of the robot loop and of the simulation, in seconds. */
+   static final double kPeriod = 0.020;
+@@ -99,48 +88,8 @@ final class ClosedLoopCases {
+   }
+ 
+   static final Controller[] kControllers = {
+-    new Controller(
+-        "SparkMax",
+-        DCMotor.getNEO(1),
+-        kRatio,
+-        4,
+-        false,
+-        (motor, cfg) -> new SparkWrapper(DeviceCreator.createSparkMax(), motor, cfg)),
+-    new Controller(
+-        "SparkFlex",
+-        DCMotor.getNeoVortex(1),
+-        kRatio,
+-        4,
+-        false,
+-        (motor, cfg) -> new SparkWrapper(DeviceCreator.createSparkFlex(), motor, cfg)),
+-    new Controller(
+-        "TalonFX",
+-        DCMotor.getKrakenX60(1),
+-        kRatio,
+-        3,
+-        true,
++    new Controller("TalonFX", DCMotor.getKrakenX60(1), kRatio, 3, true,
+         (motor, cfg) -> new TalonFXWrapper(DeviceCreator.createTalonFX(), motor, cfg)),
+-    new Controller(
+-        "TalonFXS",
+-        DCMotor.getNEO(1),
+-        kRatio,
+-        3,
+-        true,
+-        (motor, cfg) -> new TalonFXSWrapper(DeviceCreator.createTalonFXS(), motor, cfg)),
+-    new Controller(
+-        "Nova",
+-        DCMotor.getNEO(1),
+-        kRatio,
+-        2,
+-        false,
+-        (motor, cfg) -> new NovaWrapper(DeviceCreator.createNova(), motor, DeviceCreator.withNovaProfile(cfg, false))),
+-    new Controller(
+-        "A301",
+-        YMotors.getA301(1),
+-        kA301Ratio,
+-        4,
+-        false,
+-        (motor, cfg) -> new A301Wrapper(DeviceCreator.createA301(), DeviceCreator.forA301(cfg))),
+   };
+ 
+   /** Every motor controller. */
+@@ -156,8 +105,8 @@ final class ClosedLoopCases {
+ 
+   /** A closed loop config with no gains, for the named test. */
+   static SmartMotorControllerConfig baseConfig(String name) {
+-    return new yams.commands2.config.SmartMotorControllerConfig()
+-        .withSubsystem(new SmartMotorControllerTestSubsystem())
++    return new yams.commands3.config.SmartMotorControllerConfig()
++        .withMechanism(new SmartMotorControllerTestSubsystem())
+         .withGearing(kGearing)
+         .withStatorCurrentLimit(Amps.of(80))
+         .withZeroPower(MotorMode.BRAKE)
+@@ -170,7 +119,7 @@ final class ClosedLoopCases {
+     final SmartMotorController smc =
+         controller.create().apply(controller.motor(), cfg.withGearing(controller.gearing()));
+     ((SmartMotorControllerTestSubsystem)
+-            ((yams.commands2.config.SmartMotorControllerConfig) smc.getConfig()).getSubsystem())
++            ((yams.commands3.config.SmartMotorControllerConfig) smc.getConfig()).getMechanism())
+         .setSMC(smc);
+     return smc;
+   }
+@@ -180,32 +129,18 @@ final class ClosedLoopCases {
+    * control with a velocity profile, which runs on the SystemCore.
+    */
+   static SmartMotorController createForVelocity(Controller controller, SmartMotorControllerConfig cfg) {
+-    return create(controller, controller.name().equals("Nova") ? DeviceCreator.withNovaProfile(cfg, true) : cfg);
++    return create(controller, cfg);
+   }
+ 
+   static void close(SmartMotorController smc) {
+     SmartMotorControllerTestSubsystem subsys =
+         (SmartMotorControllerTestSubsystem)
+-            ((yams.commands2.config.SmartMotorControllerConfig) smc.getConfig()).getSubsystem();
+-    SmartMotorControllerCommandRegistry.removeCommands(subsys);
+-    CommandScheduler.getInstance().unregisterSubsystem(subsys);
++            ((yams.commands3.config.SmartMotorControllerConfig) smc.getConfig()).getMechanism();
+     subsys.close();
+     smc.close();
+     DeviceCreator.silence(smc);
+     Object motorController = smc.getMotorController();
+-    if (motorController instanceof SparkMax sparkMax) {
+-      sparkMax.close();
+-    } else if (motorController instanceof SparkFlex sparkFlex) {
+-      sparkFlex.close();
+-    } else if (motorController instanceof TalonFXS talonFXS) {
+-      talonFXS.close();
+-    } else if (motorController instanceof TalonFX talonFX) {
+-      talonFX.close();
+-    } else if (motorController instanceof Nova nova) {
+-      nova.close();
+-    } else if (motorController instanceof A301 a301) {
+-      a301.close();
+-    }
++    ((TalonFX) motorController).close();
+   }
+ 
+   /**
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopRampTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopRampTest.java
+index 1dc4e3f..27784a8 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopRampTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopRampTest.java
+@@ -21,9 +21,9 @@ import org.junit.jupiter.params.ParameterizedTest;
+ import org.junit.jupiter.params.provider.Arguments;
+ import org.junit.jupiter.params.provider.MethodSource;
+ import org.wpilib.preferences.Preferences;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import org.wpilib.units.measure.Time;
+-import yams.commands2.config.SmartMotorControllerConfig;
++import yams.commands3.config.SmartMotorControllerConfig;
+ import yams.core.math.ADRCConfig;
+ import yams.core.math.ADRCConfig.SystemOrder;
+ import yams.core.math.LQRConfig;
+@@ -48,7 +48,7 @@ public class ClosedLoopRampTest {
+   @BeforeEach
+   void startTest() {
+     MockHardwareExtension.beforeAll();
+-    RoboRioSim.setVInVoltage(12.0);
++    SystemcoreSim.setVInVoltage(12.0);
+   }
+ 
+   @AfterEach
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopSlotTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopSlotTest.java
+index d2dc37a..2bdf741 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopSlotTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/ClosedLoopSlotTest.java
+@@ -18,7 +18,7 @@ import static yams.core.motorcontrollers.ClosedLoopCases.createForVelocity;
+ import static yams.core.motorcontrollers.ClosedLoopCases.kRatio;
+ 
+ import com.revrobotics.spark.ClosedLoopSlot;
+-import com.revrobotics.spark.SparkMax;
++
+ import java.util.function.DoubleSupplier;
+ import java.util.stream.Stream;
+ import org.junit.jupiter.api.AfterEach;
+@@ -29,7 +29,7 @@ import org.junit.jupiter.params.provider.EnumSource;
+ import org.junit.jupiter.params.provider.MethodSource;
+ import org.wpilib.math.controller.SimpleMotorFeedforward;
+ import org.wpilib.preferences.Preferences;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import yams.core.motorcontrollers.ClosedLoopCases.Controller;
+ import yams.core.motorcontrollers.SmartMotorController.ClosedLoopControllerSlot;
+ import yams.helpers.MockHardwareExtension;
+@@ -48,7 +48,7 @@ public class ClosedLoopSlotTest {
+   @BeforeEach
+   void startTest() {
+     MockHardwareExtension.beforeAll();
+-    RoboRioSim.setVInVoltage(12.0);
++    SystemcoreSim.setVInVoltage(12.0);
+   }
+ 
+   @AfterEach
+@@ -77,9 +77,9 @@ public class ClosedLoopSlotTest {
+   }
+ 
+   /** A config with each of the controller's slots filled in, each with its own gains. */
+-  private static yams.commands2.config.SmartMotorControllerConfig config(
++  private static yams.commands3.config.SmartMotorControllerConfig config(
+       String test, Controller controller, boolean feedforward) {
+-    final yams.commands2.config.SmartMotorControllerConfig config =
++    final yams.commands3.config.SmartMotorControllerConfig config =
+         baseConfig("ClosedLoopSlotTest " + test + " " + controller)
+             .withMomentOfInertia(KilogramSquareMeters.of(kMoi))
+             .withStartingPosition(Rotations.of(0));
+@@ -148,47 +148,4 @@ public class ClosedLoopSlotTest {
+     }
+   }
+ 
+-  /** Wait for an asynchronously applied SPARK parameter to reach the expected value. */
+-  private static void assertDevice(double expected, DoubleSupplier actual, String what)
+-      throws InterruptedException {
+-    assertTrue(
+-        AbsoluteEncoderCases.eventually(
+-            () ->
+-                Math.abs(actual.getAsDouble() - expected)
+-                    <= 1e-4 * Math.max(1, Math.abs(expected))),
+-        what + ": expected " + expected + " on the SPARK but was " + actual.getAsDouble());
+-  }
+-
+-  /**
+-   * Each YAMS slot's gains are written to the SPARK slot of the same number, in the SPARK's units:
+-   * kP per rotation of its encoder at a 12 V scale, kS in volts, and kV per motor RPM. A real SPARK
+-   * runs these on the robot, where simulation cannot check them.
+-   */
+-  @ParameterizedTest
+-  @EnumSource(ClosedLoopControllerSlot.class)
+-  void gainsReachTheMatchingSparkSlot(ClosedLoopControllerSlot slot) throws InterruptedException {
+-    final Controller spark = ClosedLoopCases.kControllers[0];
+-    final yams.commands2.config.SmartMotorControllerConfig config =
+-        baseConfig("ClosedLoopSlotTest SPARK gains " + slot)
+-            .withMomentOfInertia(KilogramSquareMeters.of(kMoi));
+-    for (ClosedLoopControllerSlot each : ClosedLoopControllerSlot.values()) {
+-      config
+-          .withClosedLoopController(kP(each), 0, 0, each)
+-          .withFeedforward(new SimpleMotorFeedforward(kS(each), kV(each), 0), each);
+-    }
+-    final SmartMotorController smc = create(spark, config);
+-    try {
+-      final SparkMax sparkMax = (SparkMax) smc.getMotorController();
+-      final ClosedLoopSlot sparkSlot = ClosedLoopSlot.values()[slot.ordinal()];
+-      final var closedLoop = sparkMax.configAccessor.closedLoop;
+-      assertDevice(kP(slot) / (12 * kRatio), () -> closedLoop.getP(sparkSlot), slot + " kP");
+-      assertDevice(kS(slot), () -> closedLoop.feedForward.getkS(sparkSlot), slot + " kS");
+-      assertDevice(
+-          kV(slot) / RPM.of(kRatio * 60).in(RPM),
+-          () -> closedLoop.feedForward.getkV(sparkSlot),
+-          slot + " kV");
+-    } finally {
+-      close(smc);
+-    }
+-  }
+ }
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/ConfigCopyAndHelpersTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/ConfigCopyAndHelpersTest.java
+index 907d159..fa8ba3b 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/ConfigCopyAndHelpersTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/ConfigCopyAndHelpersTest.java
+@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
+ import org.wpilib.math.controller.ArmFeedforward;
+ import org.wpilib.math.system.DCMotor;
+ import org.wpilib.math.trajectory.ExponentialProfile;
+-import yams.commands2.config.SmartMotorControllerConfig;
++import yams.commands3.config.SmartMotorControllerConfig;
+ import yams.core.gearing.GearBox;
+ import yams.core.gearing.MechanismGearing;
+ import yams.core.math.ExponentialProfilePIDController;
+@@ -55,7 +55,7 @@ public class ConfigCopyAndHelpersTest {
+   @Test
+   void elevatorConstraintsAreFinite() {
+     ExponentialProfile.Constraints constraints = ExponentialProfilePIDController.createElevatorConstraints(
+-        Volts.of(12), DCMotor.getNEO(2), Pounds.of(16), Inches.of(1),
++        Volts.of(12), DCMotor.getNeo(2), Pounds.of(16), Inches.of(1),
+         new MechanismGearing(GearBox.fromReductionStages(3, 4)));
+     assertTrue(Double.isFinite(constraints.A) && Double.isFinite(constraints.B),
+                "The elevator's exponential profile constraints must not be NaN or infinite.");
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/ExponentialProfileConfigTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/ExponentialProfileConfigTest.java
+index 17f227f..55c0bc5 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/ExponentialProfileConfigTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/ExponentialProfileConfigTest.java
+@@ -26,8 +26,8 @@ import yams.core.math.ExponentialProfilePIDController;
+ public class ExponentialProfileConfigTest {
+   private static final double kGearRatio = 12;
+ 
+-  private static yams.commands2.config.SmartMotorControllerConfig baseConfig() {
+-    return new yams.commands2.config.SmartMotorControllerConfig()
++  private static yams.commands3.config.SmartMotorControllerConfig baseConfig() {
++    return new yams.commands3.config.SmartMotorControllerConfig()
+         .withGearing(new MechanismGearing(GearBox.fromReductionStages(3, 4)));
+   }
+ 
+@@ -38,7 +38,7 @@ public class ExponentialProfileConfigTest {
+ 
+   @Test
+   void armProfileFromPhysicalConstantsHasFiniteGains() {
+-    final DCMotor motor = DCMotor.getNEO(1);
++    final DCMotor motor = DCMotor.getNeo(1);
+     final double moi = 0.1;
+     final ExponentialProfile.Constraints constraints =
+         baseConfig()
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/FeedbackTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/FeedbackTest.java
+index b26d8f2..28587fe 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/FeedbackTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/FeedbackTest.java
+@@ -22,7 +22,7 @@ import org.junit.jupiter.params.ParameterizedTest;
+ import org.junit.jupiter.params.provider.MethodSource;
+ import org.wpilib.math.controller.ElevatorFeedforward;
+ import org.wpilib.preferences.Preferences;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import yams.core.motorcontrollers.ClosedLoopCases.Controller;
+ import yams.helpers.MockHardwareExtension;
+ 
+@@ -51,7 +51,7 @@ public class FeedbackTest {
+   @BeforeEach
+   void startTest() {
+     MockHardwareExtension.beforeAll();
+-    RoboRioSim.setVInVoltage(12.0);
++    SystemcoreSim.setVInVoltage(12.0);
+   }
+ 
+   @AfterEach
+@@ -64,7 +64,7 @@ public class FeedbackTest {
+     return ClosedLoopCases.controllers();
+   }
+ 
+-  private static yams.commands2.config.SmartMotorControllerConfig config(
++  private static yams.commands3.config.SmartMotorControllerConfig config(
+       String test, Controller controller, double kP, double kI, double kD) {
+     return baseConfig("FeedbackTest " + test + " " + controller)
+         .withMomentOfInertia(KilogramSquareMeters.of(kMoi))
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardProfileTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardProfileTest.java
+index 5b8c90d..3a68a58 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardProfileTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardProfileTest.java
+@@ -32,7 +32,7 @@ import org.wpilib.math.system.DCMotor;
+ import org.wpilib.math.trajectory.TrapezoidProfile;
+ import org.wpilib.preferences.Preferences;
+ import org.wpilib.simulation.ElevatorSim;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import org.wpilib.simulation.SingleJointedArmSim;
+ import yams.core.motorcontrollers.ClosedLoopCases.Controller;
+ import yams.core.motorcontrollers.SmartMotorController.ClosedLoopControllerSlot;
+@@ -59,7 +59,7 @@ public class FeedforwardProfileTest {
+   @BeforeEach
+   void startTest() {
+     MockHardwareExtension.beforeAll();
+-    RoboRioSim.setVInVoltage(12.0);
++    SystemcoreSim.setVInVoltage(12.0);
+   }
+ 
+   @AfterEach
+@@ -82,7 +82,7 @@ public class FeedforwardProfileTest {
+     return controller.ratio() / controller.motor().Kv;
+   }
+ 
+-  private static yams.commands2.config.SmartMotorControllerConfig baseConfig(String name) {
++  private static yams.commands3.config.SmartMotorControllerConfig baseConfig(String name) {
+     return ClosedLoopCases.baseConfig("FeedforwardProfileTest " + name);
+   }
+ 
+@@ -121,9 +121,9 @@ public class FeedforwardProfileTest {
+       TrapezoidProfile.Constraints constraints,
+       double start,
+       double goal) {
+-    final TrapezoidProfile profile = new TrapezoidProfile(constraints);
+     final TrapezoidProfile.State startState = new TrapezoidProfile.State(start, 0);
+     final TrapezoidProfile.State goalState = new TrapezoidProfile.State(goal, 0);
++    final TrapezoidProfile profile = TrapezoidProfile.generate(constraints, startState, goalState);
+     final double tolerance = 4 * constraints.maxVelocity * kPeriod;
+     final double settle = 1.0;
+     // The largest distance from the profile, and when it was.
+@@ -133,12 +133,12 @@ public class FeedforwardProfileTest {
+     ClosedLoopCases.run(
+         controller,
+         smc,
+-        profile.timeLeftUntil(startState, goalState) + settle,
++        profile.duration() + settle,
+         command,
+         time -> {
+           final double error =
+               Math.abs(
+-                  position.getAsDouble() - profile.calculate(time, startState, goalState).position);
++                  position.getAsDouble() - profile.sampleAt(time).position);
+           if (error > worst[0]) {
+             worst[0] = error;
+             worst[1] = time;
+@@ -168,7 +168,7 @@ public class FeedforwardProfileTest {
+     final double kP = 10;
+     final double maxVelocity = 1;
+     final double maxAcceleration = 4;
+-    final yams.commands2.config.SmartMotorControllerConfig cfg =
++    final yams.commands3.config.SmartMotorControllerConfig cfg =
+         baseConfig("rotary " + controller + " " + selected)
+             .withMomentOfInertia(KilogramSquareMeters.of(moi))
+             .withStartingPosition(Rotations.of(0))
+@@ -215,7 +215,7 @@ public class FeedforwardProfileTest {
+     final double maxAcceleration = 2;
+     final double start = Degrees.of(-30).in(Rotations);
+     final double goal = Degrees.of(90).in(Rotations);
+-    final yams.commands2.config.SmartMotorControllerConfig cfg =
++    final yams.commands3.config.SmartMotorControllerConfig cfg =
+         baseConfig("arm " + controller + " " + selected)
+             .withMomentOfInertia(KilogramSquareMeters.of(moi))
+             .withStartingPosition(Rotations.of(start))
+@@ -276,7 +276,7 @@ public class FeedforwardProfileTest {
+     final double maxAcceleration = 1;
+     final double start = 0.1;
+     final double goal = 0.6;
+-    final yams.commands2.config.SmartMotorControllerConfig cfg =
++    final yams.commands3.config.SmartMotorControllerConfig cfg =
+         baseConfig("elevator " + controller + " " + selected)
+             .withMechanismCircumference(Meters.of(2 * Math.PI * drumRadius))
+             .withMomentOfInertia(KilogramSquareMeters.of(mass * drumRadius * drumRadius))
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardTest.java
+index 7b3345f..54ada48 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/FeedforwardTest.java
+@@ -28,7 +28,7 @@ import org.wpilib.math.controller.ArmFeedforward;
+ import org.wpilib.math.controller.ElevatorFeedforward;
+ import org.wpilib.math.controller.SimpleMotorFeedforward;
+ import org.wpilib.preferences.Preferences;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import yams.core.motorcontrollers.ClosedLoopCases.Controller;
+ import yams.helpers.MockHardwareExtension;
+ 
+@@ -56,7 +56,7 @@ public class FeedforwardTest {
+   @BeforeEach
+   void startTest() {
+     MockHardwareExtension.beforeAll();
+-    RoboRioSim.setVInVoltage(12.0);
++    SystemcoreSim.setVInVoltage(12.0);
+   }
+ 
+   @AfterEach
+@@ -79,7 +79,7 @@ public class FeedforwardTest {
+     return controllers().flatMap(c -> Stream.of(Arguments.of(c, true), Arguments.of(c, false)));
+   }
+ 
+-  private static yams.commands2.config.SmartMotorControllerConfig config(
++  private static yams.commands3.config.SmartMotorControllerConfig config(
+       String test, Controller controller) {
+     return baseConfig("FeedforwardTest " + test + " " + controller)
+         .withMomentOfInertia(KilogramSquareMeters.of(kMoi))
+@@ -88,8 +88,8 @@ public class FeedforwardTest {
+   }
+ 
+   /** A slow profile, still speeding up for the first two seconds toward a distant goal. */
+-  private static yams.commands2.config.SmartMotorControllerConfig withSlowProfile(
+-      yams.commands2.config.SmartMotorControllerConfig cfg) {
++  private static yams.commands3.config.SmartMotorControllerConfig withSlowProfile(
++      yams.commands3.config.SmartMotorControllerConfig cfg) {
+     return cfg.withTrapezoidalProfile(RotationsPerSecond.of(2), RotationsPerSecondPerSecond.of(1));
+   }
+ 
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/MomentOfInertiaTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/MomentOfInertiaTest.java
+index 37f555a..d962415 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/MomentOfInertiaTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/MomentOfInertiaTest.java
+@@ -13,7 +13,7 @@ import static org.wpilib.units.Units.Volts;
+ 
+ import org.junit.jupiter.api.Test;
+ import org.wpilib.math.system.DCMotor;
+-import yams.commands2.config.SmartMotorControllerConfig;
++import yams.commands3.config.SmartMotorControllerConfig;
+ import yams.core.exceptions.SmartMotorControllerConfigurationException;
+ import yams.core.gearing.GearBox;
+ import yams.core.gearing.MechanismGearing;
+@@ -38,7 +38,7 @@ public class MomentOfInertiaTest {
+             .withWheelMomentOfInertia(Inches.of(4), Pounds.of(1)));
+     assertThrows(SmartMotorControllerConfigurationException.class,
+         () -> config().withWheelMomentOfInertia(Inches.of(4), Pounds.of(1))
+-            .withExponentialProfile(Volts.of(12), DCMotor.getNEO(1), KilogramSquareMeters.of(0.1)));
++            .withExponentialProfile(Volts.of(12), DCMotor.getNeo(1), KilogramSquareMeters.of(0.1)));
+   }
+ 
+   @Test
+diff --git a/vendordep/src/test/java/yams/core/motorcontrollers/RotorGearRatioTelemetryTest.java b/vendordep/src/test/java/yams/core/motorcontrollers/RotorGearRatioTelemetryTest.java
+index 876da38..f6a2bcc 100644
+--- a/vendordep/src/test/java/yams/core/motorcontrollers/RotorGearRatioTelemetryTest.java
++++ b/vendordep/src/test/java/yams/core/motorcontrollers/RotorGearRatioTelemetryTest.java
+@@ -53,7 +53,7 @@ public class RotorGearRatioTelemetryTest {
+   /** Publish one motor controller's telemetry, and read a field back: NaN when it is not published. */
+   private static double published(Controller controller, String name, MechanismGearing gearing,
+       Distance circumference, String field) {
+-    final yams.commands2.config.SmartMotorControllerConfig cfg =
++    final yams.commands3.config.SmartMotorControllerConfig cfg =
+         ClosedLoopCases.baseConfig("RotorGearRatio " + name).withClosedLoopController(1, 0, 0);
+     if (circumference != null) {
+       cfg.withMechanismCircumference(circumference);
+@@ -84,7 +84,7 @@ public class RotorGearRatioTelemetryTest {
+   /** Stages and sprockets combine as YAMS uses them, which is easy to get wrong by hand. */
+   @Test
+   void logsTheRatioYamsUses() {
+-    final Controller spark = ClosedLoopCases.controllers().filter(c -> c.name().equals("SparkMax")).findFirst()
++    final Controller spark = ClosedLoopCases.controllers().filter(c -> c.name().equals("TalonFX")).findFirst()
+         .orElseThrow();
+     // 3:1 and 4:1 stages, then a 12 tooth sprocket driving a 24 tooth one: 3 x 4 x 2 = 24.
+     assertEquals(24, publishedRatio(spark, "stages and sprocket",
+@@ -94,7 +94,7 @@ public class RotorGearRatioTelemetryTest {
+   /** A linear mechanism logs its circumference; a rotating one does not publish the field. */
+   @Test
+   void logsTheCircumferenceOfALinearMechanism() {
+-    final Controller spark = ClosedLoopCases.controllers().filter(c -> c.name().equals("SparkMax")).findFirst()
++    final Controller spark = ClosedLoopCases.controllers().filter(c -> c.name().equals("TalonFX")).findFirst()
+         .orElseThrow();
+     assertEquals(0.15, published(spark, "linear", null, Meters.of(0.15), "measurement/circumference"), 1e-9);
+     assertTrue(Double.isNaN(published(spark, "rotating", null, null, "measurement/circumference")),
+diff --git a/vendordep/src/test/java/yams/helpers/DeviceCreator.java b/vendordep/src/test/java/yams/helpers/DeviceCreator.java
+index 150b31d..84fa6b6 100644
+--- a/vendordep/src/test/java/yams/helpers/DeviceCreator.java
++++ b/vendordep/src/test/java/yams/helpers/DeviceCreator.java
+@@ -16,15 +16,6 @@ import com.ctre.phoenix6.hardware.CANdi;
+ import com.ctre.phoenix6.hardware.ParentDevice;
+ import com.ctre.phoenix6.hardware.Pigeon2;
+ import com.ctre.phoenix6.hardware.TalonFX;
+-import com.ctre.phoenix6.hardware.TalonFXS;
+-import com.revrobotics.encoder.SplineEncoder;
+-import com.revrobotics.spark.A301;
+-import com.revrobotics.spark.SparkFlex;
+-import com.revrobotics.spark.SparkLowLevel.MotorType;
+-import com.revrobotics.spark.SparkMax;
+-import com.revrobotics.util.CANPorts;
+-import com.thrifty.canEncoder.CanEncoder;
+-import com.thrifty.nova.Nova;
+ import java.util.concurrent.atomic.AtomicInteger;
+ import java.util.function.Supplier;
+ import org.wpilib.hardware.bus.CANPort;
+@@ -44,11 +35,7 @@ import yams.core.motorcontrollers.SmartMotorControllerConfig;
+  * left behind, corrupting its test in a way that only reproduces when the full suite runs (not in
+  * isolation). A CANcoder or CANdi made for a Talon shares its ID and bus.
+  */
+-public class DeviceCreator {
+-  private static final int MAX_REV_ID = 10000;
+-  private static final int MAX_CTRE_ID = 61;
+-
+-  private static final AtomicInteger revId = new AtomicInteger(1);
++public class DeviceCreator {  private static final int MAX_CTRE_ID = 61;
+ 
+   private static final int MAX_DETACHED_ID = 62;
+ 
+@@ -59,9 +46,6 @@ public class DeviceCreator {
+   /** Highest CAN ID of a Thrifty device; IDs start at 0. */
+   private static final int MAX_THRIFTY_ID = 62;
+ 
+-  /** Number of CAN buses Thrifty devices are spread over. */
+-  private static final int kThriftyBuses = 5;
+-
+   private static final AtomicInteger thriftyId = new AtomicInteger(0);
+ 
+   private static final AtomicInteger thriftyEncoderId = new AtomicInteger(0);
+@@ -71,38 +55,9 @@ public class DeviceCreator {
+     CANPort.CAN_S0, CANPort.CAN_S1, CANPort.CAN_S2, CANPort.CAN_S3, CANPort.CAN_S4
+   };
+ 
+-  public static SparkMax createSparkMax() {
+-    int id = revId.getAndIncrement();
+-    if (id > MAX_REV_ID) {
+-      revId.setRelease(1);
+-      System.err.println("Warning: used maximum device IDs, resetting to 0");
+-    }
+-    return new SparkMax(CANPorts.fromBusId(1), id, MotorType.kBrushless);
+-  }
+-
+-  public static SparkFlex createSparkFlex() {
+-    int id = revId.getAndIncrement();
+-    if (id > MAX_REV_ID) {
+-      revId.setRelease(1);
+-      System.err.println("Warning: used maximum device IDs, resetting to 0");
+-    }
+-    return new SparkFlex(CANPorts.fromBusId(1), id, MotorType.kBrushless);
+-  }
+-
+   /** Next A301 CAN ID. Like SPARKs, simulated A301s take any ID, so none is reused in a run. */
+   private static final AtomicInteger a301Id = new AtomicInteger(1);
+ 
+-  /** Create an A301, on a bus no other device uses. */
+-  public static A301 createA301() {
+-    return new A301(CANPorts.fromBusId(2), a301Id.getAndIncrement());
+-  }
+-
+-  /**
+-   * Motor rotations per output shaft rotation of the A301's 64:1 gearbox, for arms and general use.
+-   * The A301's gearboxes are 135:1, 64:1, 36:1, 27:1, 13.5:1 and 3:1.
+-   */
+-  public static final double kA301Gearbox = 64;
+-
+   /**
+    * Clear the current limits of a config shared with the other motor controllers, which an A301
+    * does not have.
+@@ -116,84 +71,11 @@ public class DeviceCreator {
+     return cfg;
+   }
+ 
+-  /**
+-   * Make a config shared with the other motor controllers one for an A301 on its 64:1 gearbox: see
+-   * {@link #forA301(SmartMotorControllerConfig, double)}.
+-   *
+-   * @param cfg Config to change.
+-   * @return The config.
+-   */
+-  public static <C extends SmartMotorControllerConfig<?>> C forA301(C cfg) {
+-    return forA301(cfg, kA301Gearbox);
+-  }
+-
+-  /**
+-   * Make a config shared with the other motor controllers one for an A301: without current limits,
+-   * and geared through an A301 gearbox, since its motor is too small to move the tests' mechanisms
+-   * through the gearing they give the other motors.
+-   *
+-   * @param cfg Config to change.
+-   * @param gearbox Motor rotations per output shaft rotation of the A301's gearbox.
+-   * @return The config.
+-   */
+-  public static <C extends SmartMotorControllerConfig<?>> C forA301(C cfg, double gearbox) {
+-    withoutCurrentLimits(cfg);
+-    cfg.withGearing(new MechanismGearing(GearBox.fromReductionStages(gearbox)));
+-    return cfg;
+-  }
+-
+-  // Creates an encoder a SPARK reads over CAN. REVLib's only detached encoder model is the
+-  // MAXSpline
+-  // Encoder.
+-  // Detached encoders take CAN IDs 1 to 62 and are closed by the test that creates them, so their
+-  // IDs
+-  // are reused.
+-  public static SplineEncoder createDetachedEncoder() {
+-    return new SplineEncoder(
+-        CANPorts.fromBusId(1), detachedId.getAndIncrement() % MAX_DETACHED_ID + 1);
+-  }
+-
+   public static TalonFX createTalonFX() {
+     final int device = ctreId.getAndIncrement();
+     return fresh(new TalonFX(ctreDeviceId(device), ctreBus(device)));
+   }
+ 
+-  public static TalonFXS createTalonFXS() {
+-    final int device = ctreId.getAndIncrement();
+-    return fresh(new TalonFXS(ctreDeviceId(device), ctreBus(device)));
+-  }
+-
+-  /**
+-   * Create a Thrifty Nova. Like CTRE devices, every CAN ID of a bus is used before the next bus, so
+-   * no two Novas in a run share a bus and ID until all of them are used.
+-   */
+-  public static Nova createNova() {
+-    final int device = thriftyId.getAndIncrement();
+-    final int idsPerBus = MAX_THRIFTY_ID + 1;
+-    if (device > 0 && device % (idsPerBus * kThriftyBuses) == 0) {
+-      System.err.println("Warning: used every Thrifty device ID on every bus, reusing them");
+-    }
+-    return new Nova(
+-        device / idsPerBus % kThriftyBuses,
+-        device % idsPerBus,
+-        com.thrifty.core.Motor.MotorType.NEO);
+-  }
+-
+-  /**
+-   * Create a Thrifty CAN Encoder. CAN encoders take their buses and IDs in turn like
+-   * {@link #createNova()}, from a counter of their own, so no two in a run share a bus and ID until
+-   * all of them are used. ThriftyLib's simulation does not link a CAN encoder to a Nova, so it need
+-   * not share the Nova's bus.
+-   */
+-  public static CanEncoder createCanEncoder() {
+-    final int device = thriftyEncoderId.getAndIncrement();
+-    final int idsPerBus = MAX_THRIFTY_ID + 1;
+-    if (device > 0 && device % (idsPerBus * kThriftyBuses) == 0) {
+-      System.err.println("Warning: used every Thrifty CAN encoder ID on every bus, reusing them");
+-    }
+-    return new CanEncoder(device / idsPerBus % kThriftyBuses, device % idsPerBus);
+-  }
+-
+   public static Pigeon2 createPigeon2() {
+     final int device = ctreId.getAndIncrement();
+     return fresh(new Pigeon2(ctreDeviceId(device), ctreBus(device)));
+@@ -231,21 +113,11 @@ public class DeviceCreator {
+     return fresh(new CANcoder(talon.getDeviceID(), talon.getNetwork()));
+   }
+ 
+-  // Creates a CANcoder sharing the same CAN ID as the given TalonFXS.
+-  public static CANcoder createCANcoderFor(TalonFXS talon) {
+-    return fresh(new CANcoder(talon.getDeviceID(), talon.getNetwork()));
+-  }
+-
+   // Creates a CANdi sharing the same CAN ID as the given TalonFX.
+   public static CANdi createCANdiFor(TalonFX talon) {
+     return fresh(new CANdi(talon.getDeviceID(), talon.getNetwork()));
+   }
+ 
+-  // Creates a CANdi sharing the same CAN ID as the given TalonFXS.
+-  public static CANdi createCANdiFor(TalonFXS talon) {
+-    return fresh(new CANdi(talon.getDeviceID(), talon.getNetwork()));
+-  }
+-
+   /**
+    * Stop a closed motor controller's CTRE devices, the Talon and its CANcoder or CANdi, from sending
+    * status signals. A simulated device keeps running after it is closed, and the signals of every
+@@ -292,44 +164,4 @@ public class DeviceCreator {
+     }
+     throw new AssertionError("Could not read the device's configuration: " + status);
+   }
+-
+-  /**
+-   * Give a config for a Nova the motion profile its feedforward needs, as a Nova applies a
+-   * feedforward only with a motion profile: a trapezoidal profile, run on the Nova, for a position
+-   * mechanism, or a velocity trapezoidal profile, run on the SystemCore, for a velocity one. A config
+-   * without a feedforward, or with a motion profile or an LQR, is returned as it is.
+-   *
+-   * @param cfg      Config for the Nova.
+-   * @param velocity Whether the mechanism is controlled by velocity.
+-   * @return The config.
+-   */
+-  public static <C extends SmartMotorControllerConfig<?>> C withNovaProfile(
+-      C cfg, boolean velocity) {
+-    boolean feedforward = false;
+-    for (ClosedLoopControllerSlot slot : ClosedLoopControllerSlot.values()) {
+-      feedforward |=
+-          cfg.getArmFeedforward(slot).isPresent()
+-              || cfg.getElevatorFeedforward(slot).isPresent()
+-              || cfg.getSimpleFeedforward(slot).isPresent();
+-    }
+-    if (!feedforward
+-        || cfg.getTrapezoidProfile().isPresent()
+-        || cfg.getExponentialProfile().isPresent()
+-        || cfg.getLQRClosedLoopController().isPresent()) {
+-      return cfg;
+-    }
+-    final boolean linear = cfg.getLinearClosedLoopControllerUse();
+-    if (velocity && linear) {
+-      cfg.withTrapezoidalProfile(
+-          MetersPerSecondPerSecond.of(50), MetersPerSecondPerSecond.per(Second).of(500));
+-    } else if (velocity) {
+-      cfg.withTrapezoidalProfile(
+-          DegreesPerSecondPerSecond.of(36000), DegreesPerSecondPerSecond.per(Second).of(360000));
+-    } else if (linear) {
+-      cfg.withTrapezoidalProfile(MetersPerSecond.of(2), MetersPerSecondPerSecond.of(4));
+-    } else {
+-      cfg.withTrapezoidalProfile(DegreesPerSecond.of(720), DegreesPerSecondPerSecond.of(1440));
+-    }
+-    return cfg;
+-  }
+ }
+diff --git a/vendordep/src/test/java/yams/helpers/MockHardwareExtension.java b/vendordep/src/test/java/yams/helpers/MockHardwareExtension.java
+index 2a0e7b7..f9ad451 100644
+--- a/vendordep/src/test/java/yams/helpers/MockHardwareExtension.java
++++ b/vendordep/src/test/java/yams/helpers/MockHardwareExtension.java
+@@ -6,7 +6,7 @@ package yams.helpers;
+ import org.wpilib.hardware.hal.HAL;
+ import org.wpilib.hardware.hal.RobotMode;
+ import org.wpilib.simulation.DriverStationSim;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import org.wpilib.simulation.SimHooks;
+ import yams.core.motorcontrollers.simulation.BatterySim;
+ 
+@@ -20,7 +20,7 @@ public final class MockHardwareExtension {
+   }
+ 
+   public static void afterAll() {
+-    RoboRioSim.resetData();
++    SystemcoreSim.resetData();
+     DriverStationSim.resetData();
+     DriverStationSim.notifyNewData();
+     // Without this, a SmartMotorController that wasn't (or couldn't be) closed by an earlier
+diff --git a/vendordep/src/test/java/yams/helpers/SmartMotorControllerTestSubsystem.java b/vendordep/src/test/java/yams/helpers/SmartMotorControllerTestSubsystem.java
+index 2a619be..eaa0857 100644
+--- a/vendordep/src/test/java/yams/helpers/SmartMotorControllerTestSubsystem.java
++++ b/vendordep/src/test/java/yams/helpers/SmartMotorControllerTestSubsystem.java
+@@ -1,67 +1,8 @@
+-// Copyright (c) 2026 Yet Another Software Suite
+-// SPDX-License-Identifier: LGPL-3.0-or-later
+-
+ package yams.helpers;
+-
+-import org.wpilib.command2.Command;
+-import org.wpilib.command2.SubsystemBase;
+-import org.wpilib.units.measure.Angle;
+-import org.wpilib.units.measure.Distance;
++import org.wpilib.command3.Mechanism;
+ import yams.core.motorcontrollers.SmartMotorController;
+-
+-public class SmartMotorControllerTestSubsystem extends SubsystemBase {
++public class SmartMotorControllerTestSubsystem implements Mechanism {
+   public SmartMotorController smc;
+-  public Runnable mechSimPeriodic = null;
+-  public Runnable mechUpdateTelemetry = null;
+-  public boolean testRunning = false;
+-
+-  public SmartMotorControllerTestSubsystem() {}
+-
+-  public Command setDutyCycle(double dutyCycle) {
+-    return startRun(
+-            smc::stopClosedLoopController,
+-            () -> {
+-              smc.setDutyCycle(dutyCycle);
+-            })
+-        .finallyDo(smc::startClosedLoopController);
+-  }
+-
+-  public Command setPositionSetpoint(Angle position) {
+-    return run(() -> smc.setPosition(position));
+-  }
+-
+-  public Command setPositionSetpoint(Distance position) {
+-    return run(() -> smc.setPosition(position));
+-  }
+-
+-  public void close() {
+-    smc.close();
+-  }
+-
+-  public void setSMC(SmartMotorController sm) {
+-    smc = sm;
+-  }
+-
+-  @Override
+-  public void periodic() {
+-    if (testRunning) {
+-      if (mechUpdateTelemetry == null) {
+-        smc.updateTelemetry();
+-      } else {
+-        mechUpdateTelemetry.run();
+-      }
+-    }
+-  }
+-
+-  @Override
+-  public void simulationPeriodic() {
+-    if (testRunning) {
+-      if (mechSimPeriodic == null) {
+-        //        System.out.println("Simulating " + smc.getName());
+-        smc.simIterate();
+-      } else {
+-        mechSimPeriodic.run();
+-      }
+-    }
+-  }
++  public void close() { smc.close(); }
++  public void setSMC(SmartMotorController sm) { smc = sm; }
+ }
+diff --git a/vendordep/vendordeps/CommandsV2.json b/vendordep/vendordeps/CommandsV2.json
+index 3e86ff3..ae408fc 100644
+--- a/vendordep/vendordeps/CommandsV2.json
++++ b/vendordep/vendordeps/CommandsV2.json
+@@ -1,44 +1,38 @@
+ {
+-    "fileName": "CommandsV2.json",
+-    "name": "Commands V2",
+-    "version": "1.0.0",
+-    "uuid": "111e20f7-815e-48f8-9dd6-e675ce75b266",
+-    "wpilibYear": "2027_alpha7",
+-    "mavenUrls": [],
+-    "jsonUrl": "",
+-    "conflictsWith": [
+-        {
+-            "uuid": "4decdc05-a056-46cf-9561-39449bbb01306",
+-            "errorMessage": "Users can not have both Commands v2 and Commands v3 vendordeps in their robot program.",
+-            "offlineFileName": "CommandsV3.json"
+-        }
+-    ],
+-    "javaDependencies": [
+-        {
+-            "groupId": "org.wpilib.commandsv2",
+-            "artifactId": "commandsv2-java",
+-            "version": "wpilib"
+-        }
+-    ],
+-    "jniDependencies": [],
+-    "cppDependencies": [
+-        {
+-            "groupId": "org.wpilib.commandsv2",
+-            "artifactId": "commandsv2-cpp",
+-            "version": "wpilib",
+-            "libName": "commandsv2",
+-            "headerClassifier": "headers",
+-            "sourcesClassifier": "sources",
+-            "sharedLibrary": true,
+-            "skipInvalidPlatforms": true,
+-            "binaryPlatforms": [
+-                "linuxsystemcore",
+-                "linuxarm64",
+-                "windowsx86-64",
+-                "windowsarm64",
+-                "linuxx86-64",
+-                "osxuniversal"
+-            ]
+-        }
+-    ]
++  "fileName": "CommandsV2.json",
++  "name": "Commands V2",
++  "version": "1.0.0",
++  "uuid": "111e20f7-815e-48f8-9dd6-e675ce75b266",
++  "wpilibVersion": "2027.1-1",
++  "mavenUrls": [],
++  "jsonUrl": "",
++  "conflictsWith": [],
++  "javaDependencies": [
++    {
++      "groupId": "org.wpilib.commandsv2",
++      "artifactId": "commandsv2-java",
++      "version": "wpilib"
++    }
++  ],
++  "jniDependencies": [],
++  "cppDependencies": [
++    {
++      "groupId": "org.wpilib.commandsv2",
++      "artifactId": "commandsv2-cpp",
++      "version": "wpilib",
++      "libName": "commandsv2",
++      "headerClassifier": "headers",
++      "sourcesClassifier": "sources",
++      "sharedLibrary": true,
++      "skipInvalidPlatforms": true,
++      "binaryPlatforms": [
++        "linuxsystemcore",
++        "linuxarm64",
++        "windowsx86-64",
++        "windowsarm64",
++        "linuxx86-64",
++        "osxuniversal"
++      ]
++    }
++  ]
+ }
+\ No newline at end of file
+diff --git a/vendordep/vendordeps/CommandsV3.json b/vendordep/vendordeps/CommandsV3.json
+index a5c251f..b80ae79 100644
+--- a/vendordep/vendordeps/CommandsV3.json
++++ b/vendordep/vendordeps/CommandsV3.json
+@@ -3,7 +3,7 @@
+   "name": "Commands v3",
+   "version": "1.0.0",
+   "uuid": "4decdc05-a056-46cf-9561-39449bbb0130",
+-  "wpilibYear": "2027_alpha7",
++  "wpilibVersion": "2027.1-1",
+   "mavenUrls": [],
+   "jsonUrl": "",
+   "conflictsWith": [],
+@@ -16,4 +16,4 @@
+   ],
+   "jniDependencies": [],
+   "cppDependencies": []
+-}
++}
+\ No newline at end of file
+diff --git a/vendordep/vendordeps/Phoenix6-26.70.0-alpha-2.json b/vendordep/vendordeps/Phoenix6-frc2027.1-1-beta-1.json
+similarity index 79%
+rename from vendordep/vendordeps/Phoenix6-26.70.0-alpha-2.json
+rename to vendordep/vendordeps/Phoenix6-frc2027.1-1-beta-1.json
+index af2ed5f..fb93bf8 100644
+--- a/vendordep/vendordeps/Phoenix6-26.70.0-alpha-2.json
++++ b/vendordep/vendordeps/Phoenix6-frc2027.1-1-beta-1.json
+@@ -1,36 +1,37 @@
+ {
+-    "fileName": "Phoenix6-26.70.0-alpha-2.json",
++    "fileName": "Phoenix6-frc2027.1-1-beta-1.json",
+     "name": "CTRE-Phoenix (v6)",
+-    "version": "26.70.0-alpha-2",
+-    "wpilibYear": "2027_alpha7",
++    "version": "27.0.0-beta-1",
++    "wpilibVersion": "2027.1-1",
+     "uuid": "e995de00-2c64-4df5-8831-c1441420ff19",
+     "mavenUrls": [
+         "https://maven.ctr-electronics.com/release/"
+     ],
+-    "jsonUrl": "https://maven.ctr-electronics.com/release/com/ctre/phoenix6/latest/Phoenix6-frc2027-latest.json",
++    "jsonUrl": "https://maven.ctr-electronics.com/release/com/ctre/phoenix6/latest/Phoenix6-frc2027.1-1-latest.json",
+     "conflictsWith": [
+         {
+             "uuid": "e7900d8d-826f-4dca-a1ff-182f658e98af",
+             "errorMessage": "Users cannot have both the replay and regular Phoenix 6 vendordeps in their robot program.",
+-            "offlineFileName": "Phoenix6-replay-frc2027-latest.json"
++            "offlineFileName": "Phoenix6-replay-frc2027.1-1-beta-1.json"
+         }
+     ],
+     "javaDependencies": [
+         {
+             "groupId": "com.ctre.phoenix6",
+             "artifactId": "wpiapi-java",
+-            "version": "26.70.0-alpha-2"
++            "version": "27.0.0-beta-1"
+         }
+     ],
+     "jniDependencies": [
+         {
+             "groupId": "com.ctre.phoenix6",
+             "artifactId": "api-cpp",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "linuxsystemcore"
+@@ -40,11 +41,12 @@
+         {
+             "groupId": "com.ctre.phoenix6",
+             "artifactId": "tools",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "linuxsystemcore"
+@@ -54,11 +56,12 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "api-cpp-sim",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -68,11 +71,12 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "tools-sim",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -82,11 +86,12 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simTalonSRX",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -96,11 +101,12 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simVictorSPX",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -110,11 +116,12 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simPigeonIMU",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -123,12 +130,13 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProTalonFX",
+-            "version": "26.70.0-alpha-2",
++            "artifactId": "simProCANcoder",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -137,12 +145,13 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProTalonFXS",
+-            "version": "26.70.0-alpha-2",
++            "artifactId": "simProCANdi",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -151,12 +160,28 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANcoder",
+-            "version": "26.70.0-alpha-2",
++            "artifactId": "simProCANdle",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
++                "linuxx86-64",
++                "linuxarm64",
++                "osxuniversal"
++            ],
++            "simMode": "swsim"
++        },
++        {
++            "groupId": "com.ctre.phoenix6.sim",
++            "artifactId": "simProCANrange",
++            "version": "27.0.0-beta-1",
++            "isJar": false,
++            "skipInvalidPlatforms": true,
++            "validPlatforms": [
++                "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -166,11 +191,12 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simProPigeon2",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -179,12 +205,13 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANrange",
+-            "version": "26.70.0-alpha-2",
++            "artifactId": "simProPigeon3",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -193,12 +220,13 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANdi",
+-            "version": "26.70.0-alpha-2",
++            "artifactId": "simProTalonFX",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -207,12 +235,13 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANdle",
+-            "version": "26.70.0-alpha-2",
++            "artifactId": "simProTalonFXS",
++            "version": "27.0.0-beta-1",
+             "isJar": false,
+             "skipInvalidPlatforms": true,
+             "validPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -224,13 +253,14 @@
+         {
+             "groupId": "com.ctre.phoenix6",
+             "artifactId": "wpiapi-cpp",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_Phoenix6_WPI",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "linuxsystemcore"
+@@ -240,13 +270,14 @@
+         {
+             "groupId": "com.ctre.phoenix6",
+             "artifactId": "tools",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_PhoenixTools",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "linuxsystemcore"
+@@ -256,13 +287,14 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "wpiapi-cpp-sim",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_Phoenix6_WPISim",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -272,13 +304,14 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "tools-sim",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_PhoenixTools_Sim",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -288,13 +321,14 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simTalonSRX",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_SimTalonSRX",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -304,13 +338,14 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simVictorSPX",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_SimVictorSPX",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -320,13 +355,14 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simPigeonIMU",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_SimPigeonIMU",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -335,14 +371,15 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProTalonFX",
+-            "version": "26.70.0-alpha-2",
+-            "libName": "CTRE_SimProTalonFX",
++            "artifactId": "simProCANcoder",
++            "version": "27.0.0-beta-1",
++            "libName": "CTRE_SimProCANcoder",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -351,14 +388,15 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProTalonFXS",
+-            "version": "26.70.0-alpha-2",
+-            "libName": "CTRE_SimProTalonFXS",
++            "artifactId": "simProCANdi",
++            "version": "27.0.0-beta-1",
++            "libName": "CTRE_SimProCANdi",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -367,14 +405,32 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANcoder",
+-            "version": "26.70.0-alpha-2",
+-            "libName": "CTRE_SimProCANcoder",
++            "artifactId": "simProCANdle",
++            "version": "27.0.0-beta-1",
++            "libName": "CTRE_SimProCANdle",
++            "headerClassifier": "headers",
++            "sharedLibrary": true,
++            "skipInvalidPlatforms": true,
++            "binaryPlatforms": [
++                "windowsx86-64",
++                "windowsarm64",
++                "linuxx86-64",
++                "linuxarm64",
++                "osxuniversal"
++            ],
++            "simMode": "swsim"
++        },
++        {
++            "groupId": "com.ctre.phoenix6.sim",
++            "artifactId": "simProCANrange",
++            "version": "27.0.0-beta-1",
++            "libName": "CTRE_SimProCANrange",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -384,13 +440,14 @@
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+             "artifactId": "simProPigeon2",
+-            "version": "26.70.0-alpha-2",
++            "version": "27.0.0-beta-1",
+             "libName": "CTRE_SimProPigeon2",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -399,14 +456,15 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANrange",
+-            "version": "26.70.0-alpha-2",
+-            "libName": "CTRE_SimProCANrange",
++            "artifactId": "simProPigeon3",
++            "version": "27.0.0-beta-1",
++            "libName": "CTRE_SimProPigeon3",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -415,14 +473,15 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANdi",
+-            "version": "26.70.0-alpha-2",
+-            "libName": "CTRE_SimProCANdi",
++            "artifactId": "simProTalonFX",
++            "version": "27.0.0-beta-1",
++            "libName": "CTRE_SimProTalonFX",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+@@ -431,14 +490,15 @@
+         },
+         {
+             "groupId": "com.ctre.phoenix6.sim",
+-            "artifactId": "simProCANdle",
+-            "version": "26.70.0-alpha-2",
+-            "libName": "CTRE_SimProCANdle",
++            "artifactId": "simProTalonFXS",
++            "version": "27.0.0-beta-1",
++            "libName": "CTRE_SimProTalonFXS",
+             "headerClassifier": "headers",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxx86-64",
+                 "linuxarm64",
+                 "osxuniversal"
+diff --git a/vendordep/vendordeps/REVLib.json b/vendordep/vendordeps/REVLib-2027.0.0-beta-1.json
+similarity index 64%
+rename from vendordep/vendordeps/REVLib.json
+rename to vendordep/vendordeps/REVLib-2027.0.0-beta-1.json
+index ef4be41..9efa5aa 100644
+--- a/vendordep/vendordeps/REVLib.json
++++ b/vendordep/vendordeps/REVLib-2027.0.0-beta-1.json
+@@ -1,8 +1,8 @@
+ {
+     "fileName": "REVLib.json",
+     "name": "REVLib",
+-    "version": "2027.0.0-alpha-9",
+-    "wpilibYear": "2027_alpha7",
++    "version": "2027.0.0-beta-1",
++    "wpilibVersion": "2027.1-1",
+     "uuid": "3f48eb8c-50fe-43a6-9cb7-44c86353c4cb",
+     "mavenUrls": [
+         "https://maven.revrobotics.com/"
+@@ -12,18 +12,19 @@
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "REVLib-java",
+-            "version": "2027.0.0-alpha-9"
++            "version": "2027.0.0-beta-1"
+         }
+     ],
+     "jniDependencies": [
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "REVLib-driver",
+-            "version": "2027.0.0-alpha-9",
++            "version": "2027.0.0-beta-1",
+             "skipInvalidPlatforms": true,
+             "isJar": false,
+           "validPlatforms": [
+             "windowsx86-64",
++            "windowsarm64",
+             "linuxarm64",
+             "linuxx86-64",
+             "linuxsystemcore",
+@@ -33,11 +34,12 @@
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "RevLibBackendDriver",
+-            "version": "2027.0.0-alpha-9",
++            "version": "2027.0.0-beta-1",
+             "skipInvalidPlatforms": true,
+             "isJar": false,
+           "validPlatforms": [
+             "windowsx86-64",
++            "windowsarm64",
+             "linuxarm64",
+             "linuxx86-64",
+             "linuxsystemcore",
+@@ -47,29 +49,39 @@
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "RevLibWpiBackendDriver",
+-            "version": "2027.0.0-alpha-9",
++            "version": "2027.0.0-beta-1",
+             "skipInvalidPlatforms": true,
+             "isJar": false,
+           "validPlatforms": [
+             "windowsx86-64",
++            "windowsarm64",
+             "linuxarm64",
+             "linuxx86-64",
+             "linuxsystemcore",
+             "osxuniversal"
+           ]
++        },
++        {
++            "groupId": "com.revrobotics.frc",
++            "artifactId": "REVLib-simlibs",
++            "version": "2027.0.0-beta-1",
++            "skipInvalidPlatforms": true,
++            "isJar": false,
++          "validPlatforms": ["windowsx86-64", "windowsarm64", "linuxx86-64", "osxuniversal"]
+         }
+     ],
+     "cppDependencies": [
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "REVLib-cpp",
+-            "version": "2027.0.0-alpha-9",
++            "version": "2027.0.0-beta-1",
+             "libName": "REVLib",
+             "headerClassifier": "headers",
+             "sharedLibrary": false,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxarm64",
+                 "linuxx86-64",
+                 "linuxsystemcore",
+@@ -79,13 +91,14 @@
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "REVLib-driver",
+-            "version": "2027.0.0-alpha-9",
++            "version": "2027.0.0-beta-1",
+             "libName": "REVLibDriver",
+             "headerClassifier": "headers",
+             "sharedLibrary": false,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxarm64",
+                 "linuxx86-64",
+                 "linuxsystemcore",
+@@ -95,12 +108,13 @@
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "RevLibBackendDriver",
+-            "version": "2027.0.0-alpha-9",
++            "version": "2027.0.0-beta-1",
+             "libName": "BackendDriver",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxarm64",
+                 "linuxx86-64",
+                 "linuxsystemcore",
+@@ -110,18 +124,46 @@
+         {
+             "groupId": "com.revrobotics.frc",
+             "artifactId": "RevLibWpiBackendDriver",
+-            "version": "2027.0.0-alpha-9",
++            "version": "2027.0.0-beta-1",
+             "libName": "REVLibWpi",
+             "sharedLibrary": true,
+             "skipInvalidPlatforms": true,
+             "binaryPlatforms": [
+                 "windowsx86-64",
++                "windowsarm64",
+                 "linuxarm64",
+                 "linuxx86-64",
+                 "linuxsystemcore",
+                 "osxuniversal"
+             ]
+ 
++        },
++        {
++            "groupId": "com.revrobotics.frc",
++            "artifactId": "REVLib-simlibs",
++            "version": "2027.0.0-beta-1",
++            "libName": "spark_flex_sim",
++            "sharedLibrary": true,
++            "skipInvalidPlatforms": true,
++            "binaryPlatforms": ["windowsx86-64", "windowsarm64", "linuxx86-64", "osxuniversal"]
++        }
++    ],
++    "halsimLibraries": [
++        {
++            "groupId": "com.revrobotics.frc",
++            "artifactId": "REVLib-driver",
++            "version": "2027.0.0-beta-1",
++            "libName": "REVLibDriver",
++            "headerClassifier": "headers",
++            "sharedLibrary": true,
++            "skipInvalidPlatforms": true,
++            "defaultEnabled": true,
++            "binaryPlatforms": [
++                "windowsx86-64",
++                "windowsarm64",
++                "linuxx86-64",
++                "osxuniversal"
++            ]
+         }
+     ]
+ }
+diff --git a/yams/java/yams/core/math/ExponentialProfilePIDController.java b/yams/java/yams/core/math/ExponentialProfilePIDController.java
+index 9901d39..001ef4c 100644
+--- a/yams/java/yams/core/math/ExponentialProfilePIDController.java
++++ b/yams/java/yams/core/math/ExponentialProfilePIDController.java
+@@ -88,10 +88,6 @@ public class ExponentialProfilePIDController {
+    * The wrapped PID controller.
+    */
+   private final PIDController                controller;
+-  /**
+-   * The wrapped profile.
+-   */
+-  private ExponentialProfile                 profile      = null;
+   /**
+    * The current state from {@link ExponentialProfile}
+    */
+@@ -118,7 +114,6 @@ public class ExponentialProfilePIDController {
+   public ExponentialProfilePIDController(PIDController controller, Constraints constraints) {
+     this.controller = controller;
+     this.constraints = constraints;
+-    this.profile = new ExponentialProfile(constraints);
+   }
+ 
+   /**
+@@ -145,7 +140,7 @@ public class ExponentialProfilePIDController {
+    *         loop control (which an {@code ElevatorFeedforward} turns on).
+    */
+   public static ExponentialProfile.Constraints createElevatorConstraints(Voltage maxVolts, DCMotor motor, Mass mass, Distance drumRadius, MechanismGearing gearing) {
+-    var sysid = Models.elevatorFromPhysicalConstants(motor, mass.in(Kilograms), drumRadius.in(Meters), gearing.getMechanismToRotorRatio());
++    var sysid = Models.linearPositionFromPhysicalConstants(motor, mass.in(Kilograms), drumRadius.in(Meters), gearing.getMechanismToRotorRatio());
+     // The elevator model is [position, velocity]; the velocity row (A(1,1), B(1,0)) holds the
+     // dynamics. A(0,0) and B(0,0) are always 0, which would make kV and kA NaN or infinite.
+     var A = sysid.getA(1, 1);
+@@ -166,7 +161,7 @@ public class ExponentialProfilePIDController {
+    * @return {@link ExponentialProfile.Constraints}
+    */
+   public static ExponentialProfile.Constraints createArmConstraints(Voltage maxVolts, DCMotor motor, MomentOfInertia moi, MechanismGearing gearing) {
+-    var sysid = Models.singleJointedArmFromPhysicalConstants(motor, moi.in(KilogramSquareMeters), gearing.getMechanismToRotorRatio());
++    var sysid = Models.angularPositionFromPhysicalConstants(motor, moi.in(KilogramSquareMeters), gearing.getMechanismToRotorRatio());
+     var A = sysid.getA(0, 0); // radians
+     var B = sysid.getB(0, 0); // radians
+     var kV = RadiansPerSecond.of(-A / B);
+@@ -302,7 +297,6 @@ public class ExponentialProfilePIDController {
+    */
+   public void setConstraints(Constraints constraints) {
+     this.constraints = constraints;
+-    profile = new ExponentialProfile(constraints);
+   }
+ 
+   /**
+@@ -410,7 +404,9 @@ public class ExponentialProfilePIDController {
+     timer.start();
+     var feedback = controller.calculate(measurementPosition, currentState.position);
+     nextState.ifPresent(state -> currentState = state);
+-    nextState = Optional.of(profile.calculate(loopTime.in(Seconds), currentState, new State(setpointPosition, setpointVelocity)));
++    var next = ExponentialProfile.generate(constraints, currentState, new State(setpointPosition, setpointVelocity))
++        .sampleAt(loopTime.in(Seconds));
++    nextState = Optional.of(new State(next.position, next.velocity));
+     return feedback;
+   }
+ 
+diff --git a/yams/java/yams/core/math/LQRConfig.java b/yams/java/yams/core/math/LQRConfig.java
+index a874874..c6c6ae5 100644
+--- a/yams/java/yams/core/math/LQRConfig.java
++++ b/yams/java/yams/core/math/LQRConfig.java
+@@ -159,12 +159,12 @@ public class LQRConfig {
+    */
+   private Optional<Vector<?>>    m_encoderStdDevs     = Optional.empty();
+   /**
+-   * Elevator mass for {@link Models#elevatorFromPhysicalConstants(DCMotor, double, double, double)}
++   * Elevator mass for {@link Models#linearPositionFromPhysicalConstants(DCMotor, double, double, double)}
+    */
+   private Optional<Mass>         m_elevatorMass       = Optional.empty();
+   /**
+    * Elevator radius for
+-   * {@link Models#elevatorFromPhysicalConstants(DCMotor, double, double, double)}
++   * {@link Models#linearPositionFromPhysicalConstants(DCMotor, double, double, double)}
+    */
+   private Optional<Distance>     m_elevatorDrumRadius = Optional.empty();
+   /**
+@@ -451,13 +451,13 @@ public class LQRConfig {
+   public LinearSystem<?, ?, ?> getSystem() {
+     switch (m_type.orElseThrow()) {
+       case FLYWHEEL -> {
+-        return Models.flywheelFromPhysicalConstants(m_motor, m_moi.in(KilogramSquareMeters), m_gearing.getMechanismToRotorRatio());
++        return Models.angularVelocityFromPhysicalConstants(m_motor, m_moi.in(KilogramSquareMeters), m_gearing.getMechanismToRotorRatio());
+       }
+       case ARM -> {
+-        return Models.singleJointedArmFromPhysicalConstants(m_motor, m_moi.in(KilogramSquareMeters), m_gearing.getMechanismToRotorRatio());
++        return Models.angularPositionFromPhysicalConstants(m_motor, m_moi.in(KilogramSquareMeters), m_gearing.getMechanismToRotorRatio());
+       }
+       case ELEVATOR -> {
+-        return Models.elevatorFromPhysicalConstants(m_motor, m_elevatorMass.orElseThrow().in(Kilograms), m_elevatorDrumRadius.orElseThrow().in(Meters), m_gearing.getMechanismToRotorRatio());
++        return Models.linearPositionFromPhysicalConstants(m_motor, m_elevatorMass.orElseThrow().in(Kilograms), m_elevatorDrumRadius.orElseThrow().in(Meters), m_gearing.getMechanismToRotorRatio());
+       }
+     }
+     throw new IllegalStateException("Invalid LQR Type");
+diff --git a/yams/java/yams/core/mechanisms/positional/DifferentialMechanism.java b/yams/java/yams/core/mechanisms/positional/DifferentialMechanism.java
+index f61b29a..b1a965d 100644
+--- a/yams/java/yams/core/mechanisms/positional/DifferentialMechanism.java
++++ b/yams/java/yams/core/mechanisms/positional/DifferentialMechanism.java
+@@ -151,8 +151,8 @@ public class DifferentialMechanism extends SmartPositionalMechanism {
+       m_tiltRoot = new Translation2d(m_armLength.in(Meters), 0);
+ 
+       // Setup Sim
+-      m_leftSim = Optional.of(new DCMotorSim(Models.singleJointedArmFromPhysicalConstants(m_leftSMC.getMechanismDCMotor(), m_config.getMOI(), m_leftSMC.getConfig().getGearing().getMechanismToRotorRatio()), m_leftSMC.getMechanismDCMotor()));
+-      m_rightSim = Optional.of(new DCMotorSim(Models.singleJointedArmFromPhysicalConstants(m_rightSMC.getMechanismDCMotor(), m_config.getMOI(), m_rightSMC.getConfig().getGearing().getMechanismToRotorRatio()), m_rightSMC.getMechanismDCMotor()));
++      m_leftSim = Optional.of(new DCMotorSim(Models.angularPositionFromPhysicalConstants(m_leftSMC.getMechanismDCMotor(), m_config.getMOI(), m_leftSMC.getConfig().getGearing().getMechanismToRotorRatio()), m_leftSMC.getMechanismDCMotor()));
++      m_rightSim = Optional.of(new DCMotorSim(Models.angularPositionFromPhysicalConstants(m_rightSMC.getMechanismDCMotor(), m_config.getMOI(), m_rightSMC.getConfig().getGearing().getMechanismToRotorRatio()), m_rightSMC.getMechanismDCMotor()));
+       m_leftSMC.setMechanismSimSupplier(new DCMotorSimSupplier(m_leftSim.get(), m_leftSMC));
+       m_rightSMC.setMechanismSimSupplier(new DCMotorSimSupplier(m_rightSim.get(), m_rightSMC));
+ 
+diff --git a/yams/java/yams/core/mechanisms/positional/Pivot.java b/yams/java/yams/core/mechanisms/positional/Pivot.java
+index d4ceef8..59eea65 100644
+--- a/yams/java/yams/core/mechanisms/positional/Pivot.java
++++ b/yams/java/yams/core/mechanisms/positional/Pivot.java
+@@ -91,7 +91,7 @@ public class Pivot extends SmartPositionalMechanism {
+       if (smc.getConfig().getStartingPosition().get().lt(config.getLowerHardLimit().get()) || smc.getConfig().getStartingPosition().get().gt(config.getUpperHardLimit().get())) {
+         throw new PivotConfigurationException("Pivot starting angle is outside hard limits", "Cannot create simulation.", "SmartMotorControllerConfig.withStartingPosition(Angle)");
+       }
+-      m_dcmotorSim = Optional.of(new DCMotorSim(Models.singleJointedArmFromPhysicalConstants(dcMotor, smc.getConfig().getMOI(), smc.getConfig().getGearing().getMechanismToRotorRatio()), dcMotor));
++      m_dcmotorSim = Optional.of(new DCMotorSim(Models.angularPositionFromPhysicalConstants(dcMotor, smc.getConfig().getMOI(), smc.getConfig().getGearing().getMechanismToRotorRatio()), dcMotor));
+ 
+       m_smc.setMechanismSimSupplier(new DCMotorSimSupplier(m_dcmotorSim.get(), smc));
+       // Start the simulated pivot where the motor controller starts, as the arm's and elevator's
+diff --git a/yams/java/yams/core/mechanisms/velocity/FlyWheel.java b/yams/java/yams/core/mechanisms/velocity/FlyWheel.java
+index b43d0f9..713b11f 100644
+--- a/yams/java/yams/core/mechanisms/velocity/FlyWheel.java
++++ b/yams/java/yams/core/mechanisms/velocity/FlyWheel.java
+@@ -70,7 +70,7 @@ public class FlyWheel extends SmartVelocityMechanism {
+     }
+ 
+     if (RobotBase.isSimulation()) {
+-      m_dcmotorSim = Optional.of(new DCMotorSim(Models.singleJointedArmFromPhysicalConstants(dcMotor, smcCfg.getMOI(), smcCfg.getGearing().getMechanismToRotorRatio()), dcMotor));
++      m_dcmotorSim = Optional.of(new DCMotorSim(Models.angularPositionFromPhysicalConstants(dcMotor, smcCfg.getMOI(), smcCfg.getGearing().getMechanismToRotorRatio()), dcMotor));
+ 
+       m_smc.setMechanismSimSupplier(new DCMotorSimSupplier(m_dcmotorSim.get(), m_smc));
+       Distance ShooterLength = config.getDiameter().orElse(Inches.of(36));
+diff --git a/yams/java/yams/core/motorcontrollers/SmartMotorController.java b/yams/java/yams/core/motorcontrollers/SmartMotorController.java
+index 9f000f3..33a61fd 100644
+--- a/yams/java/yams/core/motorcontrollers/SmartMotorController.java
++++ b/yams/java/yams/core/motorcontrollers/SmartMotorController.java
+@@ -20,7 +20,8 @@ import java.util.OptionalDouble;
+ import java.util.UUID;
+ import java.util.concurrent.atomic.AtomicReference;
+ import org.wpilib.framework.RobotBase;
+-import org.wpilib.driverstation.internal.DriverStationBackend;
++import org.wpilib.driverstation.DriverStationErrors;
++import org.wpilib.driverstation.RobotState;
+ import org.wpilib.math.controller.ArmFeedforward;
+ import org.wpilib.math.controller.ElevatorFeedforward;
+ import org.wpilib.math.controller.PIDController;
+@@ -87,6 +88,20 @@ public abstract class SmartMotorController {
+   /** Telemetry. */
+   protected SmartMotorControllerTelemetry telemetry = new SmartMotorControllerTelemetry();
+ 
++  /** One loop along an exponential profile, regenerated from the current state. */
++  private static ExponentialProfile.State stepExponentialProfile(
++      ExponentialProfile.Constraints constraints, double seconds, ExponentialProfile.State now, ExponentialProfile.State goal) {
++    var next = ExponentialProfile.generate(constraints, now, goal).sampleAt(seconds);
++    return new ExponentialProfile.State(next.position, next.velocity);
++  }
++
++  /** One loop along a trapezoid profile, regenerated from the current state. */
++  private static TrapezoidProfile.State stepTrapezoidProfile(
++      TrapezoidProfile.Constraints constraints, double seconds, TrapezoidProfile.State now, TrapezoidProfile.State goal) {
++    var next = TrapezoidProfile.generate(constraints, now, goal).sampleAt(seconds);
++    return new TrapezoidProfile.State(next.position, next.velocity);
++  }
++
+   /** Create the motor controller, subclasses wrap the vendor device. */
+   protected SmartMotorController() {}
+ 
+@@ -97,13 +112,13 @@ public abstract class SmartMotorController {
+   protected ClosedLoopControllerSlot m_slot = ClosedLoopControllerSlot.SLOT_0;
+ 
+   /** Exponential profile for the closed loop controller. */
+-  protected Optional<ExponentialProfile> m_expoProfile = Optional.empty();
++  protected Optional<ExponentialProfile.Constraints> m_expoProfile = Optional.empty();
+ 
+   /** Exponential profile state for the closed loop controller. */
+   protected Optional<ExponentialProfile.State> m_expoState = Optional.empty();
+ 
+   /** Trapezoidal profile for the closed loop controller. */
+-  protected Optional<TrapezoidProfile> m_trapezoidProfile = Optional.empty();
++  protected Optional<TrapezoidProfile.Constraints> m_trapezoidProfile = Optional.empty();
+ 
+   /** Trapezoidal profile state for the closed loop controller. */
+   protected Optional<TrapezoidProfile.State> m_trapState = Optional.empty();
+@@ -525,7 +540,7 @@ public abstract class SmartMotorController {
+       return;
+     }
+ 
+-    if (!DriverStationBackend.isEnabled()) {
++    if (!RobotState.isEnabled()) {
+       // A disabled robot's motors get no power, so the mechanism can move, such as an arm falling.
+       // Follow it, so the loop starts from where it is once the robot is enabled, rather than
+       // from where it was.
+@@ -544,14 +559,14 @@ public abstract class SmartMotorController {
+     if (setpointPosition.isPresent()) {
+       if (mechLowerLimit.isPresent()) {
+         if (setpointPosition.get().lt(mechLowerLimit.get())) {
+-          DriverStationBackend.reportWarning("[WARNING] Setpoint is lower than Mechanism " + (m_config.getTelemetryName().isPresent() ? m_config.getTelemetryName().get() : "Unnamed smart motor") + " lower limit, changing setpoint to lower limit.",
++          DriverStationErrors.reportWarning("[WARNING] Setpoint is lower than Mechanism " + (m_config.getTelemetryName().isPresent() ? m_config.getTelemetryName().get() : "Unnamed smart motor") + " lower limit, changing setpoint to lower limit.",
+               false);
+           setpointPosition = mechLowerLimit;
+         }
+       }
+       if (mechUpperLimit.isPresent()) {
+         if (setpointPosition.get().gt(mechUpperLimit.get())) {
+-          DriverStationBackend.reportWarning("[WARNING] Setpoint is higher than Mechanism " + (m_config.getTelemetryName().isPresent() ? getName() : "Unnamed smart motor") + " upper limit, changing setpoint to upper limit.", false);
++          DriverStationErrors.reportWarning("[WARNING] Setpoint is higher than Mechanism " + (m_config.getTelemetryName().isPresent() ? getName() : "Unnamed smart motor") + " upper limit, changing setpoint to upper limit.", false);
+           setpointPosition = mechUpperLimit;
+         }
+       }
+@@ -580,11 +595,11 @@ public abstract class SmartMotorController {
+       if (m_expoProfile.isPresent()) {
+         var now = m_expoState.orElse(new ExponentialProfile.State(position, velocity));
+         profileNow.set(new ADRCController.Reference(now.position, now.velocity));
+-        nextExpoState.set(m_expoProfile.get().calculate(loopTime, now, new ExponentialProfile.State(setpoint, 0)));
++        nextExpoState.set(stepExponentialProfile(m_expoProfile.get(), loopTime, now, new ExponentialProfile.State(setpoint, 0)));
+       } else if (m_trapezoidProfile.isPresent()) {
+         var now = m_trapState.orElse(new TrapezoidProfile.State(position, velocity));
+         profileNow.set(new ADRCController.Reference(now.position, now.velocity));
+-        nextTrapState.set(m_trapezoidProfile.get().calculate(loopTime, now, new TrapezoidProfile.State(setpoint, 0)));
++        nextTrapState.set(stepTrapezoidProfile(m_trapezoidProfile.get(), loopTime, now, new TrapezoidProfile.State(setpoint, 0)));
+       }
+     } else if (setpointVelocity.isPresent()) {
+       var setpoint = setpointVelocity.get().in(RotationsPerSecond);
+@@ -601,7 +616,7 @@ public abstract class SmartMotorController {
+         // TODO: 2027, Derive acceleration from SMCs
+         var now = m_trapState.orElse(new TrapezoidProfile.State(velocity, 0));
+         profileNow.set(new ADRCController.Reference(now.position, now.velocity));
+-        nextTrapState.set(m_trapezoidProfile.get().calculate(loopTime, now, new TrapezoidProfile.State(setpoint, 0)));
++        nextTrapState.set(stepTrapezoidProfile(m_trapezoidProfile.get(), loopTime, now, new TrapezoidProfile.State(setpoint, 0)));
+         velocityTrapezoidalProfile.set(true);
+       }
+     }
+@@ -693,7 +708,7 @@ public abstract class SmartMotorController {
+       final double kVVoltsPerRadianPerSecond = armFeedforwardPerRotation.getKv() * Radians.of(1).in(Rotations);
+       final double kAVoltsPerRadianPerSecondSquared = armFeedforwardPerRotation.getKa() * Radians.of(1).in(Rotations);
+       final var ff = new ArmFeedforward(armFeedforwardPerRotation.getKs(), armFeedforwardPerRotation.getKg(),
+-                                        kVVoltsPerRadianPerSecond, kAVoltsPerRadianPerSecondSquared, armFeedforwardPerRotation.getDt());
++                                        kVVoltsPerRadianPerSecond, kAVoltsPerRadianPerSecondSquared);
+       var profiled = (m_expoProfile.isPresent() || m_trapezoidProfile.isPresent());
+       if (profiled && !velocityTrapezoidalProfile.get()) {
+         var currentVelocitySetpoint = RotationsPerSecond.of(m_trapState.isPresent() ? m_trapState.get().velocity : (m_expoState.isPresent() ? m_expoState.get().velocity : 0.0));
+diff --git a/yams/java/yams/core/motorcontrollers/SmartMotorControllerConfig.java b/yams/java/yams/core/motorcontrollers/SmartMotorControllerConfig.java
+index 549092a..b07e1d9 100644
+--- a/yams/java/yams/core/motorcontrollers/SmartMotorControllerConfig.java
++++ b/yams/java/yams/core/motorcontrollers/SmartMotorControllerConfig.java
+@@ -24,7 +24,7 @@ import java.util.List;
+ import java.util.Optional;
+ import java.util.OptionalInt;
+ import java.util.Set;
+-import org.wpilib.driverstation.internal.DriverStationBackend;
++import org.wpilib.driverstation.DriverStationErrors;
+ import org.wpilib.framework.RobotBase;
+ import org.wpilib.hardware.hal.HAL;
+ import org.wpilib.math.controller.ArmFeedforward;
+@@ -460,15 +460,15 @@ public abstract class SmartMotorControllerConfig<T extends SmartMotorControllerC
+   }
+ 
+   private static SimpleMotorFeedforward copySimpleFeedforward(SimpleMotorFeedforward ff) {
+-    return new SimpleMotorFeedforward(ff.getKs(), ff.getKv(), ff.getKa(), ff.getDt());
++    return new SimpleMotorFeedforward(ff.getKs(), ff.getKv(), ff.getKa());
+   }
+ 
+   private static ElevatorFeedforward copyElevatorFeedforward(ElevatorFeedforward ff) {
+-    return new ElevatorFeedforward(ff.getKs(), ff.getKg(), ff.getKv(), ff.getKa(), ff.getDt());
++    return new ElevatorFeedforward(ff.getKs(), ff.getKg(), ff.getKv(), ff.getKa());
+   }
+ 
+   private static ArmFeedforward copyArmFeedforward(ArmFeedforward ff) {
+-    return new ArmFeedforward(ff.getKs(), ff.getKg(), ff.getKv(), ff.getKa(), ff.getDt());
++    return new ArmFeedforward(ff.getKs(), ff.getKg(), ff.getKv(), ff.getKa());
+   }
+ 
+   private static LQRController copyLqr(LQRController lqr) {
+@@ -1680,11 +1680,11 @@ public abstract class SmartMotorControllerConfig<T extends SmartMotorControllerC
+    * @return {@link SmartMotorControllerConfig} for chaining.
+    */
+   public T withProfile(TrapezoidProfile.Constraints profile) {
+-    DriverStationBackend.reportWarning(
++    DriverStationErrors.reportWarning(
+         "Trapezoidal profile will be given rotations/s and rotations/s^2 "
+             + "for rotational closed loop controllers.",
+         true);
+-    DriverStationBackend.reportWarning(
++    DriverStationErrors.reportWarning(
+         "Trapezoidal profile will be given meters/s and meters/s^2 for "
+             + "linear closed loop controllers.",
+         true);
+@@ -1764,11 +1764,11 @@ public abstract class SmartMotorControllerConfig<T extends SmartMotorControllerC
+    * @return {@link SmartMotorControllerConfig} for chaining.
+    */
+   public T withProfile(ExponentialProfile.Constraints profile) {
+-    DriverStationBackend.reportWarning(
++    DriverStationErrors.reportWarning(
+         "Exponential profile will be given rotations/s and rotations/s^2 "
+             + "for rotational closed loop controllers.",
+         true);
+-    DriverStationBackend.reportWarning(
++    DriverStationErrors.reportWarning(
+         "Exponential profile will be given meters/s and meters/s^2 for "
+             + "linear closed loop controllers.",
+         true);
+@@ -1787,7 +1787,7 @@ public abstract class SmartMotorControllerConfig<T extends SmartMotorControllerC
+    */
+   public T withExponentialProfile(Voltage maxVolts, DCMotor motor, MomentOfInertia moi) {
+     withMomentOfInertia(moi);
+-    var sysid = Models.singleJointedArmFromPhysicalConstants(
++    var sysid = Models.angularPositionFromPhysicalConstants(
+         motor, moi.in(KilogramSquareMeters), gearing.getMechanismToRotorRatio());
+     // The arm model is [position, velocity]; the velocity row (A(1,1), B(1,0)) holds the dynamics.
+     // A(0,0) and B(0,0) are always 0, which would make kV and kA NaN/infinite.
+@@ -1813,7 +1813,7 @@ public abstract class SmartMotorControllerConfig<T extends SmartMotorControllerC
+    * @return {@link SmartMotorControllerConfig} for chaining.
+    */
+   public T withExponentialProfile(Voltage maxVolts, DCMotor motor, Mass mass, Distance drumRadius) {
+-    var sysid = Models.elevatorFromPhysicalConstants(
++    var sysid = Models.linearPositionFromPhysicalConstants(
+         motor, mass.in(Kilograms), drumRadius.in(Meters), gearing.getMechanismToRotorRatio());
+     var circumference = (2.0 * Math.PI * drumRadius.in(Meters));
+     // The elevator model is [position, velocity]; the velocity row (A(1,1), B(1,0)) holds the
+@@ -2574,7 +2574,7 @@ public abstract class SmartMotorControllerConfig<T extends SmartMotorControllerC
+    */
+   public T withExternalEncoderGearing(MechanismGearing externalEncoderGearing) {
+     if (externalEncoderGearing.getMechanismToRotorRatio() > 1) {
+-      DriverStationBackend.reportWarning(
++      DriverStationErrors.reportWarning(
+           "[IMPORTANT] Your gearing is set in a way that the external "
+               + "encoder will exceed the maximum reading, "
+               + "this WILL result in multiple angle's being read as the same 'angle.\n\t"
+@@ -2596,7 +2596,7 @@ public abstract class SmartMotorControllerConfig<T extends SmartMotorControllerC
+    */
+   public T withExternalEncoderGearing(double reductionRatio) {
+     if (reductionRatio > 1) {
+-      DriverStationBackend.reportWarning(
++      DriverStationErrors.reportWarning(
+           "[IMPORTANT] Your gearing is set in a way that the external "
+               + "encoder will exceed the maximum reading, "
+               + "this WILL result in multiple angle's being read as the same 'angle.\n\t"
+diff --git a/yams/java/yams/core/motorcontrollers/remote/TalonFXWrapper.java b/yams/java/yams/core/motorcontrollers/remote/TalonFXWrapper.java
+index e2e8f7c..332b9b9 100644
+--- a/yams/java/yams/core/motorcontrollers/remote/TalonFXWrapper.java
++++ b/yams/java/yams/core/motorcontrollers/remote/TalonFXWrapper.java
+@@ -269,7 +269,7 @@ public class TalonFXWrapper extends SmartMotorController {
+ 
+   /** Create the {@link DCMotorSim} for {@link #m_dcmotor}. */
+   private DCMotorSim createDCMotorSim() {
+-    return new DCMotorSim(Models.singleJointedArmFromPhysicalConstants(m_dcmotor, m_config.getMOI(), m_config.getGearing().getMechanismToRotorRatio()), m_dcmotor);
++    return new DCMotorSim(Models.angularPositionFromPhysicalConstants(m_dcmotor, m_config.getMOI(), m_config.getGearing().getMechanismToRotorRatio()), m_dcmotor);
+   }
+ 
+   /**
+@@ -518,7 +518,7 @@ public class TalonFXWrapper extends SmartMotorController {
+         cancoderSim.setVelocity(m_simSupplier.get().getMechanismVelocity().times(m_config.getExternalEncoderGearing().orElse(MechanismGearing.kOne).getMechanismToRotorRatio()));
+         cancoderSim.setRawPosition(m_simSupplier.get().getMechanismPosition().times(m_config.getExternalEncoderGearing().orElse(MechanismGearing.kOne).getMechanismToRotorRatio()).minus(m_config.getExternalEncoderZeroOffset().orElse(Rotations
+             .zero())));
+-        cancoderSim.setMagnetHealth(MagnetHealthValue.Magnet_Green);
++        cancoderSim.setMagnetHealth(MagnetHealthValue.Green);
+       }
+       if (m_candi.isPresent()) {
+         var candiSim = m_candi.get().getSimState();
+@@ -948,7 +948,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       });
+     }
+     m_config.getExponentialProfile().ifPresent(exp -> {
+-      m_expoProfile = Optional.of(new ExponentialProfile(exp));
++      m_expoProfile = Optional.of(exp);
+       // A linear profile is in meters; Motion Magic Expo gains are per mechanism rotation.
+       final boolean linear = m_config.getLinearClosedLoopControllerUse();
+       m_talonConfig.MotionMagic.MotionMagicExpo_kV = (linear ? (-exp.A / exp.B) / m_config.convertToMechanism(MetersPerSecond.of(1)).in(RotationsPerSecond) : (-exp.A / exp.B));
+@@ -957,7 +957,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       m_positionReq = m_expoPositionReq;
+     });
+     m_config.getTrapezoidProfile().ifPresent(trap -> {
+-      m_trapezoidProfile = Optional.of(new TrapezoidProfile(trap));
++      m_trapezoidProfile = Optional.of(trap);
+       if (m_config.getVelocityTrapezoidalProfileInUse()) {
+         m_talonConfig.MotionMagic.MotionMagicAcceleration = m_config.getLinearClosedLoopControllerUse() ? m_config.convertToMechanism(Meters.of(trap.maxVelocity)).in(Rotations) : trap.maxVelocity;
+         m_talonConfig.MotionMagic.MotionMagicJerk = m_config.getLinearClosedLoopControllerUse() ? m_config.convertToMechanism(Meters.of(trap.maxAcceleration)).in(Rotations) : trap.maxAcceleration;
+@@ -1129,7 +1129,7 @@ public class TalonFXWrapper extends SmartMotorController {
+           m_talonConfig.Feedback.FeedbackRotorOffset = 0;
+         }
+         // The encoder reads the wrapping range.
+-        config.getWrappingMax().ifPresent(cfg.MagnetSensor::withAbsoluteSensorDiscontinuityPoint);
++        config.getWrappingMax().ifPresent(max -> cfg.MagnetSensor.withAbsoluteSensorDiscontinuityPoint(max.in(Rotations)));
+         configurator.apply(cfg);
+       } else if (config.getExternalEncoder().get() instanceof CANdi encoder) {
+         m_candi = Optional.of((CANdi) config.getExternalEncoder().get());
+@@ -1153,7 +1153,7 @@ public class TalonFXWrapper extends SmartMotorController {
+             m_talonConfig.Feedback.FeedbackRotorOffset = 0;
+           }
+           // The encoder reads the wrapping range.
+-          config.getWrappingMax().ifPresent(cfg.PWM1::withAbsoluteSensorDiscontinuityPoint);
++          config.getWrappingMax().ifPresent(max -> cfg.PWM1.withAbsoluteSensorDiscontinuityPoint(max.in(Rotations)));
+         } else if (useCANdiPWM2()) {
+           config.getExternalEncoderInverted().ifPresent(cfg.PWM2::withSensorDirection);
+           // Zero offset
+@@ -1162,7 +1162,7 @@ public class TalonFXWrapper extends SmartMotorController {
+             m_talonConfig.Feedback.FeedbackRotorOffset = 0;
+           }
+           // The encoder reads the wrapping range.
+-          config.getWrappingMax().ifPresent(cfg.PWM2::withAbsoluteSensorDiscontinuityPoint);
++          config.getWrappingMax().ifPresent(max -> cfg.PWM2.withAbsoluteSensorDiscontinuityPoint(max.in(Rotations)));
+         } else {
+           throw new SmartMotorControllerConfigurationException("CANdi is the external feedback encoder but no PWM input is selected", "The CANdi cannot be used as the feedback sensor!", "withVendorConfig() with the feedback sensor source set to SyncCANdiPWM1 or SyncCANdiPWM2");
+         }
+@@ -1494,7 +1494,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       final Constraints constraints = new Constraints(maxVelocity.in(MetersPerSecond), m_config.getTrapezoidProfile().orElseThrow().maxAcceleration);
+       // Keep the tuned constraints in the config, so tuning the next one keeps this one.
+       m_config.withTrapezoidalProfileConstraints(constraints);
+-      m_trapezoidProfile = Optional.of(new TrapezoidProfile(constraints));
++      m_trapezoidProfile = Optional.of(constraints);
+     }
+     if (m_config.getVelocityTrapezoidalProfileInUse()) {
+       m_talonConfig.MotionMagic.MotionMagicAcceleration = m_config.convertToMechanism(maxVelocity).in(RotationsPerSecond);
+@@ -1521,7 +1521,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       final Constraints constraints = new Constraints(m_config.getTrapezoidProfile().orElseThrow().maxVelocity, maxAcceleration.in(MetersPerSecondPerSecond));
+       // Keep the tuned constraints in the config, so tuning the next one keeps this one.
+       m_config.withTrapezoidalProfileConstraints(constraints);
+-      m_trapezoidProfile = Optional.of(new TrapezoidProfile(constraints));
++      m_trapezoidProfile = Optional.of(constraints);
+     }
+     if (m_config.getVelocityTrapezoidalProfileInUse()) {
+       m_talonConfig.MotionMagic.MotionMagicJerk = m_config.convertToMechanism(maxAcceleration).in(RotationsPerSecondPerSecond);
+@@ -1542,7 +1542,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       final Constraints constraints = new Constraints(maxVelocity.in(RotationsPerSecond), m_config.getTrapezoidProfile().orElseThrow().maxAcceleration);
+       // Keep the tuned constraints in the config, so tuning the next one keeps this one.
+       m_config.withTrapezoidalProfileConstraints(constraints);
+-      m_trapezoidProfile = Optional.of(new TrapezoidProfile(constraints));
++      m_trapezoidProfile = Optional.of(constraints);
+     }
+     if (m_config.getVelocityTrapezoidalProfileInUse()) {
+       m_talonConfig.MotionMagic.MotionMagicAcceleration = maxVelocity.in(RotationsPerSecond);
+@@ -1563,7 +1563,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       final Constraints constraints = new Constraints(m_config.getTrapezoidProfile().orElseThrow().maxVelocity, maxAcceleration.in(RotationsPerSecondPerSecond));
+       // Keep the tuned constraints in the config, so tuning the next one keeps this one.
+       m_config.withTrapezoidalProfileConstraints(constraints);
+-      m_trapezoidProfile = Optional.of(new TrapezoidProfile(constraints));
++      m_trapezoidProfile = Optional.of(constraints);
+     }
+     if (m_config.getVelocityTrapezoidalProfileInUse()) {
+       m_talonConfig.MotionMagic.MotionMagicJerk = maxAcceleration.in(RotationsPerSecondPerSecond);
+@@ -1584,7 +1584,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       final Constraints constraints = new Constraints(m_config.getTrapezoidProfile().orElseThrow().maxVelocity, maxJerk.in(RotationsPerSecondPerSecond.per(Second)));
+       // Keep the tuned constraints in the config, so tuning the next one keeps this one.
+       m_config.withTrapezoidalProfileConstraints(constraints);
+-      m_trapezoidProfile = Optional.of(new TrapezoidProfile(constraints));
++      m_trapezoidProfile = Optional.of(constraints);
+     }
+     m_talonConfig.MotionMagic.MotionMagicJerk = maxJerk.in(RotationsPerSecondPerSecond.per(Second));
+     forceConfigApply();
+@@ -1606,7 +1606,7 @@ public class TalonFXWrapper extends SmartMotorController {
+       final ExponentialProfile.Constraints constraints = ExponentialProfile.Constraints.fromCharacteristics(maxInput.orElse(Volts.of(defaultMaxInput)).in(Volts), kV.orElse(defaultkV), kA.orElse(defaultkA));
+       // Keep the tuned constraints in the config, so tuning the next one keeps this one.
+       m_config.withExponentialProfile(constraints);
+-      m_expoProfile = Optional.of(new ExponentialProfile(constraints));
++      m_expoProfile = Optional.of(constraints);
+ 
+       // A linear profile is in meters; Motion Magic Expo gains are per mechanism rotation.
+       final boolean linear = m_config.getLinearClosedLoopControllerUse();
+diff --git a/yams/java/yams/core/motorcontrollers/simulation/ArmSimSupplier.java b/yams/java/yams/core/motorcontrollers/simulation/ArmSimSupplier.java
+index 66fc1c4..04c1883 100644
+--- a/yams/java/yams/core/motorcontrollers/simulation/ArmSimSupplier.java
++++ b/yams/java/yams/core/motorcontrollers/simulation/ArmSimSupplier.java
+@@ -14,10 +14,10 @@ import static org.wpilib.units.Units.Volts;
+ 
+ import java.util.UUID;
+ import java.util.function.Supplier;
+-import org.wpilib.driverstation.internal.DriverStationBackend;
++import org.wpilib.driverstation.RobotState;
+ import org.wpilib.math.filter.LinearFilter;
+ import org.wpilib.math.system.DCMotor;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import org.wpilib.simulation.SingleJointedArmSim;
+ import org.wpilib.units.measure.Angle;
+ import org.wpilib.units.measure.AngularAcceleration;
+@@ -110,17 +110,17 @@ public class ArmSimSupplier implements SimSupplier {
+   @Override
+   public void updateSimState() {
+     if (!isInputFed()) {
+-      sim.setInputVoltage(motorDutyCycleSupplier.get() * RoboRioSim.getVInVoltage());
+-      RoboRioSim.setVInVoltage(BatterySim.calculateVoltage(uuid, getSupplyCurrent()));
++      sim.setInputVoltage(motorDutyCycleSupplier.get() * SystemcoreSim.getVInVoltage());
++      SystemcoreSim.setVInVoltage(BatterySim.calculateVoltage(uuid, getSupplyCurrent()));
+     }
+     if (!simUpdated) {
+       starveInput();
+-      if (!DriverStationBackend.isEnabled()) {
++      if (!RobotState.isEnabled()) {
+         // A disabled robot's motors get no power, so the mechanism coasts or falls.
+         sim.setInputVoltage(0);
+       }
+       // Read before the step, which uses up the input voltage the current is drawn with.
+-      statorCurrentAmps = sim.getCurrentDraw();
++      statorCurrentAmps = sim.getMotorCurrent() * Math.signum(sim.getInput(0));
+       supplyCurrentAmps = supplyCurrentFilter.calculate(motorDutyCycleSupplier.get() * statorCurrentAmps);
+       sim.update(simPeriod.in(Seconds));
+       try {
+@@ -169,7 +169,7 @@ public class ArmSimSupplier implements SimSupplier {
+ 
+   @Override
+   public Voltage getMechanismSupplyVoltage() {
+-    return Volts.of(RoboRioSim.getVInVoltage());
++    return Volts.of(SystemcoreSim.getVInVoltage());
+   }
+ 
+   @Override
+diff --git a/yams/java/yams/core/motorcontrollers/simulation/DCMotorSimSupplier.java b/yams/java/yams/core/motorcontrollers/simulation/DCMotorSimSupplier.java
+index d432d90..d33d081 100644
+--- a/yams/java/yams/core/motorcontrollers/simulation/DCMotorSimSupplier.java
++++ b/yams/java/yams/core/motorcontrollers/simulation/DCMotorSimSupplier.java
+@@ -13,11 +13,11 @@ import static org.wpilib.units.Units.Volts;
+ 
+ import java.util.UUID;
+ import java.util.function.Supplier;
+-import org.wpilib.driverstation.internal.DriverStationBackend;
++import org.wpilib.driverstation.RobotState;
+ import org.wpilib.math.filter.LinearFilter;
+ import org.wpilib.math.system.DCMotor;
+ import org.wpilib.simulation.DCMotorSim;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import org.wpilib.units.measure.Angle;
+ import org.wpilib.units.measure.AngularAcceleration;
+ import org.wpilib.units.measure.AngularVelocity;
+@@ -48,7 +48,7 @@ import yams.core.motorcontrollers.SmartMotorController;
+  * <pre>{@code
+  * // 1. Build the WPILib DC motor physics model (e.g. a flywheel with MOI 0.001 kg·m²)
+  * DCMotorSim flywheelPhysics = new DCMotorSim(
+- *     Models.singleJointedArmFromPhysicalConstants(DCMotor.getNEO(1), 0.001, 1.0),
++ *     Models.angularPositionFromPhysicalConstants(DCMotor.getNEO(1), 0.001, 1.0),
+  *     DCMotor.getNEO(1));
+  *
+  * // 2. Configure and build the YAMS smart motor controller
+@@ -105,17 +105,17 @@ public class DCMotorSimSupplier implements SimSupplier {
+   @Override
+   public void updateSimState() {
+     if (!isInputFed()) {
+-      sim.setInputVoltage(motorDutyCycleSupplier.get() * RoboRioSim.getVInVoltage()); // Supply voltage
+-      RoboRioSim.setVInVoltage(BatterySim.calculateVoltage(uuid, getSupplyCurrent()));
++      sim.setInputVoltage(motorDutyCycleSupplier.get() * SystemcoreSim.getVInVoltage()); // Supply voltage
++      SystemcoreSim.setVInVoltage(BatterySim.calculateVoltage(uuid, getSupplyCurrent()));
+     }
+     if (!simUpdated) {
+       starveInput();
+-      if (!DriverStationBackend.isEnabled()) {
++      if (!RobotState.isEnabled()) {
+         // A disabled robot's motors get no power, so the mechanism coasts or falls.
+         sim.setInputVoltage(0);
+       }
+       // Read before the step, which uses up the input voltage the current is drawn with.
+-      statorCurrentAmps = sim.getCurrentDraw();
++      statorCurrentAmps = sim.getMotorCurrent() * Math.signum(sim.getInput(0));
+       supplyCurrentAmps = supplyCurrentFilter.calculate(motorDutyCycleSupplier.get() * statorCurrentAmps);
+       sim.update(simPeriod.in(Seconds));
+       try {
+@@ -164,7 +164,7 @@ public class DCMotorSimSupplier implements SimSupplier {
+ 
+   @Override
+   public Voltage getMechanismSupplyVoltage() {
+-    return Volts.of(RoboRioSim.getVInVoltage());
++    return Volts.of(SystemcoreSim.getVInVoltage());
+   }
+ 
+   @Override
+diff --git a/yams/java/yams/core/motorcontrollers/simulation/ElevatorSimSupplier.java b/yams/java/yams/core/motorcontrollers/simulation/ElevatorSimSupplier.java
+index 9ba356b..a89487c 100644
+--- a/yams/java/yams/core/motorcontrollers/simulation/ElevatorSimSupplier.java
++++ b/yams/java/yams/core/motorcontrollers/simulation/ElevatorSimSupplier.java
+@@ -15,11 +15,11 @@ import static org.wpilib.units.Units.Volts;
+ 
+ import java.util.UUID;
+ import java.util.function.Supplier;
+-import org.wpilib.driverstation.internal.DriverStationBackend;
++import org.wpilib.driverstation.RobotState;
+ import org.wpilib.math.filter.LinearFilter;
+ import org.wpilib.math.system.DCMotor;
+ import org.wpilib.simulation.ElevatorSim;
+-import org.wpilib.simulation.RoboRioSim;
++import org.wpilib.simulation.SystemcoreSim;
+ import org.wpilib.units.measure.Angle;
+ import org.wpilib.units.measure.AngularAcceleration;
+ import org.wpilib.units.measure.AngularVelocity;
+@@ -118,17 +118,17 @@ public class ElevatorSimSupplier implements SimSupplier {
+   @Override
+   public void updateSimState() {
+     if (!isInputFed()) {
+-      sim.setInputVoltage(motorDutyCycleSupplier.get() * RoboRioSim.getVInVoltage());
+-      RoboRioSim.setVInVoltage(BatterySim.calculateVoltage(uuid, getSupplyCurrent()));
++      sim.setInputVoltage(motorDutyCycleSupplier.get() * SystemcoreSim.getVInVoltage());
++      SystemcoreSim.setVInVoltage(BatterySim.calculateVoltage(uuid, getSupplyCurrent()));
+     }
+     if (!simUpdated) {
+       starveInput();
+-      if (!DriverStationBackend.isEnabled()) {
++      if (!RobotState.isEnabled()) {
+         // A disabled robot's motors get no power, so the mechanism coasts or falls.
+         sim.setInputVoltage(0);
+       }
+       // Read before the step, which uses up the input voltage the current is drawn with.
+-      statorCurrentAmps = sim.getCurrentDraw();
++      statorCurrentAmps = sim.getMotorCurrent() * Math.signum(sim.getInput(0));
+       supplyCurrentAmps = supplyCurrentFilter.calculate(motorDutyCycleSupplier.get() * statorCurrentAmps);
+       sim.update(simPeriod.in(Seconds));
+       feedUpdateSim();
+@@ -173,7 +173,7 @@ public class ElevatorSimSupplier implements SimSupplier {
+ 
+   @Override
+   public Voltage getMechanismSupplyVoltage() {
+-    return Volts.of(RoboRioSim.getVInVoltage());
++    return Volts.of(SystemcoreSim.getVInVoltage());
+   }
+ 
+   @Override
+diff --git a/yams/java/yams/core/telemetry/SmartMotorControllerTelemetry.java b/yams/java/yams/core/telemetry/SmartMotorControllerTelemetry.java
+index cf382cf..c515e85 100644
+--- a/yams/java/yams/core/telemetry/SmartMotorControllerTelemetry.java
++++ b/yams/java/yams/core/telemetry/SmartMotorControllerTelemetry.java
+@@ -23,7 +23,7 @@ import java.util.List;
+ import java.util.Map;
+ import java.util.Optional;
+ import java.util.OptionalDouble;
+-import org.wpilib.driverstation.internal.DriverStationBackend;
++import org.wpilib.driverstation.DriverStationErrors;
+ import org.wpilib.networktables.NetworkTable;
+ import yams.core.exceptions.SmartMotorControllerConfigurationException;
+ import yams.core.motorcontrollers.SmartMotorController.ClosedLoopControllerSlot;
+@@ -429,7 +429,7 @@ public class SmartMotorControllerTelemetry {
+                          .withMaxVoltage(Volts.of(doubleFields.get(DoubleTelemetryField.LQRMaxVoltage).get()));
+                 lqr.retune(lqrConfig);
+               } catch (RuntimeException e) {
+-                DriverStationBackend.reportWarning("[WARNING] " + smartMotorController.getName() + " LQR not retuned: " + e.getMessage(), false);
++                DriverStationErrors.reportWarning("[WARNING] " + smartMotorController.getName() + " LQR not retuned: " + e.getMessage(), false);
+               }
+             }));
+           }

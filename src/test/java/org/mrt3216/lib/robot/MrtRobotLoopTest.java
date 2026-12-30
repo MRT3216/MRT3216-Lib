@@ -22,19 +22,18 @@ import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.SeparateJvm;
 import org.mrt3216.lib.util.LoggedTunableNumber;
 import org.mrt3216.lib.util.MatchSummary;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.Commands;
-import org.wpilib.command2.SubsystemBase;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.driverstation.Alliance;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.MatchType;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.RobotMode;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.simulation.DriverStationSim;
-import org.wpilib.simulation.RoboRioSim;
+import org.wpilib.simulation.SystemcoreSim;
 import org.wpilib.simulation.SimHooks;
 
 /**
@@ -109,13 +108,16 @@ class MrtRobotLoopTest {
         static TestRobot start() {
             HAL.initialize();
             SimHooks.pauseTiming();
-            RoboRioSim.setSerialNumber("OTHER");
-            RoboRioSim.setVInVoltage(12.5);
+            SystemcoreSim.setSerialNumber("OTHER");
+            SystemcoreSim.setVInVoltage(12.5);
             DriverStationSim.setDsAttached(true);
             DriverStationSim.notifyNewData();
             LogCapture log = new LogCapture();
             Logger.addDataReceiver(log);
-            return new TestRobot(log);
+            TestRobot robot = new TestRobot(log);
+            // startCompetition does this, after the constructor; until then the mode reads as UNKNOWN.
+            RobotState.observeUserProgramStarting();
+            return robot;
         }
 
         @Override
@@ -155,6 +157,10 @@ class MrtRobotLoopTest {
         DriverStationSim.setRobotMode(mode);
         DriverStationSim.setEnabled(enabled);
         DriverStationSim.notifyNewData();
+    }
+
+    private static Command idle(String name) {
+        return Command.noRequirements(co -> co.park()).named(name);
     }
 
     private static String summary() {
@@ -199,7 +205,7 @@ class MrtRobotLoopTest {
         long[] newData = {0};
         try (var callback =
                 DriverStationSim.registerAllianceStationIdCallback((name, value) -> newData[0]++, false)) {
-            robot.simulationInit();
+            robot.simulationStart();
         }
         assertEquals(1, newData[0]);
         assertEquals(AllianceStationID.BLUE_1, DriverStationSim.getAllianceStationId());
@@ -216,29 +222,23 @@ class MrtRobotLoopTest {
 
     private static void commands() {
         TestRobot robot = TestRobot.start();
-        SubsystemBase subsystem =
-                new SubsystemBase() {
-                    @Override
-                    public void periodic() {
-                        TestRobot.calls.add("subsystem");
-                    }
-                };
+        Scheduler.getDefault().addPeriodic(() -> TestRobot.calls.add("subsystem"));
         robot.loop();
         assertEquals(List.of("subsystem", "body"), TestRobot.calls, "the body runs after the subsystems");
 
-        Command first = Commands.idle().withName("Spin").ignoringDisable(true);
+        Command first = idle("Spin");
         boolean[] done = {false};
-        Command second = Commands.waitUntil(() -> done[0]).withName("Spin").ignoringDisable(true);
+        Command second = Command.waitUntil(() -> done[0]).named("Spin");
         String all = "RealOutputs/CommandsAll/Spin";
         String firstKey = "RealOutputs/CommandsUnique/Spin_" + Integer.toHexString(first.hashCode());
         String secondKey = "RealOutputs/CommandsUnique/Spin_" + Integer.toHexString(second.hashCode());
 
-        CommandScheduler.getInstance().schedule(first);
+        Scheduler.getDefault().schedule(first);
         robot.loop();
         assertTrue(robot.log.flag(all));
         assertTrue(robot.log.flag(firstKey));
 
-        CommandScheduler.getInstance().schedule(second);
+        Scheduler.getDefault().schedule(second);
         robot.loop();
         assertTrue(robot.log.flag(secondKey));
 
@@ -248,11 +248,10 @@ class MrtRobotLoopTest {
         assertTrue(robot.log.flag(firstKey));
         assertTrue(robot.log.flag(all), "the other command with that name still runs");
 
-        first.cancel();
+        Scheduler.getDefault().cancel(first);
         robot.loop();
         assertFalse(robot.log.flag(firstKey), "this one was cancelled");
         assertFalse(robot.log.flag(all));
-        subsystem.getName();
     }
 
     private static void modes() {
@@ -267,23 +266,23 @@ class MrtRobotLoopTest {
         mode(RobotMode.AUTONOMOUS, false);
         robot.loop();
 
-        Command auto = Commands.idle().withName("Auto");
+        Command auto = idle("Auto");
         TestRobot.auto = auto;
-        assertFalse(auto.isScheduled());
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(auto));
         mode(RobotMode.AUTONOMOUS, true);
         robot.loop();
-        assertTrue(auto.isScheduled(), "autonomous starts the chosen command");
+        assertTrue(Scheduler.getDefault().isScheduledOrRunning(auto), "autonomous starts the chosen command");
         mode(RobotMode.TELEOPERATED, true);
         robot.loop();
-        assertFalse(auto.isScheduled(), "teleop stops the auto");
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(auto), "teleop stops the auto");
 
-        Command teleop = Commands.idle().withName("Teleop");
-        CommandScheduler.getInstance().schedule(teleop);
+        Command teleop = idle("Teleop");
+        Scheduler.getDefault().schedule(teleop);
         robot.loop();
-        assertTrue(teleop.isScheduled());
+        assertTrue(Scheduler.getDefault().isScheduledOrRunning(teleop));
         mode(RobotMode.UTILITY, true);
         robot.loop();
-        assertFalse(teleop.isScheduled(), "utility mode starts with nothing running");
+        assertFalse(Scheduler.getDefault().isScheduledOrRunning(teleop), "utility mode starts with nothing running");
     }
 
     private static void lowBattery() {
@@ -291,7 +290,7 @@ class MrtRobotLoopTest {
         String alert = "Robot/LowBattery";
         String output = "RealOutputs/Battery/LowBatteryAlert";
         mode(RobotMode.TELEOPERATED, true);
-        RoboRioSim.setVInVoltage(10.5);
+        SystemcoreSim.setVInVoltage(10.5);
         robot.loop();
         assertEquals(10.5, robot.log.number("RealOutputs/Battery/Voltage"), 1e-9);
 
@@ -302,7 +301,7 @@ class MrtRobotLoopTest {
         assertFalse(LogCapture.alertOn(alert));
 
         // The hold starts when the robot is disabled, and is this robot's 3 s.
-        RoboRioSim.setVInVoltage(9.0);
+        SystemcoreSim.setVInVoltage(9.0);
         mode(RobotMode.TELEOPERATED, true);
         robot.loop(5.0);
         assertFalse(LogCapture.alertOn(alert), "a sag while driving is not a low battery");
@@ -317,10 +316,10 @@ class MrtRobotLoopTest {
         assertSummary("\"alertsRaised\":{\"Robot/LowBattery\":1}");
 
         // It clears more than 1 V above the threshold.
-        RoboRioSim.setVInVoltage(10.9);
+        SystemcoreSim.setVInVoltage(10.9);
         robot.loop();
         assertTrue(LogCapture.alertOn(alert));
-        RoboRioSim.setVInVoltage(11.1);
+        SystemcoreSim.setVInVoltage(11.1);
         robot.loop();
         assertFalse(LogCapture.alertOn(alert));
         assertFalse(robot.log.flag(output));
@@ -336,13 +335,8 @@ class MrtRobotLoopTest {
     private static void match() {
         TestRobot robot = TestRobot.start();
         int[] accepted = {0};
-        SubsystemBase camera =
-                new SubsystemBase() {
-                    @Override
-                    public void periodic() {
-                        MatchSummary.shared().recordVision("front", accepted[0], 0);
-                    }
-                };
+        Scheduler.getDefault()
+                .addPeriodic(() -> MatchSummary.shared().recordVision("front", accepted[0], 0));
         robot.loop();
         assertSummary("\"worstLoopSecs\":0.0"); // one loop has no period yet
         robot.loop(0.02);
@@ -387,7 +381,6 @@ class MrtRobotLoopTest {
         assertSummary("\"front\":{\"accepted\":1,");
         robot.loop(1.0);
         assertTrue(robot.log.text("RealOutputs/Summary/Json").contains("\"front\""));
-        camera.getName();
     }
 
     private static double worstLoopSecs() {

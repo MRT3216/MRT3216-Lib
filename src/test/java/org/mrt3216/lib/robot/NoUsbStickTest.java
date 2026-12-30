@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.littletonrobotics.junction.Logger;
 import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.SeparateJvm;
-import org.wpilib.command2.Command;
+import org.wpilib.command3.Command;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.hardware.hal.HALUtil;
 import org.wpilib.hardware.hal.simulation.SimulatorJNI;

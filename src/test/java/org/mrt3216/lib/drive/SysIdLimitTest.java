@@ -14,9 +14,10 @@ import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.wpilib.command2.Command;
-import org.wpilib.command2.CommandScheduler;
-import org.wpilib.command2.sysid.SysIdRoutine.Direction;
+import org.mrt3216.lib.TestScheduler;
+import org.wpilib.command3.Command;
+import org.wpilib.command3.Scheduler;
+import org.wpilib.command3.sysid.SysIdRoutine.Direction;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.simulation.DriverStationSim;
@@ -114,8 +115,7 @@ class SysIdLimitTest {
     }
 
     private static void clearScheduler() {
-        CommandScheduler.getInstance().cancelAll();
-        CommandScheduler.getInstance().unregisterAllSubsystems();
+        TestScheduler.clear();
     }
 
     /** A robot standing still, alone in the scheduler, that has had its first loop. */
@@ -138,17 +138,17 @@ class SysIdLimitTest {
             topSpeed = Math.max(topSpeed, Math.abs(module.speed));
         }
         SimHooks.stepTiming(DT);
-        CommandScheduler.getInstance().run();
+        Scheduler.getDefault().run();
     }
 
     private boolean isRunning(Command test) {
-        return CommandScheduler.getInstance().isScheduled(test);
+        return Scheduler.getDefault().isScheduledOrRunning(test);
     }
 
     /** Runs the test until it ends by itself, lets the robot roll to a stop; meters travelled. */
     private double run(Command test) {
         double start = io[1].meters;
-        CommandScheduler.getInstance().schedule(test);
+        Scheduler.getDefault().schedule(test);
         assertTrue(isRunning(test));
         for (int loops = 0; isRunning(test) && loops < 1500; loops++) {
             step();
@@ -256,7 +256,7 @@ class SysIdLimitTest {
         newRobot();
         io[2].wrongSpeed = 2.99;
         Command test = drive.sysIdDynamic(Direction.FORWARD, 100.0);
-        CommandScheduler.getInstance().schedule(test);
+        Scheduler.getDefault().schedule(test);
         runSeconds(1.5);
         assertTrue(isRunning(test));
         assertEquals(7.0, io[2].commandedVolts, 1e-9, "just under it, the test runs");
@@ -347,7 +347,7 @@ class SysIdLimitTest {
                 String when = (speed ? "speed " : "position ") + reading + " " + direction;
                 newRobot();
                 Command test = drive.sysIdDynamic(direction);
-                CommandScheduler.getInstance().schedule(test);
+                Scheduler.getDefault().schedule(test);
                 runSeconds(1.5);
                 assertTrue(isRunning(test), when);
                 assertEquals(7.0 * sign(direction), io[wheel].commandedVolts, 1e-9, when);
@@ -399,11 +399,6 @@ class SysIdLimitTest {
                 4.5,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

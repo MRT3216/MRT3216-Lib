@@ -8,7 +8,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
-import org.littletonrobotics.junction.networktables.LoggedNetworkNumber;
+import org.wpilib.tunable.TunableDouble;
+import org.wpilib.tunable.Tunables;
 
 /**
  * A number that can be changed from the dashboard while tuning, and is a fixed constant otherwise.
@@ -22,7 +23,7 @@ public class LoggedTunableNumber implements DoubleSupplier {
 
     private final String key;
     private final double defaultValue;
-    private final LoggedNetworkNumber dashboardNumber;
+    private final TunableDouble dashboardNumber;
     private final Map<Integer, Double> lastHasChangedValues = new HashMap<>();
 
     /** Enables or disables dashboard tuning for every tunable created afterwards. */
@@ -42,7 +43,7 @@ public class LoggedTunableNumber implements DoubleSupplier {
     public LoggedTunableNumber(String dashboardKey, double defaultValue) {
         this.key = TABLE_KEY + "/" + dashboardKey;
         this.defaultValue = defaultValue;
-        this.dashboardNumber = tuningMode ? new LoggedNetworkNumber(key, defaultValue) : null;
+        this.dashboardNumber = tuningMode ? Tunables.addDouble(key, defaultValue) : null;
     }
 
     /** Current value: the dashboard value while tuning, the default otherwise. */

@@ -19,11 +19,14 @@ import org.junit.jupiter.api.Test;
 import org.littletonrobotics.junction.LogTable;
 import org.wpilib.simulation.AlertSim;
 import org.littletonrobotics.junction.LogTable;
+import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.util.ImuMountCheck;
 import org.mrt3216.lib.util.MatchSummary;
+import org.wpilib.driverstation.Alliance;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 
@@ -125,6 +128,17 @@ class SwerveDrivePeriodicTest {
         drive.periodic();
         base += deltaMeters;
         clock += 0.02;
+    }
+
+    /** Placed that way, a blue robot's stick is right before anything has set the heading. */
+    @Test
+    void itStartsFacingAwayFromTheBlueDrivers() {
+        Rotation2d away = FieldFrame.CURRENT.awayFromDrivers(Alliance.BLUE);
+        assertEquals(new Pose2d(Translation2d.ZERO, away), drive.getPose());
+        assertEquals(drive.getPose(), drive.getSimTruePose(), "the simulated robot stands there too");
+        flush();
+        driveTwoSamples(0.05, Rotation2d.ZERO);
+        assertEquals(0.05, drive.getPose().getX(), EPS, "setPose still decides once it is called");
     }
 
     /**
@@ -236,6 +250,7 @@ class SwerveDrivePeriodicTest {
             SwerveDrive lateDrive =
                     new SwerveDrive(config(), lateGyro, modules[0], modules[1], modules[2], modules[3]);
             straightLoop(lateDrive);
+            lateDrive.setPose(Pose2d.ZERO);
             String before = canDisconnects();
 
             // The gyro turns while the wheels roll straight, so only the gyro can supply the heading.
@@ -645,11 +660,6 @@ class SwerveDrivePeriodicTest {
                 4.0,
                 250.0,
                 true,
-                50.0,
-                5.0,
-                1.5,
-                null,
-                null,
                 null);
     }
 

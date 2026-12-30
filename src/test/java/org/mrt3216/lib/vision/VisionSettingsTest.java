@@ -16,13 +16,14 @@ import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.TestScheduler;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
 import org.mrt3216.lib.vision.VisionIO.VisionIOInputs;
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command3.Scheduler;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
 import org.wpilib.hardware.hal.HAL;
@@ -44,7 +45,7 @@ import org.wpilib.system.Timer;
  */
 class VisionSettingsTest {
     private static final double EPS = 1e-9;
-    private static final Pose3d TAG = new Pose3d(8.0, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.PI));
+    private static final Pose3d TAG = new Pose3d(0.0, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.PI));
     private static final Field FIELD =
             new Field(
                     "Test",
@@ -56,7 +57,7 @@ class VisionSettingsTest {
                     "FRC",
                     List.of(
                             new FieldTag(1, TAG),
-                            new FieldTag(2, new Pose3d(8.0, 4.5, 0.0, new Rotation3d(0.0, 0.0, Math.PI)))));
+                            new FieldTag(2, new Pose3d(0.0, 0.5, 0.0, new Rotation3d(0.0, 0.0, Math.PI)))));
 
     /** No two are equal and none is a default, so a value in the wrong place shows. */
     private static final VisionParams CUSTOM =
@@ -146,7 +147,7 @@ class VisionSettingsTest {
     @AfterEach
     void cleanUp() {
         SimHooks.resumeTiming();
-        built.forEach(CommandScheduler.getInstance()::unregisterSubsystem);
+        TestScheduler.clear();
     }
 
     private Vision vision(VisionParams params, Set<Integer> allowedTags, boolean constrained) {
@@ -172,7 +173,7 @@ class VisionSettingsTest {
     private static Transform3d ahead(double meters, double yawDeg) {
         // The tag faces the camera, turned by the yaw the robot really has.
         return new Transform3d(
-                new Pose3d(8.0 - meters, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(yawDeg))), TAG);
+                new Pose3d(-meters, 0.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(yawDeg))), TAG);
     }
 
     private void singleTag(double meters, double yawDeg, double ambiguity) {
@@ -190,7 +191,7 @@ class VisionSettingsTest {
                     new FrameObservation(
                             captured,
                             true,
-                            new Transform3d(new Translation3d(8.0 - meters, 4.0, 0.0), Rotation3d.ZERO),
+                            new Transform3d(new Translation3d(-meters, 0.0, 0.0), Rotation3d.ZERO),
                             reprojectionError)
                 };
         Transform3d seen = ahead(meters, 0.0);
@@ -209,7 +210,7 @@ class VisionSettingsTest {
                 new RobotPoseObservation[] {
                     new RobotPoseObservation(
                             Timer.getTimestamp() - ageSecs,
-                            new Pose3d(x, 4.0, z, new Rotation3d(Math.toRadians(rollDeg), 0.0, 0.0)),
+                            new Pose3d(x, 0.0, z, new Rotation3d(Math.toRadians(rollDeg), 0.0, 0.0)),
                             1,
                             2.0,
                             RobotPoseType.MEGATAG_2,
@@ -233,7 +234,7 @@ class VisionSettingsTest {
         assertEquals(0.12 * 9.0, fusedStdDev(vision), EPS);
         vision.setPrecisionMode(true);
         assertEquals(0.13 * 9.0, fusedStdDev(vision), EPS);
-        megatag2(4.0, 0.0, 0.0, 0.05);
+        megatag2(-4.0, 0.0, 0.0, 0.05);
         assertEquals(0.14 * 4.0, fusedStdDev(vision), EPS);
     }
 
@@ -247,8 +248,8 @@ class VisionSettingsTest {
     void whatIsFusedHasThePoseTimeAndTrustOfItsFrame() {
         multiTag(3.0, 0.5);
         Fused fused = fuse(custom()).get(0);
-        assertEquals(5.0, fused.pose().getX(), EPS);
-        assertEquals(4.0, fused.pose().getY(), EPS);
+        assertEquals(-3.0, fused.pose().getX(), EPS);
+        assertEquals(0.0, fused.pose().getY(), EPS);
         assertEquals(captured, fused.timestamp(), EPS);
         assertEquals(fused.stdDevs().get(0, 0), fused.stdDevs().get(1, 0), EPS);
         assertEquals(Double.POSITIVE_INFINITY, fused.stdDevs().get(2, 0), "the gyro owns heading");
@@ -287,28 +288,28 @@ class VisionSettingsTest {
     @Test
     void theLimitsForAnImpossiblePoseAreTheOnesGiven() {
         Vision vision = custom();
-        megatag2(-0.3, 0.0, 0.0, 0.05);
+        megatag2(-8.3, 0.0, 0.0, 0.05);
         assertEquals(1, fuse(vision).size(), "0.3 of 0.4 m off the field");
-        megatag2(-0.5, 0.0, 0.0, 0.05);
+        megatag2(-8.5, 0.0, 0.0, 0.05);
         assertEquals(0, fuse(vision).size(), "0.5 of 0.4 m off the field");
-        megatag2(4.0, 0.6, 0.0, 0.05);
+        megatag2(-4.0, 0.6, 0.0, 0.05);
         assertEquals(1, fuse(vision).size(), "0.6 of 0.7 m above the floor");
-        megatag2(4.0, 0.8, 0.0, 0.05);
+        megatag2(-4.0, 0.8, 0.0, 0.05);
         assertEquals(0, fuse(vision).size(), "0.8 of 0.7 m above the floor");
-        megatag2(4.0, 0.0, 23.0, 0.05);
+        megatag2(-4.0, 0.0, 23.0, 0.05);
         assertEquals(1, fuse(vision).size(), "tilted 23 of 25 degrees");
-        megatag2(4.0, 0.0, 27.0, 0.05);
+        megatag2(-4.0, 0.0, 27.0, 0.05);
         assertEquals(0, fuse(vision).size(), "tilted 27 of 25 degrees");
     }
 
     @Test
     void theAgeAndTurnRateLimitsAreTheOnesGiven() {
         Vision vision = custom();
-        megatag2(4.0, 0.0, 0.0, 0.45);
+        megatag2(-4.0, 0.0, 0.0, 0.45);
         assertEquals(1, fuse(vision).size(), "0.45 of 0.5 s old");
-        megatag2(4.0, 0.0, 0.0, 0.55);
+        megatag2(-4.0, 0.0, 0.0, 0.55);
         assertEquals(0, fuse(vision).size(), "0.55 of 0.5 s old");
-        megatag2(4.0, 0.0, 0.0, 0.05);
+        megatag2(-4.0, 0.0, 0.0, 0.05);
         drive.yawRate = 1.9;
         assertEquals(1, fuse(vision).size(), "turning 1.9 of 2 rad/s");
         drive.yawRate = -2.1;
@@ -363,10 +364,10 @@ class VisionSettingsTest {
         CameraConfig config = new CameraConfig(name, Transform3d.ZERO);
         Vision vision = new Vision(drive, FIELD, Set.of(), CUSTOM, List.of(config), camera);
         built.add(vision);
-        megatag2(4.0, 0.0, 0.0, 0.05);
+        megatag2(-4.0, 0.0, 0.0, 0.05);
         vision.periodic();
         vision.periodic();
-        megatag2(4.0, 3.0, 0.0, 0.05); // above the floor
+        megatag2(-4.0, 3.0, 0.0, 0.05); // above the floor
         vision.periodic();
         String summary = MatchSummary.shared().toJson();
         assertTrue(summary.contains("\"" + name + "\":{\"accepted\":2,\"rejected\":1}"), summary);
@@ -388,10 +389,11 @@ class VisionSettingsTest {
         Vision vision = custom();
         singleTag(3.0, 0.0, 0.1);
         var command = vision.precisionModeCommand();
-        command.initialize();
+        Scheduler.getDefault().schedule(command);
+        Scheduler.getDefault().run();
         assertEquals(0.13 * 9.0, fusedStdDev(vision), EPS);
-        assertFalse(command.isFinished());
-        command.end(true);
+        assertTrue(Scheduler.getDefault().isRunning(command));
+        Scheduler.getDefault().cancel(command);
         assertEquals(0.12 * 9.0, fusedStdDev(vision), EPS);
     }
 
@@ -441,8 +443,7 @@ class VisionSettingsTest {
                     IllegalArgumentException.class,
                     () -> new Vision(drive, FIELD, Set.of(), CUSTOM, List.of(), camera));
         } finally {
-            // A subsystem registers itself before its constructor runs, and these two never got further.
-            CommandScheduler.getInstance().unregisterAllSubsystems();
+            TestScheduler.clear();
         }
     }
 }

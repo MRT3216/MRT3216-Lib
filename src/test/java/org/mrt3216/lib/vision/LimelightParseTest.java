@@ -10,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
+import org.wpilib.math.geometry.Rotation2d;
 
 /** {@link VisionIOLimelight#parseSample}: botpose arrays from NetworkTables into observations. */
 class LimelightParseTest {
@@ -60,10 +61,11 @@ class LimelightParseTest {
         assertEquals(0, pose.firstTagIndex());
         assertEquals(3.5, pose.averageTagDistance(), EPS);
         assertEquals(RobotPoseType.MEGATAG_1, pose.type());
-        assertEquals(1.0, pose.robotPose().getX(), EPS);
-        assertEquals(2.0, pose.robotPose().getY(), EPS);
+        // The Limelight sent (1, 2) facing 90 degrees; its X and Y point the opposite way to WPILib's.
+        assertEquals(-1.0, pose.robotPose().getX(), EPS);
+        assertEquals(-2.0, pose.robotPose().getY(), EPS);
         assertEquals(0.5, pose.robotPose().getZ(), EPS);
-        assertEquals(Math.PI / 2, pose.robotPose().getRotation().getZ(), EPS);
+        assertEquals(-Math.PI / 2, pose.robotPose().getRotation().getZ(), EPS);
     }
 
     @Test
@@ -100,5 +102,15 @@ class LimelightParseTest {
         assertEquals(0, poses.get(0).firstTagIndex());
         assertEquals(1, poses.get(1).firstTagIndex());
         assertEquals(List.of(3, 4, 5), tagIds);
+    }
+
+    @Test
+    void headingIsSentInTheLimelightsFieldFrame() {
+        // Away from the blue drivers is 180 degrees in WPILib 2027 and 0 on the Limelight.
+        double[] sent = VisionIOLimelight.limelightOrientation(Rotation2d.PI, Math.PI);
+        assertEquals(6, sent.length);
+        assertEquals(0.0, sent[0], 1e-6);
+        assertEquals(180.0, sent[1], 1e-6); // a turn rate is the same in both frames
+        assertEquals(-60.0, VisionIOLimelight.limelightOrientation(Rotation2d.fromDegrees(120), 0.0)[0], 1e-6);
     }
 }

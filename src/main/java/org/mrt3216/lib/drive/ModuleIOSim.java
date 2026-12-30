@@ -12,7 +12,7 @@ import org.wpilib.math.controller.PIDController;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.math.system.Models;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.simulation.DCMotorSim;
 import org.wpilib.system.Timer;
 
@@ -26,7 +26,7 @@ public class ModuleIOSim implements ModuleIO {
     private static final double DRIVE_KD = 0.0;
     private static final double DRIVE_KS = 0.0;
     private static final double DRIVE_KV_ROT = 0.91035; // (volt * secs) / rotation, Tuner X units
-    private static final double DRIVE_KV = 1.0 / Units.rotationsToRadians(1.0 / DRIVE_KV_ROT);
+    private static final double DRIVE_KV = 1.0 / UnitConversions.rotationsToRadians(1.0 / DRIVE_KV_ROT);
     private static final double TURN_KP = 8.0;
     private static final double TURN_KD = 0.0;
 
@@ -58,12 +58,12 @@ public class ModuleIOSim implements ModuleIO {
         // A DC motor turning an inertia is the same plant as an arm with no gravity.
         driveSim =
                 new DCMotorSim(
-                        Models.singleJointedArmFromPhysicalConstants(
+                        Models.angularPositionFromPhysicalConstants(
                                 driveMotor, constants.DriveInertia, constants.DriveMotorGearRatio),
                         driveMotor);
         turnSim =
                 new DCMotorSim(
-                        Models.singleJointedArmFromPhysicalConstants(
+                        Models.angularPositionFromPhysicalConstants(
                                 turnMotor, constants.SteerInertia, constants.SteerMotorGearRatio),
                         turnMotor);
 
@@ -96,7 +96,7 @@ public class ModuleIOSim implements ModuleIO {
         inputs.drivePositionRad = driveSim.getAngularPosition();
         inputs.driveVelocityRadPerSec = driveSim.getAngularVelocity();
         inputs.driveAppliedVolts = driveAppliedVolts;
-        inputs.driveCurrentAmps = Math.abs(driveSim.getCurrentDraw());
+        inputs.driveCurrentAmps = Math.abs(driveSim.getMotorCurrent());
         inputs.driveSupplyCurrentAmps = supplyCurrent(inputs.driveCurrentAmps, driveAppliedVolts);
         inputs.driveTemperatureCelsius = SIM_TEMPERATURE_CELSIUS;
         inputs.driveFaultField = 0;
@@ -108,7 +108,7 @@ public class ModuleIOSim implements ModuleIO {
         inputs.turnPosition = new Rotation2d(turnSim.getAngularPosition());
         inputs.turnVelocityRadPerSec = turnSim.getAngularVelocity();
         inputs.turnAppliedVolts = turnAppliedVolts;
-        inputs.turnCurrentAmps = Math.abs(turnSim.getCurrentDraw());
+        inputs.turnCurrentAmps = Math.abs(turnSim.getMotorCurrent());
         inputs.turnSupplyCurrentAmps = supplyCurrent(inputs.turnCurrentAmps, turnAppliedVolts);
         inputs.turnTemperatureCelsius = SIM_TEMPERATURE_CELSIUS;
         inputs.turnFaultField = 0;
