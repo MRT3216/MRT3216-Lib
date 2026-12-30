@@ -59,6 +59,9 @@ public final class TagMapCheck {
     private final Field field;
     private final Deque<Sample> samples = new ArrayDeque<>();
 
+    /** Whether the last loop had multi-tag sightings and none of them could be compared. */
+    private boolean unchecked = false;
+
     /** @param field the tag map the robot code uses */
     public TagMapCheck(Field field) {
         this.field = field;
@@ -66,19 +69,32 @@ public final class TagMapCheck {
 
     /** Adds every multi-tag frame of one loop. */
     public void update(VisionIOInputs inputs) {
+        boolean used = false;
+        boolean compared = false;
         for (TagObservation tag : inputs.tags) {
             if (tag.frameIndex() < 0 || tag.frameIndex() >= inputs.frames.length) {
                 continue;
             }
-            sample(field, inputs.frames[tag.frameIndex()], tag)
-                    .ifPresent(
-                            sample -> {
-                                samples.addLast(sample);
-                                if (samples.size() > WINDOW) {
-                                    samples.removeFirst();
-                                }
-                            });
+            FrameObservation frame = inputs.frames[tag.frameIndex()];
+            used |= frame.hasMultitag() && tag.usedInMultitag();
+            Optional<Sample> sample = sample(field, frame, tag);
+            if (sample.isPresent()) {
+                compared = true;
+                samples.addLast(sample.get());
+                if (samples.size() > WINDOW) {
+                    samples.removeFirst();
+                }
+            }
         }
+        unchecked = used && !compared;
+    }
+
+    /**
+     * True when the last {@link #update} had tags used in multi-tag solves and could compare none of them:
+     * with single-target estimation on, all were too far. Those solves may be on a wrong map.
+     */
+    boolean isUnchecked() {
+        return unchecked;
     }
 
     /** What one tag in a multi-tag frame says about the coprocessor's map; empty when nothing. */

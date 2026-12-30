@@ -514,11 +514,9 @@ public class Vision extends SubsystemBase {
                             headingCheck.addSample(timestamp, visionYaw, heading.getRadians());
                             // The alert comes too late for this. What the camera gave before its first wrong
                             // tag stays: all tags in those solves matched the robot's map, so they are right.
-                            // Known limit: with PhotonVision's "Always Do Single-Target Estimation" on (it is off
-                            // by default), tags over 5 m away are not compared, so a wrong map can go unnoticed
-                            // here. The restart correction had no map check at all before this, and the driver's
-                            // button puts the heading right.
-                            if (tagMapChecks[i].wrongTags().isEmpty()) {
+                            // With PhotonVision's "Always Do Single-Target Estimation" on (it is off by default),
+                            // tags over 5 m away are not compared. A loop with no tag compared does not count.
+                            if (tagMapChecks[i].wrongTags().isEmpty() && !tagMapChecks[i].isUnchecked()) {
                                 restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
                             }
                         });

@@ -53,8 +53,8 @@ drive team:
 A camera caught with a tag map that differs from the robot's does not turn the heading: one such tag among its last 50
 is enough, also before the wrong-tag-map alert comes on. Its positions are still used. Leave PhotonVision's "Always Do
 Single-Target Estimation" off, as it is by default. With it on, only differences of about half a meter and more are
-noticed, and tags more than 5 m away are not compared at all, so a wrong map can still turn the heading. The heading
-button puts it right.
+noticed, and tags more than 5 m away are not compared at all. Views with no tag near enough to compare do not turn the
+heading, so with that setting on the cameras set it only from within 5 m of a tag. The heading button puts it right.
 
 The design and the step-by-step tuning procedure (calibration, mount check, measuring `k`) are in
 the 2027 vision review doc.

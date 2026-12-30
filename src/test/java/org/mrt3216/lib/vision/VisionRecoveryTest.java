@@ -100,6 +100,8 @@ class VisionRecoveryTest {
         boolean dark = false;
         /** Off: only the first tag, solved by itself. */
         boolean multiTag = true;
+        /** PhotonVision's "Always Do Single-Target Estimation": two different solutions for each tag. */
+        boolean singleTarget = false;
 
         @Override
         public void updateInputs(VisionIOInputs inputs) {
@@ -141,8 +143,14 @@ class VisionRecoveryTest {
                                     tag -> {
                                         var seen =
                                                 new Transform3d(multiTag ? camera : solved, tag.getPose());
+                                        var other =
+                                                singleTarget
+                                                        ? new Transform3d(
+                                                                seen.getTranslation().times(1.01),
+                                                                seen.getRotation())
+                                                        : seen;
                                         return new TagObservation(
-                                                0, tag.getID(), seen, seen, 0.1, multiTag);
+                                                0, tag.getID(), seen, other, 0.1, multiTag);
                                     })
                             .toArray(TagObservation[]::new);
             faults.apply(inputs);
@@ -654,6 +662,40 @@ class VisionRecoveryTest {
                 ticks(1, 0.0);
             }
             assertEquals(wrongMap ? 0.0 : 10.0, drive.getRotation().getDegrees(), 1e-6, "" + choice);
+        }
+    }
+
+    /**
+     * With single-target estimation on, tags over 5 m away can not be compared with the map, so a wrong
+     * one would not show. By default every tag is compared, however far.
+     */
+    @Test
+    void tagsThatCannotBeComparedWithTheMapDoNotTurnTheHeading() {
+        record Case(boolean singleTarget, double x, boolean wrongMap, double headingDeg) {}
+        var cases =
+                List.of(
+                        new Case(true, 1.0, true, 0.0), // about 5.8 m from the tags, and the map is wrong
+                        new Case(true, 1.0, false, 0.0), // nor with the right map: it can not be told
+                        new Case(true, 3.0, false, 30.0), // near enough to compare
+                        new Case(false, 1.0, false, 30.0)); // the default setting
+        for (int n = 0; n < cases.size(); n++) {
+            Case c = cases.get(n);
+            if (vision != null) {
+                CommandScheduler.getInstance().unregisterSubsystem(vision);
+            }
+            noStation();
+            cameras.clear();
+            addCameras("far-map-" + n);
+            vision.correctHeadingBeforeMatch();
+            cameras.get(0).singleTarget = c.singleTarget();
+            if (c.wrongMap()) {
+                cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.toRadians(10.0));
+            }
+            drive.setSimTruePose(new Pose2d(c.x(), 4.0, Rotation2d.fromDegrees(c.wrongMap() ? 0 : 30)));
+            truths.clear();
+            driverStation(true, false, false);
+            ticks(60, 0.0);
+            assertEquals(c.headingDeg(), drive.getRotation().getDegrees(), 1e-6, c.toString());
         }
     }
 
