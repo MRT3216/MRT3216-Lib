@@ -19,10 +19,19 @@ import org.wpilib.math.geometry.Translation2d;
 
 /** Chooses the spot in front of the nearest AprilTag, once, for a drive-to-tag button. */
 public final class TagApproach {
+    /** Closer than this to the plane of a tag's face counts as level with it (math roundoff). */
+    private static final double FACE_PLANE_TOLERANCE_METERS = 1e-6;
+
     private TagApproach() {}
 
     /**
-     * The pose {@code approachDistanceMeters} in front of the tag nearest to the robot, facing it.
+     * The pose {@code approachDistanceMeters} in front of the nearest tag that faces the robot,
+     * facing it. Tags the robot is behind are skipped: the spot in front of them is on the other side
+     * of the field element, and the drive there is a straight line. There is no target either when that
+     * line to the chosen tag runs over a tag the robot is behind. Field elements without a tag are not
+     * known here, and neither is how far an element reaches around its tag.
+     *
+     * <p>It trusts {@code robot}: check that a camera has confirmed the position lately before calling.
      *
      * @param field the field layout
      * @param robot the robot's current pose
@@ -30,8 +39,8 @@ public final class TagApproach {
      * @param approachDistanceMeters how far in front of the tag to stop
      * @param robotLengthMeters robot length with bumpers (front to back)
      * @param robotWidthMeters robot width with bumpers (side to side)
-     * @return the pose, or empty when no tag is within range or any corner of the robot would be
-     *     outside the field at the target
+     * @return the pose, or empty when no tag facing the robot is within range, a tag it is behind is in
+     *     the way, or any corner of the robot would be outside the field at the target
      */
     public static Optional<Pose2d> poseInFrontOfNearestTag(
             Field field,
@@ -49,6 +58,9 @@ public final class TagApproach {
         FieldTag nearest = null;
         double nearestDistance = Double.POSITIVE_INFINITY;
         for (FieldTag tag : field.getTags()) {
+            if (!facesRobot(tag, robot)) {
+                continue;
+            }
             double distance =
                     tag.getPose().toPose2d().getTranslation().getDistance(robot.getTranslation());
             if (distance < nearestDistance) {
@@ -63,7 +75,50 @@ public final class TagApproach {
         if (!footprintInsideField(field, target, robotLengthMeters, robotWidthMeters)) {
             return Optional.empty();
         }
+        for (FieldTag tag : field.getTags()) {
+            if (!facesRobot(tag, robot)
+                    && inTheWay(
+                            tag.getPose().toPose2d().getTranslation(),
+                            robot.getTranslation(),
+                            target,
+                            robotLengthMeters,
+                            robotWidthMeters)) {
+                return Optional.empty();
+            }
+        }
         return Optional.of(target);
+    }
+
+    /** True when a robot that drives straight to {@code target} can get over {@code point}. */
+    private static boolean inTheWay(
+            Translation2d point,
+            Translation2d from,
+            Pose2d target,
+            double robotLengthMeters,
+            double robotWidthMeters) {
+        double halfLength = robotLengthMeters / 2.0;
+        double halfWidth = robotWidthMeters / 2.0;
+        // At the target the heading is known.
+        Translation2d atTarget =
+                point.minus(target.getTranslation()).rotateBy(target.getRotation().unaryMinus());
+        if (Math.abs(atTarget.getX()) < halfLength && Math.abs(atTarget.getY()) < halfWidth) {
+            return true;
+        }
+        Translation2d path = target.getTranslation().minus(from);
+        double lengthSquared = path.getSquaredNorm();
+        double along = lengthSquared > 0.0 ? point.minus(from).dot(path) / lengthSquared : 0.0;
+        double distance = point.getDistance(from.plus(path.times(Math.clamp(along, 0.0, 1.0))));
+        // On the way the robot may be turning, so a corner counts. Not for a tag it only drives away from,
+        // or that is past the target: the robot already stands beside the one, and the outline above is
+        // for the other. Those are in the way only when they are hit at any heading.
+        boolean passes = along > 0.0 && along < 1.0;
+        return distance
+                < (passes ? Math.hypot(halfLength, halfWidth) : Math.min(halfLength, halfWidth));
+    }
+
+    /** True when the robot's center is on the side the tag's face points to (the tag's +X side). */
+    private static boolean facesRobot(FieldTag tag, Pose2d robot) {
+        return robot.relativeTo(tag.getPose().toPose2d()).getX() > FACE_PLANE_TOLERANCE_METERS;
     }
 
     /** True when all four bumper corners of a robot at {@code pose} are on the field. */
