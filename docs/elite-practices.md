@@ -5,6 +5,11 @@ source of truth. The [Claude Doc](https://claude.ai/artifact/CELW5A3smtWfxDNLd48
 copy and is updated from this file; where they differ, this file wins. It proposes work and changes
 no code. The work it proposes for this repo is queued in `docs/PLAN.md`.
 
+> **Checked again Dec 23, 2026.** The "Our gap today" column describes Dec 7. Since then, rows 1 (profile
+> velocity in DriveToPose), 3 (yaw-rate window) and 4 (shot solver) have been built. The current state
+> is in [REVIEW-2026-12-23.md](REVIEW-2026-12-23.md) and the current work in [PLAN.md](PLAN.md). Where
+> they differ from this page, they win.
+
 ## Summary
 
 Our vision layer is already at or above elite level; our biggest gaps are in auto-align control,

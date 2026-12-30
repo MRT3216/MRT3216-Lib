@@ -118,7 +118,7 @@ nothing about what happens when power goes.
 A real match log is the full proof: replay it through the robot code and compare the logged
 outputs with the recorded ones.
 
-## Not covered by unit tests
+## What the first bench run is still for
 
 `MechanismIOYams` and `MotorInputs.update` talk to a YAMS `SmartMotorController`. Unit tests only
 check them on a simulated TalonFX: the connection and reboot flags, homing, and whether a position is
