@@ -48,6 +48,8 @@ drive team:
 - The alliance changed after you pressed the button: press it again.
 - A camera that was knocked is believed when it sees tags alone. Check that every camera sees tags before a match, and
   check the mounts after a hard hit. If the heading is wrong, press the button.
+  The team accepts this limit (Dec 30, 2026): before the first enable, a knocked camera that is the only one seeing
+  tags can replace a correct gyro heading, and the button puts it right.
 - The log does not say who set the heading. `Vision/RestartHeading/CorrectionDeg` shows each time the cameras did.
 
 A camera caught with a tag map that differs from the robot's does not turn the heading: one such tag among its last 50
