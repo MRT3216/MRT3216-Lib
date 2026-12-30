@@ -341,26 +341,26 @@ class TagApproachTest {
         FieldTag facingRobot =
                 new FieldTag(2, new Pose3d(6.5, 3.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI)));
         assertEquals(5.5, target(field(facingRobot), robot).orElseThrow().getX(), EPS);
-        // On the way a corner counts, 0.594 m from the center. At the end it is the outline: 0.42 m ahead
-        // and to each side. The last two are under a corner there.
+        // It does not turn, so its outline is what passes: 0.42 m to each side and ahead of the end. The last
+        // two are under a corner there.
         for (double[] inTheWay :
-                new double[][] {{4.5, 3.0}, {4.5, 3.59}, {4.5, 2.41}, {5.91, 3.0}, {5.85, 3.35}, {5.91, 2.59}}) {
+                new double[][] {{4.5, 3.0}, {4.5, 3.41}, {4.5, 2.59}, {5.91, 3.0}, {5.85, 3.35}, {5.91, 2.59}}) {
             Field field = field(facingAway(inTheWay[0], inTheWay[1]), facingRobot);
             assertTrue(target(field, robot).isEmpty(), "tag at " + inTheWay[0] + ", " + inTheWay[1]);
         }
-        for (double[] beside : new double[][] {{4.5, 3.6}, {4.5, 2.4}, {5.93, 3.0}, {5.93, 3.41}, {5.51, 3.43}}) {
+        for (double[] beside : new double[][] {{4.5, 3.43}, {4.5, 2.57}, {4.5, 3.59}, {5.93, 3.0}, {5.93, 3.41}, {5.51, 3.43}}) {
             Field field = field(facingAway(beside[0], beside[1]), facingRobot);
             assertTrue(target(field, robot).isPresent(), "tag at " + beside[0] + ", " + beside[1]);
         }
     }
 
-    /** On the way the corners decide. At the target each side has its own half. */
+    /** Beside the path the width decides, ahead of the end the length. */
     @Test
     void theRobotsLengthAndWidthDecideWhatIsInTheWay() {
-        assertTrue(reaches(4.5, 3.56, 0.9, 0.7), "a corner is 0.570 m out");
-        assertTrue(reaches(4.5, 3.56, 0.7, 0.9));
-        assertFalse(reaches(4.5, 3.58, 0.9, 0.7));
-        assertFalse(reaches(4.5, 3.58, 0.7, 0.9));
+        assertTrue(reaches(4.5, 3.44, 0.7, 0.9), "0.45 m to the side");
+        assertFalse(reaches(4.5, 3.44, 0.9, 0.7), "0.35 m to the side");
+        assertTrue(reaches(4.5, 3.34, 0.9, 0.7));
+        assertFalse(reaches(4.5, 3.46, 0.7, 0.9));
         assertTrue(reaches(5.94, 3.34, 0.9, 0.7), "at the target, under the front left corner");
         assertFalse(reaches(5.94, 3.34, 0.7, 0.9), "0.35 m ahead of the center, so short of the tag");
         assertTrue(reaches(5.84, 3.44, 0.7, 0.9));
@@ -380,9 +380,8 @@ class TagApproachTest {
     /** A robot beside a tag may drive away from it. */
     @Test
     void aTagItOnlyDrivesAwayFromIsNotInTheWay() {
-        assertFalse(reaches(3.0, 3.5, 0.84, 0.84), "level with the start");
-        assertTrue(reaches(3.05, 3.5, 0.84, 0.84), "just ahead of it");
-        assertTrue(reaches(3.0, 3.4, 0.84, 0.84), "under the robot at any heading");
+        assertFalse(reaches(3.0, 3.5, 0.84, 0.84), "level with the start, beside it");
+        assertTrue(reaches(3.0, 3.4, 0.84, 0.84), "under its side where it starts");
     }
 
     /** Driving at an angle, the outline covers spots near the ends that it covers at neither end. */
@@ -401,6 +400,41 @@ class TagApproachTest {
         FieldTag clearOfIt = new FieldTag(1, new Pose3d(2.57, 3.45, 0.5, towardMinusX));
         assertTrue(target(field(behindIt, higher), start).isEmpty());
         assertTrue(target(field(clearOfIt, higher), start).isPresent(), "behind the back bumper");
+    }
+
+    /** A corner counts only as far as the robot's turn takes it. */
+    @Test
+    void turningOnTheWayBringsTheCornersOut() {
+        FieldTag facingRobot =
+                new FieldTag(2, new Pose3d(6.5, 3.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI)));
+        Field field = field(facingAway(4.5, 3.59), facingRobot);
+        assertTrue(target(field, new Pose2d(3.0, 3.0, Rotation2d.ZERO)).isPresent(), "17 cm clear");
+        assertTrue(target(field, new Pose2d(3.0, 3.0, Rotation2d.fromDegrees(90.0))).isEmpty());
+    }
+
+    /** The nearest tag that faces the robot is skipped here, and the next one's spot is on a third. */
+    @Test
+    void aTagThatFacesTheRobotIsNotDrivenOnto() {
+        Rotation3d plusX = Rotation3d.ZERO;
+        Rotation3d minusX = new Rotation3d(0.0, 0.0, Math.PI);
+        FieldTag behind = new FieldTag(1, new Pose3d(5.1, 3.9, 0.5, plusX));
+        FieldTag chosen = new FieldTag(2, new Pose3d(5.1, 4.0, 0.5, minusX));
+        Pose2d robot = new Pose2d(5.0, 3.0, Rotation2d.fromDegrees(180.0));
+        FieldTag third = new FieldTag(3, new Pose3d(4.0, 4.15, 0.5, plusX));
+        assertTrue(target(field(behind, chosen, third), robot).isEmpty());
+    }
+
+    /** Two tags on one face: bumpers against the face touch the neighbor, which is no reason to refuse. */
+    @Test
+    void theNeighborOnTheChosenFaceMayBeTouched() {
+        Rotation3d minusX = new Rotation3d(0.0, 0.0, Math.PI);
+        Field field =
+                field(
+                        new FieldTag(1, new Pose3d(6.0, 3.0, 0.5, minusX)),
+                        new FieldTag(2, new Pose3d(6.0, 3.36, 0.5, minusX)));
+        Pose2d robot = new Pose2d(4.0, 3.0, Rotation2d.ZERO);
+        assertTrue(
+                TagApproach.poseInFrontOfNearestTag(field, robot, 4.0, SIZE / 2.0, SIZE, SIZE).isPresent());
     }
 
     /** Where it starts, the way the robot is turned decides what its corners are over. */
@@ -470,7 +504,13 @@ class TagApproachTest {
                     for (FieldTag tag : field.getTags()) {
                         Pose2d face = tag.getPose().toPose2d();
                         if (robot.relativeTo(face).getX() >= 0.0) {
-                            continue; // it faces the robot
+                            // It faces the robot: not under it where it stops.
+                            Pose2d end = face.relativeTo(target.get());
+                            assertTrue(
+                                    Math.abs(end.getX()) >= SIZE / 2.0 - 1e-5
+                                            || Math.abs(end.getY()) >= SIZE / 2.0 - 1e-5,
+                                    () -> real + " from " + robot + " stops on tag " + tag.getID());
+                            continue;
                         }
                         for (int step = 0; step <= 40; step++) {
                             Translation2d at =
