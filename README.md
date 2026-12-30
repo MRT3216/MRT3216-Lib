@@ -62,7 +62,7 @@ apply from: 'lib/mrtlib-portable.gradle'
 ```
 
 This adds the Java 17 sources in `src/portable/java`. They include `LowBatteryMonitor`,
-`CollisionDetector`, `ImuMountCheck`, `RateHistory`, `SystemLoadRules`,
+`ImuMountCheck`, `RateHistory`, `SystemLoadRules`,
 `MatchSummaryWriter`, and `VisionParams`. The robot uses its own WPILib and vendordeps.
 Use this script on its own for WPILib 2026. The full 2027 integration already includes
 these sources. Lib's standalone build also compiles them with `--release 17` and an
@@ -80,8 +80,10 @@ wrong-robot serial check, command logging, `LoggedTracer` and a low-battery aler
 `docs/design/robot-base.md`.
 
 `mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to
-deploy while `tuningMode` is true (`-PallowTuningMode` overrides) or while `lib/` has uncommitted
-changes (`-PallowDirtyLib` overrides), then commits the robot repo's changes before deploying.
+deploy while `tuningMode` is true (`-PallowTuningMode` overrides), while `lib/` has uncommitted
+changes (`-PallowDirtyLib` overrides) or while the commit in `lib/` was not pushed
+(`-PallowUnpushedLib` overrides, for a pit with no network: push it later), then commits the robot
+repo's changes before deploying. Each flag overrides only its own check.
 
 ## Student cheat sheet
 
@@ -143,6 +145,21 @@ changes.
 **Bump a vendor library:** change it here first (in `vendordeps/`), get the lib PR merged, then
 copy the same JSON file into each robot's `vendordeps/` and update the lib pin. The robot build
 refuses to run with mismatched versions.
+
+## Where the logs are
+
+The log and the match summary go to `/U/logs` on the USB stick. If no stick is ready when the robot code
+starts, they are also saved on the robot, in `/home/systemcore/logs`. A stick that is ready within 15 seconds
+still gets everything; after that, only the robot has them. The "No USB stick" alert says so.
+
+To copy them off the robot, connect to it and run this on a laptop (user and password are both `systemcore`):
+
+```bash
+scp -r systemcore@robot.local:/home/systemcore/logs .
+```
+
+Copy them soon. When less than 1 GB is free, the next start without a stick deletes the oldest `.wpilog` files
+in that folder, and logging there stops when less than 500 MB is free. Nothing on a stick is ever deleted.
 
 ## Building the lib on its own
 

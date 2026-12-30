@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -86,38 +85,25 @@ class LoggedOutputsTest {
         assertEquals(0, log.integer("RealOutputs/Summary/Brownouts"));
     }
 
-    private static void systemLoad(LogCapture log) throws Exception {
+    private static void systemLoad(LogCapture log) {
         long ms = 1_000_000L;
-        Path stat = Path.of("stat");
-        Path meminfo = Path.of("meminfo");
-        Files.writeString(stat, "cpu  100 0 0 100 0\n");
-        Files.writeString(meminfo, "MemAvailable: 204800 kB\n");
-        SystemLoadMonitor monitor =
-                new SystemLoadMonitor(SystemLoadRules.Config.defaults(), stat, meminfo);
+        SystemLoadMonitor monitor = new SystemLoadMonitor();
         monitor.update(0, false);
-        Files.writeString(stat, "cpu  130 0 0 170 0\n");
         // Four loops in a second, one of them longer than 30 ms.
         for (long t : new long[] {20, 40, 60}) {
             monitor.update(t * ms, false);
         }
         log.loop(() -> monitor.update(1060 * ms, false));
-        assertEquals(30.0, log.number("RealOutputs/SystemLoad/CpuPercent"), 1e-9);
         assertEquals(0.25, log.number("RealOutputs/SystemLoad/OverrunShare"), 1e-9);
         assertEquals(1000.0, log.number("RealOutputs/SystemLoad/LongestLoopMS"), 1e-9);
-        assertEquals(200.0, log.number("RealOutputs/SystemLoad/AvailableMemoryMB"), 1e-9);
-        assertTrue(log.number("RealOutputs/SystemLoad/GcMsPerSec") >= 0.0);
 
-        // Off the robot there are no such files. The longest loop is this window's own.
-        Files.delete(stat);
-        Files.delete(meminfo);
+        // The share and the longest loop are this window's own.
         for (long t = 1080; t < 2060; t += 20) {
             monitor.update(t * ms, false);
         }
         log.loop(() -> monitor.update(2060 * ms, false));
-        assertEquals(-1.0, log.number("RealOutputs/SystemLoad/CpuPercent"));
-        assertEquals(-1.0, log.number("RealOutputs/SystemLoad/AvailableMemoryMB"));
-        assertEquals(20.0, log.number("RealOutputs/SystemLoad/LongestLoopMS"), 1e-9);
         assertEquals(0.0, log.number("RealOutputs/SystemLoad/OverrunShare"), 1e-9);
+        assertEquals(20.0, log.number("RealOutputs/SystemLoad/LongestLoopMS"), 1e-9);
     }
 
     private static void tracer(LogCapture log) {

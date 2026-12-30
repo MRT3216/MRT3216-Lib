@@ -26,6 +26,7 @@ import org.wpilib.command3.SchedulerEvent;
 import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.driverstation.MatchState;
 import org.wpilib.driverstation.RobotState;
+import org.wpilib.framework.RobotBase;
 import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.system.RobotController;
@@ -33,7 +34,7 @@ import org.wpilib.util.Alert;
 
 /**
  * Shared robot start-up for MRT3216 robots: AdvantageKit logging, build metadata (robot and Lib),
- * the wrong-robot check, command logging, loop timing, the low-battery alert and the system-load alerts. A robot's
+ * the wrong-robot check, command logging, loop timing, the low-battery alert and the late-loop and stall alerts. A robot's
  * {@code Robot} extends this, passes a {@link RobotSetup}, and builds its container in
  * {@link #createBody()}, which runs after the logger has started.
  */
@@ -72,6 +73,7 @@ public abstract class MrtRobot extends LoggedRobot {
             serial = RobotController.getSerialNumber();
             Logger.recordMetadata("RobotSerial", serial);
         }
+        boolean noStick = RobotBase.isReal() && !RobotStorageLog.stickMounted();
 
         // Dashboard values keep the names they had before 2027: /Tuning/... and the auto chooser at the
         // top level, not under /Tunables.
@@ -82,6 +84,10 @@ public abstract class MrtRobot extends LoggedRobot {
                 // Log to a USB stick if one is plugged in, and publish to NetworkTables
                 Logger.addDataReceiver(new WPILOGWriter().withNoCompression());
                 Logger.addDataReceiver(new NT4Publisher());
+                // No stick yet: also log on the robot. A stick that mounts within 15 s has it all too.
+                if (noStick) {
+                    Logger.addDataReceiver(new RobotStorageLog(storageLogFolder()));
+                }
             }
             case SIM -> Logger.addDataReceiver(new NT4Publisher());
             case REPLAY -> {
@@ -102,7 +108,14 @@ public abstract class MrtRobot extends LoggedRobot {
         }
         logActiveCommands();
         if (setup.mode() == RobotMode.REAL) {
-            summary.setOutput(MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY)), "match.summary.json");
+            MatchSummaryWriter toStick = MatchSummaryWriter.toDirectory(Path.of(SUMMARY_DIRECTORY));
+            MatchSummaryWriter toStorage = MatchSummaryWriter.toDirectory(storageLogFolder());
+            MatchSummaryWriter toBoth =
+                    (fileName, json) -> {
+                        toStick.write(fileName, json);
+                        toStorage.write(fileName, json);
+                    };
+            summary.setOutput(noStick ? toBoth : toStick, "match.summary.json");
         }
 
         body = createBody();
@@ -118,6 +131,11 @@ public abstract class MrtRobot extends LoggedRobot {
      * @return the robot body
      */
     protected abstract RobotBody createBody();
+
+    /** Where the log and the summary go when the robot starts without a stick (WPILib's choice too). */
+    Path storageLogFolder() {
+        return Path.of("/home/systemcore/logs");
+    }
 
     /** @return the robot body built by {@link #createBody()} */
     protected RobotBody body() {
