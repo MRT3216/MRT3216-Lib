@@ -183,9 +183,14 @@ class PhoenixOdometryThreadTest {
             Queue<Double> positions = thread.registerSignal(position);
             Queue<Boolean> good = thread.makeArrivingQueue(position);
             Queue<Double> frameTimes = thread.makeFrameTimeQueue(position);
-            sampleUntil(thread, good, true, frameTimes, positions);
+            Queue<Double> times = thread.makeTimestampQueue();
+            sampleUntil(thread, good, true, frameTimes, positions, times);
 
+            double before = Timer.getMonotonicTimestamp();
             double age = ageAfterStall(thread, frameTimes, 200, () -> turnTo(talon, 5.0));
+            assertTrue(
+                    times.remove() >= before + 0.2 - PhoenixOdometryThread.MAX_POSITION_AGE_SECS,
+                    "the sample is stamped with a time from before the stall");
             assertTrue(good.remove(), "the motor never stopped sending");
             assertTrue(age <= PhoenixOdometryThread.MAX_POSITION_AGE_SECS, "read " + age + " s old");
             assertEquals(5.0, positions.remove(), 0.01, "the position from before the stall");
@@ -210,11 +215,11 @@ class PhoenixOdometryThreadTest {
     }
 
     /**
-     * Readings that are all fresh belong together and are kept, although a newer one is there. With
-     * one old reading, all are read again.
+     * Readings that are all fresh belong together and are kept, although a newer one is there. A
+     * signal that failed beside them changes nothing: reading again could split the pair.
      */
     @Test
-    void aReadingIsKeptOnlyWhenEveryValueIsFresh() throws InterruptedException {
+    void aFreshReadingIsKeptAlsoBesideAFailedSignal() throws InterruptedException {
         CANBus bus = new CANBus("");
         try (TalonFX talon = new TalonFX(57, bus);
                 TalonFX other = new TalonFX(58, bus)) {
@@ -237,9 +242,10 @@ class PhoenixOdometryThreadTest {
             SimulatedMotors.setRate(other.getPosition(false), 0.0);
             otherGood.clear();
             sampleUntil(thread, otherGood, false, frameTimes);
-            assertFalse(
+            assertTrue(
                     keptWhen(thread, position, otherPosition, false, frameTimes),
-                    "one was old, but none read again");
+                    "a failed signal made the fresh one be read again");
+            assertFalse(otherPosition.getStatus().isOK(), "test setup: the silent signal has not failed");
         }
     }
 
@@ -391,6 +397,22 @@ class PhoenixOdometryThreadTest {
         while (System.nanoTime() < end) {
             BaseStatusSignal.waitForAll(2.0 / RATE_HZ, signals);
         }
+    }
+
+    @Test
+    void readsAgainOnlyWhenAWorkingSignalIsOldOrNoneWorks() {
+        assertFalse(readAgain(new boolean[] {true, true}, new double[] {0.004, 0.019}));
+        assertTrue(readAgain(new boolean[] {true, true}, new double[] {0.004, 0.03}), "one is old");
+        assertFalse(
+                readAgain(new boolean[] {true, false}, new double[] {0.004, 0.5}),
+                "a failed signal must not split a fresh pair");
+        assertTrue(readAgain(new boolean[] {true, false}, new double[] {0.03, 0.5}), "the working one is old");
+        assertTrue(readAgain(new boolean[] {false, false}, new double[] {0.004, 0.004}), "none works");
+        assertFalse(readAgain(new boolean[0], new double[0]), "nothing to read");
+    }
+
+    private static boolean readAgain(boolean[] statusOk, double[] latencySecs) {
+        return PhoenixOdometryThread.readAgain(statusOk, latencySecs);
     }
 
     @Test
