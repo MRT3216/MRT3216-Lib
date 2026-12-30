@@ -40,6 +40,10 @@ import org.wpilib.math.trajectory.TrapezoidProfile;
  * thetaMaxVelocity}, whatever the P terms ask for. {@link #atGoal()} also needs the measured speed
  * and turn rate under {@code finishSpeedToleranceMps} and {@code finishOmegaToleranceRadPerSec},
  * so a robot passing through the goal at speed does not end the command.
+ *
+ * <p>When the drive loses its position ({@link SwerveDrive#isPositionLost()}), the command stops the
+ * robot and ends without having arrived, also one that otherwise holds until interrupted. A step
+ * that needs the robot at the target must check {@link #atGoal()} first.
  */
 public class DriveToPose extends Command {
     /**
@@ -215,6 +219,7 @@ public class DriveToPose extends Command {
      * @param targetSupplier target pose on the field, already alliance-flipped; read once per loop
      * @param config gains and limits
      * @param finishAtGoal end the command when within tolerance; otherwise hold until interrupted
+     *     (or until the drive loses its position)
      */
     public DriveToPose(
             SwerveDrive drive, Supplier<Pose2d> targetSupplier, Config config, boolean finishAtGoal) {
@@ -261,6 +266,13 @@ public class DriveToPose extends Command {
 
     @Override
     public void execute() {
+        boolean positionLost = drive.isPositionLost();
+        Logger.recordOutput("DriveToPose/PositionLost", positionLost);
+        if (positionLost) {
+            drive.stop();
+            Logger.recordOutput("DriveToPose/AtGoal", false);
+            return;
+        }
         Pose2d current = drive.getPose();
         Pose2d target = targetSupplier.get();
         Pose2d previousTarget = currentTarget;
@@ -377,7 +389,7 @@ public class DriveToPose extends Command {
     /**
      * True when within both position and heading tolerance of the target read this loop (or, before
      * the command first runs, of a fresh read), and the measured speed and turn rate are under the
-     * finish tolerances.
+     * finish tolerances. Never true while the position is lost or the speed is not measured.
      */
     public boolean atGoal() {
         Pose2d target = currentTarget != null ? currentTarget : targetSupplier.get();
@@ -388,7 +400,9 @@ public class DriveToPose extends Command {
         double distance = current.getTranslation().getDistance(target.getTranslation());
         double angleError = Math.abs(current.getRotation().minus(target.getRotation()).getRadians());
         ChassisVelocities velocity = drive.getFieldVelocities();
-        return distance < config.positionToleranceMeters()
+        return !drive.isPositionLost()
+                && drive.isVelocityMeasured()
+                && distance < config.positionToleranceMeters()
                 && angleError < config.angleToleranceRad()
                 && Math.hypot(velocity.vx, velocity.vy) < config.finishSpeedToleranceMps()
                 && Math.abs(velocity.omega) < config.finishOmegaToleranceRadPerSec();
@@ -396,7 +410,7 @@ public class DriveToPose extends Command {
 
     @Override
     public boolean isFinished() {
-        return finishAtGoal && atGoal();
+        return drive.isPositionLost() || (finishAtGoal && atGoal());
     }
 
     @Override

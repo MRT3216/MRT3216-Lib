@@ -4,6 +4,8 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -200,6 +202,25 @@ class VisionCorrectionsTest {
         kept.odometryUpdated(5.6, new double[] {5.59, 5.6});
         kept.add(Pose2d.ZERO, 5.5, stdDevs);
         assertEquals(List.of(4.9, 5.1, 5.105, 5.5), given);
+    }
+
+    @Test
+    void addSaysWhetherTheMeasurementWasUsed() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        Matrix<N3, N1> stdDevs = seen(0, 0, 0, 0.05).stdDevs();
+        assertFalse(kept.add(Pose2d.ZERO, 5.0, stdDevs), "no odometry yet");
+        kept.odometryUpdated(5.0, new double[] {5.0});
+        assertTrue(kept.add(Pose2d.ZERO, 4.9, stdDevs));
+        assertFalse(kept.add(Pose2d.ZERO, 3.9, stdDevs), "older than what is kept");
+        assertFalse(kept.add(Pose2d.ZERO, Double.NaN, stdDevs), "no time");
+        kept.reset(5.0);
+        kept.odometryUpdated(5.0, new double[] {5.0});
+        assertFalse(kept.add(Pose2d.ZERO, 5.0, stdDevs), "in the loop of the reset");
+        kept.odometryUpdated(5.02, new double[] {5.02});
+        assertFalse(kept.add(Pose2d.ZERO, 5.01, stdDevs), "from before the reset");
+        assertTrue(kept.add(Pose2d.ZERO, 5.02, stdDevs));
+        assertEquals(List.of(4.9, 5.02), given);
     }
 
     @Test
