@@ -20,6 +20,12 @@ robot repo. Code that more than one robot would copy lives here.
 | `shooting` | `ShotSolver`: where to aim a launcher while driving (phase delay, launcher offset, time-of-flight lookahead, aim-rate feedforward, range check), unit tested, not wired to any robot yet |
 | `util` | `AllianceFlipUtil`, `LoggedTunableNumber`, `ControllerUtil`, `GeometryUtil`, `EnergyTracker`, `PhoenixUtil`, `LoggedTracer`, `MatchSummary`, `ImuMountCheck` |
 
+`TagApproach` gives a target, it does not plan the drive there. It refuses a target when its straight drive can
+run over a tag the robot is behind (turning the short way to its new heading), or ends on or runs over one that faces
+it with the heading it arrives with. A known limit, older than
+that check (issue #277): a corner can pass over the field wall while the robot turns on the way (9 cm at most in a
+count on the 2025 and 2026 fields).
+
 Every subsystem follows the AdvantageKit IO pattern: hardware is read into an `@AutoLog` inputs
 object, and all decisions are made from those logged inputs, so a log replays exactly.
 
@@ -145,6 +151,21 @@ changes.
 **Bump a vendor library:** change it here first (in `vendordeps/`), get the lib PR merged, then
 copy the same JSON file into each robot's `vendordeps/` and update the lib pin. The robot build
 refuses to run with mismatched versions.
+
+## Where the logs are
+
+The log and the match summary go to `/U/logs` on the USB stick. If no stick is ready when the robot code
+starts, they are also saved on the robot, in `/home/systemcore/logs`. A stick that is ready within 15 seconds
+still gets everything; after that, only the robot has them. The "No USB stick" alert says so.
+
+To copy them off the robot, connect to it and run this on a laptop (user and password are both `systemcore`):
+
+```bash
+scp -r systemcore@robot.local:/home/systemcore/logs .
+```
+
+Copy them soon. When less than 1 GB is free, the next start without a stick deletes the oldest `.wpilog` files
+in that folder, and logging there stops when less than 500 MB is free. Nothing on a stick is ever deleted.
 
 ## Building the lib on its own
 
