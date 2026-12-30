@@ -515,8 +515,8 @@ public class Vision extends SubsystemBase {
                             // The alert comes too late for this. What the camera gave before its first wrong
                             // tag stays: all tags in those solves matched the robot's map, so they are right.
                             // With PhotonVision's "Always Do Single-Target Estimation" on (it is off by default),
-                            // tags over 5 m away are not compared. A loop with no tag compared does not count.
-                            if (tagMapChecks[i].wrongTags().isEmpty() && !tagMapChecks[i].isUnchecked()) {
+                            // tags over 5 m away are not compared. A frame with no tag compared does not count.
+                            if (tagMapChecks[i].wrongTags().isEmpty() && !tagMapChecks[i].isUnchecked(timestamp)) {
                                 restartHeading.addSample(timestamp, visionYaw, heading.getRadians());
                             }
                         });

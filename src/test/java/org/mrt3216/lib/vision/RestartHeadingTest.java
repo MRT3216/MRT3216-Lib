@@ -84,7 +84,7 @@ class RestartHeadingTest {
         for (boolean field : new boolean[] {false, true}) {
             restart = new RestartHeading();
             restart.alsoBeforeMatch();
-            for (double error : new double[] {90.0, -135.0, 1.9, 2.1, 0.0, 30.0}) {
+            for (double error : new double[] {90.0, -135.0, 1.9, 2.0, 2.1, 0.0, 30.0}) {
                 for (int i = 0; i < 15; i++) {
                     now += TICK;
                     restart.update(now, true, field, false);

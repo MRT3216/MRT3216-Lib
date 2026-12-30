@@ -332,6 +332,27 @@ class TagMapCheckTest {
         assertTrue(tagSeen(0.0, 0.0, false, true, true).isEmpty(), "no distance: an empty reading");
     }
 
+    /** One frame near enough to compare must not speak for another of the same loop that is not. */
+    @Test
+    void eachFrameOfALoopIsCheckedOnItsOwn() {
+        var near = new FrameObservation(1.0, true, Transform3d.ZERO, 0.3);
+        var far = new FrameObservation(1.02, true, Transform3d.ZERO, 0.3);
+        var close = new Transform3d(2.0, 0.0, 0.0, Rotation3d.ZERO);
+        var away = new Transform3d(6.0, 0.0, 0.0, Rotation3d.ZERO);
+        VisionIOInputs inputs = new VisionIOInputs();
+        inputs.frames = new FrameObservation[] {near, far};
+        inputs.tags =
+                new TagObservation[] {
+                    new TagObservation(0, TAGS.get(0).getID(), close, close.plus(close), 0.1, true),
+                    new TagObservation(1, TAGS.get(0).getID(), away, away.plus(close), 0.1, true)
+                };
+        check.update(inputs);
+        assertFalse(check.isUnchecked(near.timestamp()));
+        assertTrue(check.isUnchecked(far.timestamp()));
+        check.update(new VisionIOInputs());
+        assertFalse(check.isUnchecked(far.timestamp()), "only the last loop counts");
+    }
+
     /** Far tags solved from the image are too noisy to judge; placed from the map they are exact. */
     @Test
     void aFarTagIsJudgedOnlyWhenItWasPlacedFromTheMap() {

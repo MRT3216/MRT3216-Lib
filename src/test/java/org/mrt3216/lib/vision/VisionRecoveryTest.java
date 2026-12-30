@@ -633,9 +633,9 @@ class VisionRecoveryTest {
      */
     @Test
     void theWrongTagMapCountsBeforeItsAlertIsOn() {
-        for (int choice = 0; choice < 6; choice++) {
+        for (int choice = 0; choice < 8; choice++) {
             boolean rightAtFirst = choice % 2 == 1;
-            boolean enabled = choice == 2 || choice == 3;
+            boolean enabled = choice == 2 || choice == 3 || choice >= 6;
             boolean wrongMap = choice < 4; // the same views with the right map do turn it
             if (vision != null) {
                 CommandScheduler.getInstance().unregisterSubsystem(vision);
