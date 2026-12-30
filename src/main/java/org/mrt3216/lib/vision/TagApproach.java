@@ -22,6 +22,9 @@ public final class TagApproach {
     /** Closer than this to the plane of a tag's face counts as level with it (math roundoff). */
     private static final double FACE_PLANE_TOLERANCE_METERS = 1e-6;
 
+    /** Touching a tag counts as hitting it, also when rounding says it just misses. */
+    private static final double CONTACT_METERS = 1e-6;
+
     private TagApproach() {}
 
     /**
@@ -79,7 +82,7 @@ public final class TagApproach {
             if (!facesRobot(tag, robot)
                     && inTheWay(
                             tag.getPose().toPose2d().getTranslation(),
-                            robot.getTranslation(),
+                            robot,
                             target,
                             robotLengthMeters,
                             robotWidthMeters)) {
@@ -89,31 +92,65 @@ public final class TagApproach {
         return Optional.of(target);
     }
 
-    /** True when a robot that drives straight to {@code target} can get over {@code point}. */
+    /** True when a robot that drives straight to {@code target} can touch {@code point}. */
     private static boolean inTheWay(
             Translation2d point,
-            Translation2d from,
+            Pose2d robot,
             Pose2d target,
             double robotLengthMeters,
             double robotWidthMeters) {
         double halfLength = robotLengthMeters / 2.0;
         double halfWidth = robotWidthMeters / 2.0;
-        // At the target the heading is known.
-        Translation2d atTarget =
-                point.minus(target.getTranslation()).rotateBy(target.getRotation().unaryMinus());
-        if (Math.abs(atTarget.getX()) < halfLength && Math.abs(atTarget.getY()) < halfWidth) {
-            return true;
+        Translation2d path = target.getTranslation().minus(robot.getTranslation());
+        Translation2d fromStart = point.minus(robot.getTranslation());
+        // Its outline, driven the whole way with the heading it starts with, and with the one it ends with.
+        for (Rotation2d heading : new Rotation2d[] {robot.getRotation(), target.getRotation()}) {
+            if (outlinePasses(
+                    fromStart.rotateBy(heading.unaryMinus()),
+                    path.rotateBy(heading.unaryMinus()),
+                    halfLength,
+                    halfWidth)) {
+                return true;
+            }
         }
-        Translation2d path = target.getTranslation().minus(from);
+        // In between it is turning, so beside the path a corner counts.
         double lengthSquared = path.getSquaredNorm();
-        double along = lengthSquared > 0.0 ? point.minus(from).dot(path) / lengthSquared : 0.0;
-        double distance = point.getDistance(from.plus(path.times(Math.clamp(along, 0.0, 1.0))));
-        // On the way the robot may be turning, so a corner counts. Not for a tag it only drives away from,
-        // or that is past the target: the robot already stands beside the one, and the outline above is
-        // for the other. Those are in the way only when they are hit at any heading.
-        boolean passes = along > 0.0 && along < 1.0;
-        return distance
-                < (passes ? Math.hypot(halfLength, halfWidth) : Math.min(halfLength, halfWidth));
+        double along = lengthSquared > 0.0 ? fromStart.dot(path) / lengthSquared : 0.0;
+        double reach =
+                along > 0.0 && along < 1.0
+                        ? Math.hypot(halfLength, halfWidth)
+                        : Math.min(halfLength, halfWidth);
+        return fromStart.getDistance(path.times(Math.clamp(along, 0.0, 1.0))) <= reach + CONTACT_METERS;
+    }
+
+    /**
+     * True when a box around the origin, moved along {@code path} without turning, touches {@code point}. The
+     * box's sides are along the axes.
+     */
+    private static boolean outlinePasses(
+            Translation2d point, Translation2d path, double halfLength, double halfWidth) {
+        double first = 0.0; // the part of the path on which the point is within both pairs of sides
+        double last = 1.0;
+        double[][] axes = {
+            {point.getX(), path.getX(), halfLength + CONTACT_METERS},
+            {point.getY(), path.getY(), halfWidth + CONTACT_METERS}
+        };
+        for (double[] axis : axes) {
+            double at = axis[0];
+            double moved = axis[1];
+            double half = axis[2];
+            if (Math.abs(moved) < 1e-9) {
+                if (Math.abs(at) > half) {
+                    return false;
+                }
+                continue;
+            }
+            double one = (at - half) / moved;
+            double other = (at + half) / moved;
+            first = Math.max(first, Math.min(one, other));
+            last = Math.min(last, Math.max(one, other));
+        }
+        return first <= last;
     }
 
     /** True when the robot's center is on the side the tag's face points to (the tag's +X side). */

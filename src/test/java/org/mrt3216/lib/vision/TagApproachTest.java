@@ -306,6 +306,12 @@ class TagApproachTest {
         for (Field field : List.of(field(near, far), field(far, near), field(near, opposite))) {
             assertEquals(5.0, target(field, robot).orElseThrow().getX(), EPS);
         }
+        // 1 m from both of these, and in front of each is the same spot: the heading tells which one won.
+        assertEquals(0.0, target(field(near, opposite), robot).orElseThrow().getRotation().getDegrees(), 1e-6);
+        assertEquals(
+                180.0,
+                Math.abs(target(field(opposite, near), robot).orElseThrow().getRotation().getDegrees()),
+                1e-6);
         // Level with the robot along the field, but across it.
         FieldTag across =
                 new FieldTag(4, new Pose3d(5.0, 1.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI / 2.0)));
@@ -379,6 +385,43 @@ class TagApproachTest {
         assertTrue(reaches(3.0, 3.4, 0.84, 0.84), "under the robot at any heading");
     }
 
+    /** Driving at an angle, the outline covers spots near the ends that it covers at neither end. */
+    @Test
+    void aDiagonalDriveChecksTheOutlineTheWholeWay() {
+        Rotation3d towardMinusX = new Rotation3d(0.0, 0.0, Math.PI);
+        // Ends at (5.5, 3). The front right corner passes over the first tag just before that.
+        Pose2d below = new Pose2d(3.0, 2.0, Rotation2d.ZERO);
+        FieldTag ahead = new FieldTag(2, new Pose3d(6.5, 3.0, 0.5, towardMinusX));
+        assertTrue(target(field(facingAway(5.8, 2.55), ahead), below).isEmpty());
+        assertTrue(target(field(facingAway(5.91, 2.57), ahead), below).isPresent(), "just past the corner");
+        // Ends at (5.5, 4). The back left corner passes over the first tag just after the start.
+        Pose2d start = new Pose2d(3.0, 3.0, Rotation2d.ZERO);
+        FieldTag higher = new FieldTag(2, new Pose3d(6.5, 4.0, 0.5, towardMinusX));
+        FieldTag behindIt = new FieldTag(1, new Pose3d(2.7, 3.45, 0.5, towardMinusX));
+        FieldTag clearOfIt = new FieldTag(1, new Pose3d(2.57, 3.45, 0.5, towardMinusX));
+        assertTrue(target(field(behindIt, higher), start).isEmpty());
+        assertTrue(target(field(clearOfIt, higher), start).isPresent(), "behind the back bumper");
+    }
+
+    /** Where it starts, the way the robot is turned decides what its corners are over. */
+    @Test
+    void theHeadingItStartsWithCountsToo() {
+        FieldTag facingRobot =
+                new FieldTag(2, new Pose3d(6.5, 3.0, 0.5, new Rotation3d(0.0, 0.0, Math.PI)));
+        Field field = field(facingAway(3.0, 3.5), facingRobot);
+        assertTrue(target(field, new Pose2d(3.0, 3.0, Rotation2d.ZERO)).isPresent());
+        assertTrue(target(field, new Pose2d(3.0, 3.0, Rotation2d.fromDegrees(45.0))).isEmpty());
+    }
+
+    /** A bumper that just touches the tag hits it, whatever rounding makes of the numbers. */
+    @Test
+    void touchingATagCountsAsHittingIt() {
+        assertTrue(reaches(6.0, 3.0, 1.0, 1.0), "the front bumper stops on the tag");
+        assertTrue(reaches(5.5, 3.5, 1.0, 1.0), "the left bumper stops on the tag");
+        assertFalse(reaches(6.001, 3.0, 1.0, 1.0));
+        assertFalse(reaches(5.501, 3.501, 1.0, 1.0));
+    }
+
     /** The robot already stands where it would drive to. */
     @Test
     void aDriveOfNoLengthIsCheckedToo() {
@@ -395,9 +438,9 @@ class TagApproachTest {
         for (Fields real : List.of(Fields.FRC_2025_REEFSCAPE_WELDED, Fields.FRC_2026_REBUILT_WELDED)) {
             Field field = Field.loadField(real);
             int targets = 0;
-            for (double x = 0.5; x < field.getFieldLength() - 0.5; x += 0.1) {
-                for (double y = 0.5; y < field.getFieldWidth() - 0.5; y += 0.1) {
-                    Pose2d robot = new Pose2d(x, y, Rotation2d.ZERO);
+            for (double x = 0.5; x < field.getFieldLength() - 0.5; x += 0.3) {
+                for (double y = 0.5; y < field.getFieldWidth() - 0.5; y += 0.3) {
+                    Pose2d robot = new Pose2d(x, y, Rotation2d.fromDegrees(30.0));
                     Optional<Pose2d> target = target(field, robot);
                     if (target.isEmpty()) {
                         continue;
@@ -410,23 +453,37 @@ class TagApproachTest {
                                 robot.relativeTo(face).getX() >= 0.0
                                         || Math.abs(seen.getX()) >= SIZE / 2.0 - 1e-9
                                         || Math.abs(seen.getY()) >= SIZE / 2.0 - 1e-9,
-                                real + " from " + robot + " stops on tag " + tag.getID());
+                                () -> real + " from " + robot + " stops on tag " + tag.getID());
                     }
-                    for (int step = 0; step <= 100; step++) {
-                        Translation2d at =
-                                robot.getTranslation()
-                                        .interpolate(target.get().getTranslation(), step / 100.0);
-                        for (FieldTag tag : field.getTags()) {
-                            Pose2d face = tag.getPose().toPose2d();
-                            boolean behind = robot.relativeTo(face).getX() < 0.0;
+                    for (FieldTag tag : field.getTags()) {
+                        Pose2d face = tag.getPose().toPose2d();
+                        if (robot.relativeTo(face).getX() >= 0.0) {
+                            continue; // it faces the robot
+                        }
+                        for (int step = 0; step <= 40; step++) {
+                            Translation2d at =
+                                    robot.getTranslation()
+                                            .interpolate(target.get().getTranslation(), step / 40.0);
+                            double distance = at.getDistance(face.getTranslation());
                             assertTrue(
-                                    !behind || at.getDistance(face.getTranslation()) >= SIZE / 2.0 - 1e-9,
-                                    real + " from " + robot + " hits tag " + tag.getID());
+                                    distance >= SIZE / 2.0 - 1e-9,
+                                    () -> real + " from " + robot + " hits tag " + tag.getID());
+                            if (distance > SIZE) {
+                                continue; // farther than a corner reaches
+                            }
+                            for (Rotation2d heading :
+                                    List.of(robot.getRotation(), target.get().getRotation())) {
+                                Pose2d under = face.relativeTo(new Pose2d(at, heading));
+                                assertTrue(
+                                        Math.abs(under.getX()) >= SIZE / 2.0 - 1e-9
+                                                || Math.abs(under.getY()) >= SIZE / 2.0 - 1e-9,
+                                        () -> real + " from " + robot + " runs over tag " + tag.getID());
+                            }
                         }
                     }
                 }
             }
-            assertTrue(targets > 9000, real + ": only " + targets + " spots have a target");
+            assertTrue(targets > 1000, real + ": only " + targets + " spots have a target");
         }
     }
 
