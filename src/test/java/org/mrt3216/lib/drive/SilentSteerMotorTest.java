@@ -16,6 +16,7 @@ import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.CoastOut;
 import com.ctre.phoenix6.controls.NeutralOut;
 import com.ctre.phoenix6.controls.VelocityVoltage;
+import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
@@ -112,9 +113,14 @@ class SilentSteerMotorTest {
         }
         drive.setControl(new NeutralOut().withUpdateFreqHz(0));
         steer.setControl(new NeutralOut().withUpdateFreqHz(0));
-        drive.close();
-        steer.close();
-        encoder.close();
+        try {
+            setSteerRate(100.0); // a simulated device keeps its rates: undo a test that failed mid-outage
+            setEncoderRate(100.0);
+        } finally {
+            drive.close();
+            steer.close();
+            encoder.close();
+        }
     }
 
     @Test
@@ -126,6 +132,14 @@ class SilentSteerMotorTest {
         setSteerRate(0.0);
         // Changing the rates takes time, and the last message can come at any point in it
         double silentSince = lastMessageTime(turnVelocity);
+        // One loop that reads just past a tenth of a second, so a longer limit in the IO fails here
+        Unmanaged.feedEnable(1000);
+        while (now() < silentSince + 0.105) {
+            Thread.sleep(1);
+        }
+        module.periodic();
+        module.runSetpoint(new SwerveModuleVelocity(0.0, Rotation2d.ZERO));
+        assertTrue(rolls(), now() - silentSince + " s after the last message");
         while (now() < silentSince + STOP_LIMIT_SECS) {
             loop(0.0, 0.0);
         }
@@ -211,8 +225,11 @@ class SilentSteerMotorTest {
         for (int i = 0; i < 5; i++) {
             module.periodic();
             Thread.sleep(175);
-            module.runSetpoint(new SwerveModuleVelocity(1.0, Rotation2d.ZERO));
+            // A new speed, so the command left from before the stall cannot pass for this one
+            SwerveModuleVelocity sent =
+                    module.runSetpoint(new SwerveModuleVelocity(2.0, Rotation2d.ZERO));
             assertFalse(rolls());
+            assertEquals(wheelTurns(sent.velocity), commanded(), 0.05);
             loop(1.0, 0.0);
             assertFalse(rolls());
         }
@@ -224,6 +241,7 @@ class SilentSteerMotorTest {
         waitUntilDriven();
         characterize();
         assertFalse(rolls());
+        assertTrue(drive.getAppliedControl() instanceof VoltageOut, "the voltage is not sent");
         setEncoderRate(0.0);
         double silentSince = lastMessageTime(encoder.getAbsolutePosition(false));
         while (now() < silentSince + STOP_LIMIT_SECS) {

@@ -81,7 +81,6 @@ class SysIdLimitTest {
             }
             inputs.driveConnected = true;
             inputs.turnConnected = true;
-            inputs.turnEncoderConnected = true;
             inputs.turnPosition = Rotation2d.ZERO;
         }
 
