@@ -230,6 +230,9 @@ public final class PhoenixOdometryThread extends Thread {
      * Whether the waited values are too old to keep: a signal that works is old, or none works. One
      * that failed, beside fresh ones, is no reason: it stays failed, and reading the others again could
      * split a pair that belongs together.
+     *
+     * <p>A working signal that is old reads every signal again, on purpose: the thread stood still, or a
+     * device has just gone silent, and a whole new set keeps the distance. The rare mixed pair is accepted.
      */
     static boolean readAgain(boolean[] statusOk, double[] latencySecs) {
         boolean anyOk = false;
