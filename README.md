@@ -25,6 +25,7 @@ run over a tag the robot is behind (turning the short way to its new heading), o
 it with the heading it arrives with. A known limit, older than
 that check (issue #277): a corner can pass over the field wall while the robot turns on the way (9 cm at most in a
 count on the 2025 and 2026 fields).
+With a 0.84 m robot, stop 0.55 m or more in front of the tag: closer, more drives are refused on the 2026 field.
 
 Every subsystem follows the AdvantageKit IO pattern: hardware is read into an `@AutoLog` inputs
 object, and all decisions are made from those logged inputs, so a log replays exactly.
