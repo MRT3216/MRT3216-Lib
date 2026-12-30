@@ -195,4 +195,79 @@ class TagMapTest {
         assertEquals(42.0, gated.headingAt(4.2).orElseThrow().getDegrees(), 1e-9);
         assertEquals(0.75, gated.maxAbsYawRateBetween(1.25, 2.0), 1e-9);
     }
+
+    @Test
+    void anUnsetOrBlankSettingUsesTheOfficialMapUnderItsOwnName() {
+        for (String unset : new String[] {null, "", "   "}) {
+            TagMap map = TagMap.load(unset, DEPLOY, OFFICIAL, "official");
+            assertSame(OFFICIAL, map.field(), "\"" + unset + "\"");
+            assertEquals("official", map.name());
+            assertEquals(Optional.empty(), map.loadError());
+            assertFalse(map.practiceConfigured());
+        }
+    }
+
+    /** The name in the log says which map vision really uses. */
+    @Test
+    void theNameIsThatOfTheMapInUse() {
+        TagMap practice = TagMap.load("practice-example.json", DEPLOY, OFFICIAL, "official");
+        assertEquals("practice-example.json", practice.name());
+        assertTrue(practice.practiceConfigured());
+        for (String bad : List.of("does-not-exist.json", "../outside.json")) {
+            TagMap fallback = TagMap.load(bad, DEPLOY, OFFICIAL, "official");
+            assertEquals("official", fallback.name(), bad);
+            assertFalse(fallback.practice(), bad);
+            assertTrue(fallback.loadError().orElseThrow().contains(bad), "the error names the file");
+        }
+    }
+
+    @Test
+    void aHiddenFileOrOtherExtensionFallsBack(@TempDir Path deploy) throws IOException {
+        Path folder = Files.createDirectories(deploy.resolve(TagMap.FOLDER));
+        Path example = DEPLOY.resolve(TagMap.FOLDER).resolve("practice-example.json");
+        for (String name : List.of(".practice.json", ".json", "practice.fmap", "practice.json.bak")) {
+            Files.copy(example, folder.resolve(name));
+            TagMap map = TagMap.load(name, deploy, OFFICIAL, "official");
+            assertSame(OFFICIAL, map.field(), name);
+            assertTrue(map.loadError().isPresent(), name);
+        }
+    }
+
+    @Test
+    void aBadFieldWidthFallsBackToTheOfficialMap(@TempDir Path deploy) throws IOException {
+        Path folder = Files.createDirectories(deploy.resolve(TagMap.FOLDER));
+        String example =
+                Files.readString(DEPLOY.resolve(TagMap.FOLDER).resolve("practice-example.json"));
+        assertTrue(example.contains("\"width\": 4.0"));
+        for (String width : List.of("0.0", "-4.0", "1e999")) {
+            Files.writeString(
+                    folder.resolve("size.json"),
+                    example.replace("\"width\": 4.0", "\"width\": " + width));
+            TagMap map = TagMap.load("size.json", deploy, OFFICIAL, "official");
+            assertSame(OFFICIAL, map.field(), width);
+            assertTrue(map.loadError().isPresent(), width);
+        }
+    }
+
+    @Test
+    void theGatePassesAMeasurementOnUnchanged() {
+        List<Object> received = new ArrayList<>();
+        VisionConsumer drive =
+                new VisionConsumer() {
+                    @Override
+                    public void addVisionMeasurement(
+                            Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
+                        received.addAll(List.of(pose, timestamp, stdDevs));
+                    }
+
+                    @Override
+                    public Rotation2d getRotation() {
+                        return Rotation2d.ZERO;
+                    }
+                };
+        Pose2d pose = new Pose2d(3.0, 2.0, Rotation2d.fromDegrees(30.0));
+        Matrix<N3, N1> stdDevs = VecBuilder.fill(0.1, 0.2, Double.POSITIVE_INFINITY);
+        TagMap.gate(drive, () -> false).addVisionMeasurement(pose, 1.25, stdDevs);
+        assertEquals(List.of(pose, 1.25, stdDevs), received);
+    }
 }

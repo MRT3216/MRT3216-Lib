@@ -4,16 +4,21 @@
 package org.mrt3216.lib.vision;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
+import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.FieldTag;
+import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -78,6 +83,18 @@ class VisionFuseTest {
                 firstTagIndex);
     }
 
+    /** The clock stands still: a busy computer would make the poses too old to use (0.3 s). */
+    @BeforeEach
+    void stopTheClock() {
+        assertTrue(HAL.initialize());
+        SimHooks.pauseTiming();
+    }
+
+    @AfterEach
+    void startTheClock() {
+        SimHooks.resumeTiming();
+    }
+
     @Test
     void fusedOldestFirstAndLogOnlyCamerasNeverFuse() {
         double now = Timer.getTimestamp();
@@ -108,5 +125,18 @@ class VisionFuseTest {
                 List.of(now - 0.15, now - 0.05),
                 recorder.timestamps,
                 "trusted poses fuse oldest first; the log-only camera never fuses");
+
+        // One bad number in the pose estimator would stay there until the next pose reset, so none may
+        // reach it. The good pose in the same loop still does.
+        recorder.timestamps.clear();
+        now = Timer.getTimestamp();
+        trusted.poses =
+                new RobotPoseObservation[] {
+                    mt2(now - 0.05, Double.NaN, 0), mt2(Double.NaN, 4.0, 1), mt2(now - 0.04, 4.0, 2)
+                };
+        trusted.tagIds = new int[] {1, 1, 1};
+        logOnly.poses = new RobotPoseObservation[0];
+        vision.periodic();
+        assertEquals(List.of(now - 0.04), recorder.timestamps, "only the finite pose is fused");
     }
 }

@@ -54,3 +54,11 @@ wpi.java.configureTestTasks(test)
 tasks.withType(JavaCompile) {
     options.compilerArgs.add '-XDstringConcat=inline'
 }
+
+// API reference: `./gradlew javadoc` writes HTML to build/docs/javadoc (open index.html). See docs/api.md.
+tasks.named('javadoc', Javadoc) {
+    title = 'MRT3216-Lib API'
+    options.encoding = 'UTF-8'
+    // Report only real errors; the comment style rules are checked in review, not by the doc build.
+    options.addStringOption('Xdoclint:none', '-quiet')
+}

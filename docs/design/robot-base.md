@@ -39,8 +39,8 @@ public class Robot extends MrtRobot {
 
 1. Metadata: robot `ProjectName`, `BuildDate`, `GitSHA`, `GitDate`, `GitBranch`, `GitDirty`, plus
    **new** `LibGitSHA`, `LibGitDirty`, `LibGitDate` (see section 3), and `RobotSerial` on real.
-2. Data receivers by mode (USB WPILOG + NT4 on real, NT4 in sim, WPILOG reader/writer and no
-   timing in replay).
+2. Data receivers by mode (USB WPILOG + NT4 on real, also WPILOG on the robot's storage when there is
+   no stick; NT4 in sim; WPILOG reader/writer and no timing in replay).
 3. `Logger.start()`, then `LoggedTunableNumber.setTuningMode`, then `RobotIdentity` on real.
 4. Command logging (`CommandsUnique/`, `CommandsAll/`).
 5. Builds the robot body (`createBody()`), so subsystems are created after the logger starts.

@@ -1,0 +1,512 @@
+// Copyright (c) 2026 FRC Team 3216 (MRT3216)
+// Use of this source code is governed by a BSD license that can be found in the LICENSE file.
+
+package org.mrt3216.lib.drive;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.ctre.phoenix6.configs.CANcoderConfiguration;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.hardware.TalonFX;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.util.Arrays;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.drive.OdometryGuard.Reject;
+import org.wpilib.command2.CommandScheduler;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
+import org.wpilib.simulation.AlertSim;
+import org.wpilib.system.RobotController;
+
+/**
+ * {@link OdometryGuard}, alone and inside {@link SwerveDrive}: modules that freeze, drop to zero,
+ * reboot or come back must not move the robot on the map (issue #56).
+ */
+class OdometryGuardTest {
+    private static final double WHEEL_RADIUS = 0.05;
+    private static final double MAX_SPEED = 4.0;
+    private static final double SAMPLE_SECS = 0.004;
+    private static final int SAMPLES_PER_LOOP = 5;
+    private static final Translation2d[] MODULES = {
+        new Translation2d(0.3, 0.3),
+        new Translation2d(0.3, -0.3),
+        new Translation2d(-0.3, 0.3),
+        new Translation2d(-0.3, -0.3)
+    };
+
+    /** A module that rolls as told, with faults a test can switch on. */
+    private static final class FakeModuleIO implements ModuleIO {
+        /** Where the wheel really is, and what it reports (a reboot shifts the report). */
+        double trueMeters = 0.0;
+        double reportOffsetMeters = 0.0;
+        double turnRad = 0.0;
+        boolean answering = true;
+        /** The first sample of a loop that has data again, for a motor that comes back mid-loop. */
+        int firstGoodSample = 0;
+        /** What a module that does not answer reports: its last value, or zero. */
+        boolean reportZero = false;
+        double frozenMeters = 0.0;
+        double[] timestamps = {};
+        double[] positions = {};
+        boolean[] valid = {};
+
+        double reported(boolean answered) {
+            if (!answered) {
+                return reportZero ? 0.0 : frozenMeters;
+            }
+            frozenMeters = trueMeters + reportOffsetMeters;
+            return frozenMeters;
+        }
+
+        @Override
+        public void updateInputs(ModuleIOInputs inputs) {
+            inputs.driveConnected = true; // debounced, so still true early in an outage
+            inputs.turnConnected = true;
+            inputs.turnEncoderConnected = true;
+            inputs.odometryValid = valid;
+            inputs.odometryTimestamps = timestamps;
+            inputs.odometryDrivePositionsRad =
+                    Arrays.stream(positions).map(meters -> meters / WHEEL_RADIUS).toArray();
+            inputs.odometryTurnPositions = new Rotation2d[positions.length];
+            Arrays.fill(inputs.odometryTurnPositions, new Rotation2d(turnRad));
+            inputs.turnPosition = new Rotation2d(turnRad);
+        }
+    }
+
+    private static final class FakeGyroIO implements GyroIO {
+        boolean connected = true;
+        double yawRad = 0.0;
+
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            inputs.connected = connected;
+            inputs.odometryYawPositions = new Rotation2d[connected ? SAMPLES_PER_LOOP : 0];
+            Arrays.fill(inputs.odometryYawPositions, new Rotation2d(yawRad));
+            inputs.odometryYawTimestamps = new double[inputs.odometryYawPositions.length];
+        }
+    }
+
+    private final FakeGyroIO gyro = new FakeGyroIO();
+    private final FakeModuleIO[] io = {
+        new FakeModuleIO(), new FakeModuleIO(), new FakeModuleIO(), new FakeModuleIO()
+    };
+    private final SwerveDrive drive = new SwerveDrive(config(), gyro, io[0], io[1], io[2], io[3]);
+    private double clock = 0.0;
+    /** One per loop: the samples of a loop were all taken before it began. */
+    private double loopStart = 0.0;
+
+    /** Leaves no drive behind for the next test class to run. */
+    @AfterEach
+    void unregisterTheDrive() {
+        CommandScheduler.getInstance().unregisterSubsystem(drive);
+    }
+
+    /** Rolls every wheel at {@code metersPerSec} for {@code seconds}, five samples a loop. */
+    private void roll(double metersPerSec, double seconds) {
+        int loops = (int) Math.round(seconds / (SAMPLE_SECS * SAMPLES_PER_LOOP));
+        for (int loop = 0; loop < loops; loop++) {
+            double[] timestamps = new double[SAMPLES_PER_LOOP];
+            for (FakeModuleIO module : io) {
+                module.positions = new double[SAMPLES_PER_LOOP];
+                module.valid = new boolean[SAMPLES_PER_LOOP];
+            }
+            for (int i = 0; i < SAMPLES_PER_LOOP; i++) {
+                clock += SAMPLE_SECS;
+                timestamps[i] = clock;
+                for (FakeModuleIO module : io) {
+                    module.trueMeters += metersPerSec * SAMPLE_SECS;
+                    module.valid[i] = module.answering && i >= module.firstGoodSample;
+                    module.positions[i] = module.reported(module.valid[i]);
+                }
+            }
+            for (FakeModuleIO module : io) {
+                module.timestamps = timestamps;
+            }
+            loopStart = clock + 0.001;
+            drive.periodic();
+        }
+    }
+
+    /** The first sample sets the starting positions; then the pose starts at the origin. */
+    private void start() {
+        roll(0.0, 0.02);
+        drive.setPose(Pose2d.ZERO);
+    }
+
+    @Test
+    void normalDrivingIsUnchanged() {
+        start();
+        roll(3.0, 1.0);
+        assertEquals(3.0, drive.getPose().getX(), 1e-6);
+        assertEquals(0.0, drive.getPose().getY(), 1e-6);
+    }
+
+    @Test
+    void aDeadModuleDoesNotShortenTheDrive() {
+        start();
+        io[1].answering = false;
+        roll(2.0, 2.0);
+        assertEquals(4.0, drive.getPose().getX(), 0.02);
+        assertEquals(0.0, drive.getPose().getY(), 0.02);
+    }
+
+    @Test
+    void twoDeadModulesStillLeaveEnough() {
+        start();
+        io[0].answering = false;
+        io[3].answering = false;
+        roll(2.0, 2.0);
+        assertEquals(4.0, drive.getPose().getX(), 0.02);
+    }
+
+    @Test
+    void aDeadModuleDoesNotTurnTheRobotWhenTheGyroIsOut() {
+        start();
+        gyro.connected = false;
+        io[1].answering = false;
+        roll(2.0, 2.0);
+        assertEquals(0.0, drive.getRotation().getDegrees(), 0.1);
+        assertEquals(4.0, drive.getPose().getX(), 0.02);
+    }
+
+    /** With the gyro out the heading comes from the wheels: a real turn must show, and only that. */
+    @Test
+    void aTurnWithTheGyroOutAndAModuleDeadIsStillMeasured() {
+        for (int i = 0; i < io.length; i++) {
+            // Each wheel at right angles to its arm: positive speed turns the robot left in place.
+            io[i].turnRad = Math.atan2(MODULES[i].getX(), -MODULES[i].getY());
+        }
+        gyro.connected = false;
+        start();
+        io[1].answering = false;
+        double turnRadPerSec = 1.0;
+        roll(turnRadPerSec * MODULES[0].getNorm(), 1.5);
+        assertEquals(1.5, drive.getRotation().getRadians(), 0.01);
+        assertEquals(0.0, drive.getPose().getX(), 0.02);
+        assertEquals(0.0, drive.getPose().getY(), 0.02);
+
+        roll(-turnRadPerSec * MODULES[0].getNorm(), 1.0);
+        assertEquals(0.5, drive.getRotation().getRadians(), 0.01);
+    }
+
+    @Test
+    void aModuleThatComesBackIsUsedAgainWithNoJump() {
+        start();
+        roll(2.0, 0.5);
+        io[2].answering = false;
+        roll(2.0, 1.0);
+        io[2].answering = true;
+        roll(2.0, 0.5);
+        assertEquals(4.0, drive.getPose().getX(), 0.02);
+        assertEquals(0.0, drive.getPose().getY(), 0.02);
+
+        // Only modules 1 and 2 left: module 2 must be one that counts again.
+        io[0].answering = false;
+        io[3].answering = false;
+        roll(2.0, 1.0);
+        assertEquals(6.0, drive.getPose().getX(), 0.02);
+    }
+
+    /** A CANivore that loses its link: everything reads zero for 1.3 s, then comes back. */
+    @Test
+    void anAllZeroBurstHoldsThePosition() {
+        start();
+        roll(3.0, 2.0);
+        for (FakeModuleIO module : io) {
+            module.answering = false;
+            module.reportZero = true;
+        }
+        roll(0.0, 1.3);
+        assertEquals(6.0, drive.getPose().getX(), 0.05);
+        for (FakeModuleIO module : io) {
+            module.answering = true;
+        }
+        roll(3.0, 1.0);
+        assertEquals(9.0, drive.getPose().getX(), 0.05);
+    }
+
+    /** The same burst while the motors still claim to answer: the jumps themselves are rejected. */
+    @Test
+    void aBurstOfZerosThatLooksHealthyIsRejectedAsAJump() {
+        start();
+        roll(3.0, 2.0);
+        for (FakeModuleIO module : io) {
+            module.reportOffsetMeters = -module.trueMeters;
+        }
+        roll(0.0, 1.3);
+        assertEquals(6.0, drive.getPose().getX(), 0.05, "the jump to zero moved the robot");
+        for (FakeModuleIO module : io) {
+            module.reportOffsetMeters = 0.0;
+        }
+        roll(3.0, 1.0);
+        assertEquals(9.0, drive.getPose().getX(), 0.05);
+    }
+
+    /**
+     * The motors come back in the middle of a loop. Its first samples are still zeros: were they
+     * taken as good, the step from zero to the real 0.1 m would count as travel.
+     */
+    @Test
+    void motorsThatComeBackMidLoopDoNotMoveTheRobot() {
+        start();
+        roll(1.0, 0.1);
+        for (FakeModuleIO module : io) {
+            module.answering = false;
+            module.reportZero = true;
+        }
+        roll(0.0, 0.1);
+        for (FakeModuleIO module : io) {
+            module.answering = true;
+            module.firstGoodSample = 3;
+        }
+        roll(0.0, 0.02);
+        for (FakeModuleIO module : io) {
+            module.firstGoodSample = 0;
+        }
+        roll(0.0, 0.1);
+        assertEquals(0.1, drive.getPose().getX(), 0.005);
+    }
+
+    @Test
+    void theAlertIsOnOnlyWhileThePositionHolds() {
+        assertFalse(isHeldAlertOn());
+        start(); // the first sample only sets the baselines
+        assertFalse(isHeldAlertOn(), "no alert from starting up");
+        io[0].answering = false;
+        io[1].answering = false;
+        roll(1.0, 0.1);
+        assertFalse(isHeldAlertOn(), "two good modules are enough");
+        io[2].answering = false;
+        roll(1.0, 0.1);
+        assertTrue(isHeldAlertOn());
+        for (FakeModuleIO module : io) {
+            module.answering = true;
+        }
+        roll(1.0, 0.1);
+        assertFalse(isHeldAlertOn(), "clears when the modules are back");
+    }
+
+    private static boolean isHeldAlertOn() {
+        return Arrays.stream(AlertSim.getActive())
+                .anyMatch(alert -> alert.text.startsWith("Too few swerve modules"));
+    }
+
+    @Test
+    void aRebootedDriveMotorRestartsWithNoJump() {
+        start();
+        roll(2.0, 1.0);
+        io[0].reportOffsetMeters = -io[0].trueMeters;
+        roll(2.0, 1.0);
+        assertEquals(4.0, drive.getPose().getX(), 0.02);
+        assertEquals(0.0, drive.getPose().getY(), 0.02);
+    }
+
+    /** A late frame makes the drive give newer corrections again: none from before the reset. */
+    @Test
+    void aPoseResetForgetsEarlierVisionCorrections() {
+        RobotController.setTimeSource(() -> Math.round(loopStart * 1e9)); // as AdvantageKit does
+        try {
+            start();
+            roll(0.0, 1.0);
+            Matrix<N3, N1> trusted = VecBuilder.fill(0.01, 0.01, Double.POSITIVE_INFINITY);
+            drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), clock - 0.02, trusted);
+            assertTrue(drive.getPose().getX() > 1.0, "vision reaches the pose: " + drive.getPose());
+
+            drive.setPose(Pose2d.ZERO);
+            double resetTime = clock;
+            for (FakeModuleIO module : io) {
+                module.timestamps = new double[0];
+            }
+            drive.periodic(); // the rest of that loop, had the reset come before the drive's part
+            roll(0.0, 0.1);
+            // Taken before the reset, and only here now.
+            drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), resetTime - 0.05, trusted);
+            // In the last loop before the reset, after its newest sample.
+            drive.addVisionMeasurement(new Pose2d(5.0, 3.0, Rotation2d.ZERO), resetTime + 0.004, trusted);
+            assertEquals(0.0, drive.getPose().getX(), 1e-6);
+            assertEquals(0.0, drive.getPose().getY(), 1e-6);
+            // Taken after it, this one counts, and brings back nothing from before.
+            drive.addVisionMeasurement(new Pose2d(0.0, 1.0, Rotation2d.ZERO), clock - 0.02, trusted);
+            assertEquals(0.0, drive.getPose().getX(), 1e-6);
+            assertTrue(drive.getPose().getY() > 0.2, "vision still works: " + drive.getPose());
+        } finally {
+            RobotController.setTimeSource(RobotController::getMonotonicTime);
+        }
+    }
+
+    @Test
+    void aPoseResetDuringAnOutageHolds() {
+        start();
+        io[3].answering = false;
+        roll(2.0, 1.0);
+        drive.setPose(new Pose2d(1.0, 2.0, Rotation2d.ZERO));
+        assertEquals(1.0, drive.getPose().getX(), 1e-9);
+        roll(2.0, 1.0);
+        assertEquals(3.0, drive.getPose().getX(), 0.02);
+        assertEquals(2.0, drive.getPose().getY(), 0.02);
+    }
+
+    // --- The guard alone ----------------------------------------------------------------------
+
+    private static SwerveModulePosition[] positions(double meters) {
+        SwerveModulePosition[] out = new SwerveModulePosition[4];
+        Arrays.setAll(out, i -> new SwerveModulePosition(meters, Rotation2d.ZERO));
+        return out;
+    }
+
+    private static final boolean[] ALL = {true, true, true, true};
+
+    @Test
+    void theMissingModuleGetsTheMotionOfATurningRobot() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        // Robot motion: 1 cm forward, 0.5 cm left and 0.02 rad counterclockwise.
+        double dTheta = 0.02;
+        SwerveModulePosition[] raw = new SwerveModulePosition[4];
+        Translation2d[] expected = new Translation2d[4];
+        for (int i = 0; i < 4; i++) {
+            expected[i] =
+                    new Translation2d(
+                            0.01 - dTheta * MODULES[i].getY(), 0.005 + dTheta * MODULES[i].getX());
+            raw[i] =
+                    new SwerveModulePosition(
+                            expected[i].getNorm(),
+                            new Rotation2d(Math.atan2(expected[i].getY(), expected[i].getX())));
+        }
+        raw[2] = new SwerveModulePosition(0.0, Rotation2d.ZERO); // frozen
+        guard.update(0.02, new boolean[] {true, true, false, true}, raw);
+
+        assertEquals(dTheta, guard.headingChangeRad(), 1e-9);
+        SwerveModulePosition filled = guard.positions()[2];
+        assertEquals(expected[2].getNorm(), filled.distance, 1e-9);
+        assertEquals(Math.atan2(expected[2].getY(), expected[2].getX()), filled.angle.getRadians(), 1e-9);
+        assertEquals(Reject.NOT_ANSWERING, guard.reject(2));
+        assertEquals(1, guard.rejectCount(2));
+        assertFalse(guard.isHolding());
+    }
+
+    @Test
+    void aReadingThatIsNotARealNumberNeverReachesTheEstimator() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        SwerveModulePosition[] raw = positions(0.01);
+        raw[0] = new SwerveModulePosition(Double.NaN, Rotation2d.ZERO);
+        guard.update(0.02, ALL, raw);
+        assertEquals(Reject.NOT_FINITE, guard.reject(0));
+        assertEquals(0.01, guard.positions()[0].distance, 1e-9);
+        guard.update(0.04, ALL, positions(0.02)); // the good reading after it is only a baseline
+        assertEquals(Reject.NEW_BASELINE, guard.reject(0));
+        guard.update(0.06, ALL, positions(0.03));
+        assertEquals(Reject.NONE, guard.reject(0));
+        assertEquals(0.03, guard.positions()[0].distance, 1e-9);
+    }
+
+    @Test
+    void aBadAngleIsLeftOutToo() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        SwerveModulePosition[] raw = positions(0.01);
+        raw[1] = new SwerveModulePosition(0.01, new Rotation2d(Double.NaN));
+        guard.update(0.02, ALL, raw);
+        assertEquals(Reject.NOT_FINITE, guard.reject(1));
+        assertEquals(0.01, guard.positions()[1].distance, 1e-9);
+    }
+
+    @Test
+    void aJumpIsCountedOnceAndABaselineIsNot() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        assertEquals(Reject.NEW_BASELINE, guard.reject(3));
+        assertEquals(0, guard.rejectCount(3), "a first reading is not a bad one");
+        SwerveModulePosition[] raw = positions(0.01);
+        raw[3] = new SwerveModulePosition(-5.0, Rotation2d.ZERO);
+        guard.update(0.02, ALL, raw);
+        assertEquals(Reject.JUMP, guard.reject(3));
+        assertEquals(1, guard.rejectCount(3));
+        assertEquals(0.01, guard.positions()[3].distance, 1e-9);
+        raw = positions(0.02);
+        raw[3] = new SwerveModulePosition(-4.99, Rotation2d.ZERO);
+        guard.update(0.04, ALL, raw);
+        assertEquals(Reject.NONE, guard.reject(3));
+        assertEquals(1, guard.rejectCount(3));
+    }
+
+    /** The fewest modules that can do it, on a robot that turns in place. */
+    @Test
+    void twoGoodModulesGiveTheTurn() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        double dTheta = 0.02;
+        SwerveModulePosition[] raw = positions(0.0);
+        for (int i = 0; i < 2; i++) {
+            Translation2d arm = MODULES[i];
+            raw[i] =
+                    new SwerveModulePosition(
+                            dTheta * arm.getNorm(),
+                            new Rotation2d(Math.atan2(arm.getX(), -arm.getY())));
+        }
+        guard.update(0.02, new boolean[] {true, true, false, false}, raw);
+        assertFalse(guard.isHolding());
+        assertEquals(dTheta, guard.headingChangeRad(), 1e-9);
+        for (int i = 2; i < 4; i++) {
+            assertEquals(dTheta * MODULES[i].getNorm(), guard.positions()[i].distance, 1e-9);
+        }
+    }
+
+    @Test
+    void aLongGapBetweenSamplesAllowsTheTravelThatFitsIt() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        guard.update(0.2, ALL, positions(0.8)); // 4 m/s through a 0.2 s stall
+        assertEquals(0.8, guard.positions()[0].distance, 1e-9);
+    }
+
+    @Test
+    void fewerThanTwoGoodModulesHold() {
+        OdometryGuard guard = new OdometryGuard(MODULES, MAX_SPEED);
+        guard.update(0.0, ALL, positions(0.0));
+        guard.update(0.02, new boolean[] {true, false, false, false}, positions(0.05));
+        assertTrue(guard.isHolding());
+        assertEquals(0.0, guard.positions()[0].distance, 1e-9);
+        assertEquals(0.0, guard.headingChangeRad(), 0.0);
+    }
+
+    private static SwerveConfig config() {
+        return new SwerveConfig(
+                null,
+                0,
+                null,
+                module(MODULES[0]),
+                module(MODULES[1]),
+                module(MODULES[2]),
+                module(MODULES[3]),
+                MAX_SPEED,
+                250.0,
+                true,
+                50.0,
+                5.0,
+                1.5,
+                null,
+                null,
+                null);
+    }
+
+    private static SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration>
+            module(Translation2d location) {
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.LocationX = location.getX();
+        m.LocationY = location.getY();
+        m.WheelRadius = WHEEL_RADIUS;
+        return m;
+    }
+}

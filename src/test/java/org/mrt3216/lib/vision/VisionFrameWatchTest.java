@@ -35,14 +35,18 @@ class VisionFrameWatchTest {
     void aFutureTimestampCannotHideAStall() {
         double now = 6.0;
         assertEquals(5.1, Vision.newestFrameTimestamp(frames(99.0), 5.1, now), 1e-9);
+        assertEquals(5.1, Vision.newestFrameTimestamp(frames(6.05), 5.1, now), 1e-9);
         assertEquals(6.01, Vision.newestFrameTimestamp(frames(6.01), 5.1, now), 1e-9); // jitter
         assertTrue(Double.isNaN(Vision.newestFrameTimestamp(frames(99.0), Double.NaN, now)));
+        // Nor hide the good frame that came with it.
+        assertEquals(5.9, Vision.newestFrameTimestamp(frames(99.0, 5.9), 5.1, now), 1e-9);
     }
 
     @Test
     void stalledOnlyWhenConnectedAfterAFirstFrameAndPastTheTimeout() {
         assertFalse(Vision.isStalled(true, Double.NaN)); // never sent a frame (e.g. Limelight IO)
         assertFalse(Vision.isStalled(true, 1.0));
+        assertFalse(Vision.isStalled(true, Vision.FRAME_TIMEOUT_SECS)); // longer than, not as long as
         assertTrue(Vision.isStalled(true, Vision.FRAME_TIMEOUT_SECS + 0.1));
         assertFalse(Vision.isStalled(false, 10.0)); // the disconnected alert covers this
     }

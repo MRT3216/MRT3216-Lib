@@ -50,8 +50,12 @@ public final class CameraTransformCheck {
         return solved.getTranslation().getDistance(cad.getTranslation());
     }
 
-    /** Rotation difference between two mounts, radians. */
+    /**
+     * Rotation difference between two mounts, radians, 0 to pi. {@code Rotation3d.getAngle} runs to 2
+     * pi, so a perfect mount could read 360 degrees when the camera wrote its rotation as the other,
+     * equal quaternion; the rotation vector takes the short way round.
+     */
     public static double rotationError(Transform3d solved, Transform3d cad) {
-        return solved.getRotation().relativeTo(cad.getRotation()).getAngle();
+        return solved.getRotation().relativeTo(cad.getRotation()).toVector().norm();
     }
 }

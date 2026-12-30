@@ -218,6 +218,15 @@ class VisionProcessorTest {
         assertRejected(result, RejectReason.HEADING_MISMATCH);
     }
 
+    /** Unless told otherwise, the robot's heading is trusted over a multi-tag solve. */
+    @Test
+    void multiTagFacingTheWrongWayIsRejectedByDefault() {
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(40.0)));
+        assertRejected(
+                process(multiTagFrame(turned, NOW - 0.05), STILL_FACING_TAG),
+                RejectReason.HEADING_MISMATCH);
+    }
+
     @Test
     void singleTagWithoutHeadingHistoryNeedsLowAmbiguity() {
         RobotHistory noHistory = history(null, 0.0);
@@ -345,6 +354,25 @@ class VisionProcessorTest {
         assertRejected(process(multiTagFrame(tipped, NOW - 0.05), STILL_FACING_TAG), RejectReason.ROLL_PITCH);
     }
 
+    /** Each edge of the 16 by 8 m test field, from both sides of the margin. */
+    @Test
+    void aPoseMayBeOutsideTheFieldByTheMarginOnly() {
+        double margin = VisionParams.defaults().fieldMarginMeters();
+        assertTrue(margin > 0.05);
+        for (double past : new double[] {margin - 0.01, margin + 0.01}) {
+            double[][] spots = {{-past, 4.0}, {16.0 + past, 4.0}, {8.0, -past}, {8.0, 8.0 + past}};
+            for (double[] spot : spots) {
+                Pose3d pose = new Pose3d(spot[0], spot[1], 0.0, Rotation3d.ZERO);
+                Result result = process(multiTagFrame(pose, NOW - 0.05), STILL_FACING_TAG);
+                assertEquals(
+                        past > margin,
+                        result.rejected().stream()
+                                .anyMatch(rejection -> rejection.reason() == RejectReason.OUTSIDE_FIELD),
+                        spot[0] + ", " + spot[1]);
+            }
+        }
+    }
+
     @Test
     void tagsOutsideTheAllowedSetAreRejected() {
         Result result =
@@ -412,5 +440,170 @@ class VisionProcessorTest {
                                 VisionParams.defaults(),
                                 false);
         assertTrue(result.accepted().isEmpty() && result.rejected().isEmpty());
+    }
+
+    /** Values that are neither above nor below any limit, or beyond every one. */
+    private static final double[] NOT_FINITE = {
+        Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY
+    };
+
+    private static VisionIOInputs megatag2(double timestamp, Pose3d pose, double averageDistance) {
+        VisionIOInputs inputs = new VisionIOInputs();
+        inputs.robotPoses =
+                new RobotPoseObservation[] {
+                    new RobotPoseObservation(
+                            timestamp, pose, 1, averageDistance, RobotPoseType.MEGATAG_2, 0)
+                };
+        inputs.robotPoseTagIds = new int[] {1};
+        return inputs;
+    }
+
+    @Test
+    void aTimestampThatIsNotARealNumberIsRejected() {
+        for (double bad : NOT_FINITE) {
+            assertRejected(process(multiTagFrame(ROBOT, bad), STILL_FACING_TAG), RejectReason.NOT_FINITE);
+            assertRejected(
+                    process(megatag2(bad, ROBOT, 2.0), STILL_FACING_TAG), RejectReason.NOT_FINITE);
+            VisionIOInputs single = singleTagFrame(cameraToTag(ROBOT), cameraToTag(ROBOT), 0.1);
+            single.frames =
+                    new FrameObservation[] {new FrameObservation(bad, false, Transform3d.ZERO, 0.0)};
+            assertRejected(process(single, STILL_FACING_TAG), RejectReason.NOT_FINITE);
+        }
+    }
+
+    @Test
+    void aPoseWithANumberThatIsNotRealIsRejected() {
+        for (double bad : NOT_FINITE) {
+            List<Pose3d> poses =
+                    List.of(
+                            new Pose3d(bad, 4.0, 0.0, Rotation3d.ZERO),
+                            new Pose3d(5.7, bad, 0.0, Rotation3d.ZERO),
+                            new Pose3d(5.7, 4.0, bad, Rotation3d.ZERO),
+                            new Pose3d(5.7, 4.0, 0.0, new Rotation3d(bad, 0.0, 0.0)),
+                            new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, bad, 0.0)),
+                            new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, bad)));
+            for (Pose3d pose : poses) {
+                assertRejected(
+                        process(megatag2(NOW - 0.05, pose, 2.0), STILL_FACING_TAG),
+                        RejectReason.NOT_FINITE);
+                VisionIOInputs multi = multiTagFrame(ROBOT, NOW - 0.05);
+                multi.frames =
+                        new FrameObservation[] {
+                            new FrameObservation(
+                                    NOW - 0.05,
+                                    true,
+                                    new Transform3d(pose.getTranslation(), pose.getRotation()),
+                                    0.3)
+                        };
+                assertRejected(process(multi, STILL_FACING_TAG), RejectReason.NOT_FINITE);
+            }
+        }
+    }
+
+    @Test
+    void aTagDistanceThatIsNotARealNumberIsRejected() {
+        for (double bad : NOT_FINITE) {
+            assertRejected(
+                    process(megatag2(NOW - 0.05, ROBOT, bad), STILL_FACING_TAG),
+                    RejectReason.NOT_FINITE);
+
+            Transform3d badTag = new Transform3d(new Translation3d(bad, 0.0, 0.0), Rotation3d.ZERO);
+            assertRejected(
+                    process(singleTagFrame(badTag, badTag, 0.1), STILL_FACING_TAG),
+                    RejectReason.NOT_FINITE);
+
+            VisionIOInputs multi = multiTagFrame(ROBOT, NOW - 0.05);
+            multi.tags = new TagObservation[] {new TagObservation(0, 1, badTag, badTag, 0.1, true)};
+            assertRejected(process(multi, STILL_FACING_TAG), RejectReason.NOT_FINITE);
+        }
+    }
+
+    @Test
+    void anAlternateSolveThatIsNotARealNumberIsRejected() {
+        // The best solve is good but faces the wrong way, so the gyro picks the alternate.
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Transform3d good = cameraToTag(ROBOT);
+        assertEquals(
+                1,
+                process(singleTagFrame(cameraToTag(turned), good, 0.4), STILL_FACING_TAG).accepted().size(),
+                "with real numbers the alternate is used");
+        for (double bad : NOT_FINITE) {
+            for (Translation3d translation :
+                    List.of(
+                            new Translation3d(bad, good.getY(), good.getZ()),
+                            new Translation3d(good.getX(), bad, good.getZ()),
+                            new Translation3d(good.getX(), good.getY(), bad))) {
+                Transform3d alternate = new Transform3d(translation, good.getRotation());
+                assertRejected(
+                        process(singleTagFrame(cameraToTag(turned), alternate, 0.4), STILL_FACING_TAG),
+                        RejectReason.NOT_FINITE);
+            }
+        }
+    }
+
+    /** Every number is real, but the distance squared is beyond the largest one a double can hold. */
+    @Test
+    void anAlternateSolveWhoseDistanceOverflowsIsRejected() {
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Transform3d alternate =
+                new Transform3d(new Translation3d(1e200, 0.0, 0.0), cameraToTag(ROBOT).getRotation());
+        assertTrue(Double.isInfinite(alternate.getTranslation().getNorm()));
+
+        Result result =
+                process(singleTagFrame(cameraToTag(turned), alternate, 0.4), STILL_FACING_TAG);
+
+        assertRejected(result, RejectReason.NOT_FINITE);
+        Pose3d chosen = result.rejected().get(0).pose();
+        assertTrue(
+                Double.isFinite(chosen.getX())
+                        && Double.isFinite(chosen.getY())
+                        && Double.isFinite(chosen.getZ()),
+                "only the distance is bad, not the position");
+    }
+
+    @Test
+    void aSingleTagRotationThatIsNotARealNumberIsRejected() {
+        Transform3d good = cameraToTag(ROBOT);
+        for (double bad : NOT_FINITE) {
+            for (Rotation3d rotation :
+                    List.of(
+                            new Rotation3d(bad, 0.0, 0.0),
+                            new Rotation3d(0.0, bad, 0.0),
+                            new Rotation3d(0.0, 0.0, bad))) {
+                Transform3d turned = new Transform3d(good.getTranslation(), rotation);
+                assertTrue(turned.getTranslation().getNorm() < CAMERA.maxSingleTagDistanceMeters());
+                assertRejected(
+                        process(singleTagFrame(turned, turned, 0.1), STILL_FACING_TAG),
+                        RejectReason.NOT_FINITE);
+            }
+        }
+    }
+
+    /** The other solve may look fine, but a camera that sends half a reading is not believed. */
+    @Test
+    void aBestSolveThatIsNotARealNumberIsRejectedEvenWithAGoodAlternate() {
+        Transform3d good = cameraToTag(ROBOT);
+        Pose3d turned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        for (double bad : NOT_FINITE) {
+            Transform3d best =
+                    new Transform3d(
+                            new Translation3d(bad, 0.0, 0.0), cameraToTag(turned).getRotation());
+            assertRejected(
+                    process(singleTagFrame(best, good, 0.1), STILL_FACING_TAG), RejectReason.NOT_FINITE);
+        }
+    }
+
+    @Test
+    void theRangeLimitAlsoAppliesToTheAlternateSolve() {
+        // The best solve is in range but faces the wrong way; the alternate matches the gyro from
+        // beyond the camera's range.
+        Pose3d nearTurned = new Pose3d(5.7, 4.0, 0.0, new Rotation3d(0.0, 0.0, Math.toRadians(30.0)));
+        Pose3d far = new Pose3d(2.0, 4.0, 0.0, Rotation3d.ZERO);
+        double limit = CAMERA.maxSingleTagDistanceMeters();
+        assertTrue(cameraToTag(nearTurned).getTranslation().getNorm() < limit);
+        assertTrue(cameraToTag(far).getTranslation().getNorm() > limit);
+        assertRejected(
+                process(singleTagFrame(cameraToTag(nearTurned), cameraToTag(far), 0.4), STILL_FACING_TAG),
+                RejectReason.TOO_FAR);
     }
 }

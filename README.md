@@ -25,7 +25,8 @@ object, and all decisions are made from those logged inputs, so a log replays ex
 
 ## Vision rules in short
 
-- The gyro owns heading: vision never changes it (heading std dev is infinite).
+- The gyro owns heading: vision never changes it (heading std dev is infinite). The one exception, off
+  unless the robot asks for it, is `Vision.correctHeadingAfterRestart()`: once, after a restart mid-match.
 - Multi-tag poses are trusted by `k * d^2 / n`; single-tag poses pick whichever of the two
   possible solutions matches the gyro, and are rejected if neither does.
 - Every rejected pose is logged with its reason (`Vision/Camera<i>/RejectReasons`), so a camera
@@ -61,7 +62,7 @@ apply from: 'lib/mrtlib-portable.gradle'
 ```
 
 This adds the Java 17 sources in `src/portable/java`. They include `LowBatteryMonitor`,
-`CollisionDetector`, `ImuMountCheck`, `RateHistory`, `SystemLoadRules`,
+`ImuMountCheck`, `RateHistory`, `SystemLoadRules`,
 `MatchSummaryWriter`, and `VisionParams`. The robot uses its own WPILib and vendordeps.
 Use this script on its own for WPILib 2026. The full 2027 integration already includes
 these sources. Lib's standalone build also compiles them with `--release 17` and an
@@ -79,8 +80,10 @@ wrong-robot serial check, command logging, `LoggedTracer` and a low-battery aler
 `docs/design/robot-base.md`.
 
 `mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to
-deploy while `tuningMode` is true (`-PallowTuningMode` overrides) or while `lib/` has uncommitted
-changes (`-PallowDirtyLib` overrides), then commits the robot repo's changes before deploying.
+deploy while `tuningMode` is true (`-PallowTuningMode` overrides), while `lib/` has uncommitted
+changes (`-PallowDirtyLib` overrides) or while the commit in `lib/` was not pushed
+(`-PallowUnpushedLib` overrides, for a pit with no network: push it later), then commits the robot
+repo's changes before deploying. Each flag overrides only its own check.
 
 ## Student cheat sheet
 
@@ -119,11 +122,22 @@ git commit -m "Update MRT3216-Lib"
 
 1. `cd lib` and make a branch: `git checkout -b my-change`
 2. Edit and test with the robot as usual (build, sim, deploy all pick up the change).
-3. Commit and push **inside `lib/`**, then open a PR on MRT3216-Lib.
-4. Back in the robot repo, `git add lib` and commit, so the robot points at your lib commit.
+3. Commit and push **inside `lib/`**, then open a PR on MRT3216-Lib and wait until it is merged.
+4. Then point the robot at the merged code, on a branch of the robot repo:
 
-Always push the lib commit before the robot commit. If you don't, CI for the robot fails at
-checkout, because GitHub can't find the lib commit the robot points to.
+   ```bash
+   cd lib
+   git switch main
+   git pull
+   cd ..
+   git add lib
+   git commit -m "Update MRT3216-Lib"
+   ```
+
+Do not commit `lib` in the robot repo before the lib PR is merged: the robot would point at a commit
+that may never reach the lib's `main`, and the robot's CI fails at checkout if it was not pushed. The
+[guides](https://guides.missoularobotics.org/team/git-and-lib/#changing-lib-code-from-inside-a-robot-repo)
+explain each step.
 
 `./gradlew libStatus` (from the robot repo) shows the lib commit in use and any uncommitted lib
 changes.
@@ -131,6 +145,21 @@ changes.
 **Bump a vendor library:** change it here first (in `vendordeps/`), get the lib PR merged, then
 copy the same JSON file into each robot's `vendordeps/` and update the lib pin. The robot build
 refuses to run with mismatched versions.
+
+## Where the logs are
+
+The log and the match summary go to `/U/logs` on the USB stick. If no stick is ready when the robot code
+starts, they are also saved on the robot, in `/home/systemcore/logs`. A stick that is ready within 15 seconds
+still gets everything; after that, only the robot has them. The "No USB stick" alert says so.
+
+To copy them off the robot, connect to it and run this on a laptop (user and password are both `systemcore`):
+
+```bash
+scp -r systemcore@robot.local:/home/systemcore/logs .
+```
+
+Copy them soon. When less than 1 GB is free, the next start without a stick deletes the oldest `.wpilog` files
+in that folder, and logging there stops when less than 500 MB is free. Nothing on a stick is ever deleted.
 
 ## Building the lib on its own
 

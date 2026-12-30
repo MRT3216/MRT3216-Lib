@@ -33,6 +33,9 @@ import org.wpilib.math.trajectory.TrapezoidProfile;
  * acceleration. A target that jumps sideways or behind the robot still turns or slows the command
  * at once, because it only ever points at the target.
  *
+ * <p>A command that starts (or re-seeds) too close and too fast to stop at {@code
+ * driveMaxAcceleration} brakes harder than that at first, down to a speed it can stop from.
+ *
  * <p>The linear command is clamped to {@code driveMaxVelocity} and omega to {@code
  * thetaMaxVelocity}, whatever the P terms ask for. {@link #atGoal()} also needs the measured speed
  * and turn rate under {@code finishSpeedToleranceMps} and {@code finishOmegaToleranceRadPerSec},
@@ -250,7 +253,7 @@ public class DriveToPose extends Command {
                 distance > 1e-6
                         ? -(fieldVelocity.vx * toTarget.getX() + fieldVelocity.vy * toTarget.getY()) / distance
                         : 0.0;
-        driveController.reset(distance, Math.min(0.0, distanceRate));
+        driveController.reset(distance, stoppableRate(distance, distanceRate));
         thetaController.reset(current.getRotation().getRadians(), fieldVelocity.omega);
         lastSetpointTranslation = current.getTranslation();
         lastSetpointVelocity = new Translation2d(fieldVelocity.vx, fieldVelocity.vy);
@@ -281,8 +284,8 @@ public class DriveToPose extends Command {
                                             + lastSetpointVelocity.getY() * toTarget.getY())
                                     / distance
                             : 0.0;
-            driveController.reset(
-                    lastSetpointTranslation.getDistance(target.getTranslation()), Math.min(0.0, seedRate));
+            double seedDistance = lastSetpointTranslation.getDistance(target.getTranslation());
+            driveController.reset(seedDistance, stoppableRate(seedDistance, seedRate));
         }
 
         // The distance profile runs toward a goal of 0, so its setpoint velocity is negative while
@@ -346,6 +349,18 @@ public class DriveToPose extends Command {
         Logger.recordOutput("DriveToPose/HeadingErrorRad", headingError);
         Logger.recordOutput("DriveToPose/HeadingSetpointRad", thetaController.getSetpoint().position);
         Logger.recordOutput("DriveToPose/AtGoal", atGoal(current, target));
+    }
+
+    /**
+     * The profile velocity to start with (negative, closing in): the current one, but no faster than
+     * the profile can stop from in {@code distance}. Started any faster, the profile itself runs past
+     * the target and comes back, and takes the robot with it. Moving away counts as standing still.
+     */
+    private double stoppableRate(double distance, double rate) {
+        double fastest =
+                Math.min(
+                        config.driveMaxVelocity(), Math.sqrt(2.0 * config.driveMaxAcceleration() * distance));
+        return Math.clamp(rate, -fastest, 0.0);
     }
 
     /**

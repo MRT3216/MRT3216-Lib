@@ -102,4 +102,16 @@ class MrtRobotLowBatteryTest {
         assertTrue(replayed.autonomous);
         assertEquals("test_QUAL1_0", replayed.matchKey);
     }
+
+    @Test
+    void anEStopIsReplayed() {
+        SummaryInputs recorded = new SummaryInputs();
+        recorded.eStopped = true;
+        LogTable table = new LogTable(0);
+        recorded.toLog(table);
+        SummaryInputs replayed = new SummaryInputs();
+        replayed.fromLog(table);
+        assertTrue(replayed.eStopped);
+        assertFalse(replayed.dsAttached);
+    }
 }

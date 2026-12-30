@@ -58,4 +58,24 @@ class LowBatteryMonitorTest {
         assertTrue(m.update(false, 0.0, 3.0));
         assertTrue(m.isOn());
     }
+
+    @Test
+    void theThresholdAndTheHoldTimeThemselvesCount() {
+        assertTrue(monitor().update(false, 11.8, 1.5));
+        assertFalse(monitor().update(false, 11.81, 1.5));
+        assertFalse(monitor().update(false, 11.8, 1.49));
+    }
+
+    @Test
+    void itClearsOnlyAboveTheThresholdPlusTheMargin() {
+        LowBatteryMonitor m = new LowBatteryMonitor(12.0, 1.5, 0.5);
+        assertTrue(m.update(false, 11.0, 2.0));
+        assertTrue(m.update(false, 12.5, 3.0));
+        assertFalse(m.update(false, 12.51, 4.0));
+    }
+
+    @Test
+    void noReadingNeverTurnsItOn() {
+        assertFalse(monitor().update(false, 0.0, 10.0));
+    }
 }

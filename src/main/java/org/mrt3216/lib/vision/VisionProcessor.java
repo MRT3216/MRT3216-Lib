@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.mrt3216.lib.util.FieldFrame;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseObservation;
 import org.mrt3216.lib.vision.VisionIO.RobotPoseType;
@@ -30,7 +31,9 @@ import org.wpilib.math.util.MathUtil;
  *
  * <ul>
  *   <li>Multi-tag: robot pose = fieldToCamera * robotToCamera^-1, position std dev {@code
- *       kMultiTag * d^2 / n} over the tags the solve used.
+ *       kMultiTag * d^2 / n} over the tags the solve used. While the robot's heading is trusted, reject it if its
+ *       heading is more than {@link #MAX_MULTI_TAG_HEADING_ERROR_RAD} from the robot's at the
+ *       frame's time.
  *   <li>Single tag: build the robot pose from both the best and the alternate tag solve and keep
  *       the one whose yaw matches the gyro heading at the frame's time. Reject it if that is still
  *       more than {@code maxHeadingErrorRad} off, or the tag is beyond the camera's range.
@@ -38,8 +41,10 @@ import org.wpilib.math.util.MathUtil;
  *       only.
  *   <li>Position std dev never goes below {@code minStdDevMeters}.
  *   <li>Heading std dev is always infinite. The gyro owns heading.
- *   <li>Always reject: no tags, a tag outside the allowed set, off the field, off the floor,
- *       tilted, stale or future timestamps, and turning too fast.
+ *   <li>Always reject: a time, pose or tag distance that is not a real number (one NaN in the pose
+ *       estimator stays there until the next pose reset), a single tag without a solve, a std dev that
+ *       is not above zero, no tags, a tag outside the allowed set,
+ *       off the field, off the floor, tilted, stale or future timestamps, and turning too fast.
  *   <li>Single tag also rejects a frame if the robot turned faster than {@code
  *       maxYawRateRadPerSec} at any time in the {@link #SINGLE_TAG_YAW_WINDOW_SECS} before it was
  *       captured (254's check): the gyro-picked solve relies on the heading history, which is least
@@ -51,6 +56,8 @@ public final class VisionProcessor {
     /** Why an observation was rejected. Logged as text next to each rejected pose. */
     public enum RejectReason {
         NO_TAGS,
+        /** The timestamp, pose or tag distance is NaN or infinite. */
+        NOT_FINITE,
         UNKNOWN_TAG,
         TAG_NOT_ALLOWED,
         TOO_OLD,
@@ -66,7 +73,14 @@ public final class VisionProcessor {
         /** Multi-tag: mean tag distance above {@code maxMultiTagDistanceMeters}. */
         MULTITAG_TOO_FAR,
         /** Multi-tag: reprojection error above {@code maxMultiTagReprojectionError}. */
-        MULTITAG_REPROJECTION
+        MULTITAG_REPROJECTION,
+        /** Single tag: the camera has no solve for it (PhotonVision's ambiguity of -1), or no number. */
+        NO_SOLVE,
+        /**
+         * The std dev is not a number above zero: a trust value in {@link VisionParams} or the camera's
+         * own factor is wrong.
+         */
+        BAD_STD_DEV
     }
 
     /** Which rule produced a measurement. */
@@ -133,6 +147,11 @@ public final class VisionProcessor {
         public Rejection(int cameraIndex, double timestamp, Pose3d pose, RejectReason reason) {
             this(cameraIndex, timestamp, pose, reason, Double.NaN);
         }
+
+        /** Whether this was a multi-tag solve: only those have a reprojection error. */
+        boolean multiTag() {
+            return !Double.isNaN(reprojectionError);
+        }
     }
 
     /** Everything one camera produced in one loop. */
@@ -140,6 +159,13 @@ public final class VisionProcessor {
 
     /** How far before a single-tag frame a fast turn still rejects it, seconds. */
     public static final double SINGLE_TAG_YAW_WINDOW_SECS = 0.3;
+
+    /**
+     * Largest difference between a multi-tag solve's heading and the robot's, radians (30 degrees).
+     * Beyond it the solve is on the wrong side of the tags. Wide, because a heading that is a few
+     * degrees off after a reset by eye must not cost the robot its position.
+     */
+    public static final double MAX_MULTI_TAG_HEADING_ERROR_RAD = Math.toRadians(30.0);
 
     /** Future timestamps within this much of now are clock jitter, not errors. */
     private static final double FUTURE_TOLERANCE_SECS = 0.02;
@@ -156,6 +182,18 @@ public final class VisionProcessor {
         this.allowedTags = Set.copyOf(allowedTags);
     }
 
+    /** As the full version below, with the robot's heading trusted. */
+    public Result process(
+            int cameraIndex,
+            CameraConfig camera,
+            VisionIOInputs inputs,
+            RobotHistory robot,
+            double now,
+            VisionParams params,
+            boolean precisionMode) {
+        return process(cameraIndex, camera, inputs, robot, now, params, precisionMode, true);
+    }
+
     /**
      * Processes one camera's inputs from one loop.
      *
@@ -166,6 +204,8 @@ public final class VisionProcessor {
      * @param now current time, seconds, same time base as the observations
      * @param params trust values and limits
      * @param precisionMode whether a command asked for precision mode
+     * @param headingTrusted whether multi-tag solves have recently agreed with the robot's heading.
+     *     Until they have, a solve that disagrees may be the one that is right, so it is not rejected
      */
     public Result process(
             int cameraIndex,
@@ -174,7 +214,8 @@ public final class VisionProcessor {
             RobotHistory robot,
             double now,
             VisionParams params,
-            boolean precisionMode) {
+            boolean precisionMode,
+            boolean headingTrusted) {
         List<Measurement> accepted = new ArrayList<>();
         List<Rejection> rejected = new ArrayList<>();
         if (!camera.usedForPose()) {
@@ -193,7 +234,17 @@ public final class VisionProcessor {
             }
             if (frame.hasMultitag()) {
                 processMultiTag(
-                        cameraIndex, camera, frame, frameTags, now, yawRate, params, accepted, rejected);
+                        cameraIndex,
+                        camera,
+                        frame,
+                        frameTags,
+                        robot,
+                        now,
+                        yawRate,
+                        params,
+                        headingTrusted,
+                        accepted,
+                        rejected);
             } else {
                 processSingleTag(
                         cameraIndex,
@@ -215,6 +266,21 @@ public final class VisionProcessor {
             processRobotPose(
                     cameraIndex, camera, observation, inputs, now, yawRate, params, accepted, rejected);
         }
+        // The trust values are live on the dashboard while tuning, and one NaN would make the pose NaN until
+        // it is reset. An infinite one would count as used without any weight.
+        for (Measurement bad :
+                accepted.stream()
+                        .filter(m -> !(Double.isFinite(m.stdDevXY()) && m.stdDevXY() > 0.0))
+                        .toList()) {
+            accepted.remove(bad);
+            rejected.add(
+                    new Rejection(
+                            cameraIndex,
+                            bad.timestamp(),
+                            bad.pose(),
+                            RejectReason.BAD_STD_DEV,
+                            bad.reprojectionError()));
+        }
         return new Result(accepted, rejected);
     }
 
@@ -223,9 +289,11 @@ public final class VisionProcessor {
             CameraConfig camera,
             FrameObservation frame,
             List<TagObservation> frameTags,
+            RobotHistory robot,
             double now,
             double yawRate,
             VisionParams params,
+            boolean headingTrusted,
             List<Measurement> accepted,
             List<Rejection> rejected) {
         Pose3d pose = toPose(frame.fieldToCamera().plus(camera.robotToCamera().inverse()));
@@ -255,6 +323,9 @@ public final class VisionProcessor {
                         .mapToDouble(tag -> tag.bestCameraToTarget().getTranslation().getNorm())
                         .average()
                         .orElse(0.0);
+        if (reason == null && !Double.isFinite(averageDistance)) {
+            reason = RejectReason.NOT_FINITE;
+        }
         double reprojectionError = frame.multitagReprojectionError();
         // The two multi-tag limits are off by default (0 or less): choose them from real logs.
         if (reason == null
@@ -266,6 +337,14 @@ public final class VisionProcessor {
                 && params.maxMultiTagReprojectionError() > 0.0
                 && reprojectionError > params.maxMultiTagReprojectionError()) {
             reason = RejectReason.MULTITAG_REPROJECTION;
+        }
+        // Last, so HEADING_MISMATCH means the solve was good in every other way.
+        if (reason == null
+                && headingTrusted
+                && robot.headingAt(frame.timestamp())
+                        .filter(heading -> yawError(pose, heading) > MAX_MULTI_TAG_HEADING_ERROR_RAD)
+                        .isPresent()) {
+            reason = RejectReason.HEADING_MISMATCH;
         }
         if (reason != null) {
             rejected.add(new Rejection(cameraIndex, frame.timestamp(), pose, reason, reprojectionError));
@@ -308,6 +387,11 @@ public final class VisionProcessor {
         RejectReason tagReason = null;
         for (TagObservation candidate : frameTags) {
             RejectReason reason = checkTag(candidate.id());
+            // PhotonVision sends -1 with 3D mode off, and a zero transform.
+            if (reason == null
+                    && !(Double.isFinite(candidate.ambiguity()) && candidate.ambiguity() >= 0.0)) {
+                reason = RejectReason.NO_SOLVE;
+            }
             if (reason != null) {
                 tagReason = reason;
             } else if (tag == null || candidate.ambiguity() < tag.ambiguity()) {
@@ -328,6 +412,9 @@ public final class VisionProcessor {
                 && robot.maxAbsYawRateBetween(timestamp - SINGLE_TAG_YAW_WINDOW_SECS, timestamp)
                         > params.maxYawRateRadPerSec()) {
             reason = RejectReason.YAW_RATE;
+        }
+        if (reason == null && !Double.isFinite(distance)) {
+            reason = RejectReason.NOT_FINITE;
         }
         if (reason == null && distance > camera.maxSingleTagDistanceMeters()) {
             reason = RejectReason.TOO_FAR;
@@ -357,6 +444,16 @@ public final class VisionProcessor {
             }
         } else if (tag.ambiguity() > params.maxAmbiguityWithoutHeading()) {
             rejected.add(new Rejection(cameraIndex, timestamp, best, RejectReason.AMBIGUOUS));
+            return;
+        }
+
+        // Again for the chosen solve: the alternate can be much farther away than the best one.
+        if (!Double.isFinite(distance)) {
+            rejected.add(new Rejection(cameraIndex, timestamp, chosen, RejectReason.NOT_FINITE));
+            return;
+        }
+        if (distance > camera.maxSingleTagDistanceMeters()) {
+            rejected.add(new Rejection(cameraIndex, timestamp, chosen, RejectReason.TOO_FAR));
             return;
         }
 
@@ -408,6 +505,9 @@ public final class VisionProcessor {
         if (reason == null) {
             reason = checkPose(pose, params);
         }
+        if (reason == null && !Double.isFinite(observation.averageTagDistance())) {
+            reason = RejectReason.NOT_FINITE;
+        }
         if (reason != null) {
             rejected.add(new Rejection(cameraIndex, timestamp, observation.tagCount() > 0 ? pose : null, reason));
             return;
@@ -427,18 +527,23 @@ public final class VisionProcessor {
 
     /**
      * Position std dev {@code k * d^2 / n}, scaled by the camera's factor, never below the floor in
-     * {@code params}.
+     * {@code params}. NaN when {@code k} or that factor is not above zero: someone who sets 0 to switch a
+     * source or a camera off must not get the floor, which is the most trust there is.
      */
     static double stdDevXY(
             double k, double distanceMeters, int tagCount, CameraConfig camera, VisionParams params) {
         double raw =
                 k * distanceMeters * distanceMeters / Math.max(1, tagCount) * camera.stdDevFactor();
-        return Math.max(params.minStdDevMeters(), raw);
+        return k > 0.0 && camera.stdDevFactor() > 0.0 ? Math.max(params.minStdDevMeters(), raw) : Double.NaN;
     }
 
     /** Timing and motion checks that apply to a whole frame. */
     private static RejectReason checkFrame(
             double timestamp, double now, double yawRate, VisionParams params) {
+        // First: a NaN is neither above nor below any limit, so it would pass every check below.
+        if (!Double.isFinite(timestamp)) {
+            return RejectReason.NOT_FINITE;
+        }
         if (timestamp > now + FUTURE_TOLERANCE_SECS) {
             return RejectReason.FUTURE_TIMESTAMP;
         }
@@ -463,11 +568,15 @@ public final class VisionProcessor {
 
     /** Checks that a robot pose is physically possible. */
     private RejectReason checkPose(Pose3d pose, VisionParams params) {
-        double margin = params.fieldMarginMeters();
-        if (pose.getX() < -margin
-                || pose.getX() > field.getFieldLength() + margin
-                || pose.getY() < -margin
-                || pose.getY() > field.getFieldWidth() + margin) {
+        if (!isFinite(pose)) {
+            return RejectReason.NOT_FINITE;
+        }
+        if (!FieldFrame.CURRENT.contains(
+                pose.getX(),
+                pose.getY(),
+                field.getFieldLength(),
+                field.getFieldWidth(),
+                params.fieldMarginMeters())) {
             return RejectReason.OUTSIDE_FIELD;
         }
         if (Math.abs(pose.getZ()) > params.maxZMeters()) {
@@ -478,6 +587,14 @@ public final class VisionProcessor {
             return RejectReason.ROLL_PITCH;
         }
         return null;
+    }
+
+    private static boolean isFinite(Pose3d pose) {
+        return Double.isFinite(pose.getX())
+                && Double.isFinite(pose.getY())
+                && Double.isFinite(pose.getZ())
+                // One bad number anywhere in a rotation makes the whole quaternion bad.
+                && Double.isFinite(pose.getRotation().getQuaternion().norm());
     }
 
     /** Robot pose from a tag's field pose, the camera-to-tag solve and the camera mount. */

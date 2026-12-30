@@ -57,14 +57,11 @@ public final class DriveCommands {
 
     private DriveCommands() {}
 
-    /** Converts field-relative (blue-origin) velocities to robot-relative and drives. */
-    private static void driveFieldRelative(SwerveDrive drive, ChassisVelocities fieldVelocities) {
-        // Driver stands at their own alliance wall, so "forward" flips on red.
-        Rotation2d heading =
-                AllianceFlipUtil.shouldFlip()
-                        ? drive.getRotation().plus(Rotation2d.PI)
-                        : drive.getRotation();
-        drive.runVelocity(fieldVelocities.toRobotRelative(heading));
+    /** Converts velocities as the driver sees the field (+x = away from them) and drives. */
+    private static void driveFieldRelative(SwerveDrive drive, ChassisVelocities driverVelocities) {
+        // Drivers stand at their own alliance wall, so "forward" depends on the alliance.
+        Rotation2d heading = drive.getRotation().minus(AllianceFlipUtil.awayFromDrivers());
+        drive.runVelocity(driverVelocities.toRobotRelative(heading));
     }
 
     /**
@@ -101,7 +98,7 @@ public final class DriveCommands {
      * Field-relative drive where a profiled PID holds the heading. Use for snapping to an angle,
      * facing a target, or absolute-heading control.
      *
-     * @param rotationSupplier desired field-relative heading (blue origin)
+     * @param rotationSupplier desired field heading (see {@link org.mrt3216.lib.util.FieldFrame})
      */
     public static Command joystickDriveAtAngle(
             SwerveDrive drive,

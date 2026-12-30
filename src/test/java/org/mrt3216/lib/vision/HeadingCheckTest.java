@@ -63,6 +63,41 @@ class HeadingCheckTest {
         assertFalse(check.isMismatched(LIMIT));
     }
 
+    /** With the average of the middle two, these came out as 0 and raised nothing (#187). */
+    @Test
+    void halfATurnOffIsAMismatchWhicheverWayItFlips() {
+        for (int count = 5; count <= 12; count++) {
+            HeadingCheck check = HeadingCheck.defaults();
+            for (int i = 0; i < count; i++) {
+                check.addSample(i * 0.05, Math.toRadians(i % 2 == 0 ? 179.0 : -179.0), 0.0);
+            }
+            assertTrue(check.isMismatched(LIMIT), count + " solves");
+            assertEquals(Math.toRadians(179.0), Math.abs(check.medianErrorRad()), 1e-9, "the alert's text");
+            assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(LIMIT), count + " solves");
+        }
+    }
+
+    /** Sorted from -180 to 180, the one odd solve would be the middle one. */
+    @Test
+    void oneOddSolveDoesNotHideHalfATurn() {
+        HeadingCheck check = HeadingCheck.defaults();
+        for (double degrees : new double[] {179.0, -179.0, 1.0, 179.0, -179.0}) {
+            check.addSample(0.1, Math.toRadians(degrees), 0.0);
+        }
+        assertTrue(check.isMismatched(LIMIT));
+        assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(LIMIT));
+    }
+
+    /** An alert too many costs a look; a heading trusted by half of the solves can cost the position. */
+    @Test
+    void whenHalfOfTheSolvesDisagreeItIsAMismatch() {
+        HeadingCheck check = HeadingCheck.defaults();
+        addSamples(check, 0.0, 1.0, 0.0, 3);
+        addSamples(check, 0.0, 6.0, 0.0, 3); // the average of 1 and 6 would be within the limit
+        assertTrue(check.isMismatched(LIMIT));
+        assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(LIMIT));
+    }
+
     @Test
     void oldSamplesAgeOut() {
         HeadingCheck check = HeadingCheck.defaults();
@@ -79,5 +114,22 @@ class HeadingCheckTest {
         check.addSample(0.5, 0.0, 0.0); // older sample from a slower camera, added later
         check.update(2.2);
         assertEquals(1, check.sampleCount());
+    }
+
+    @Test
+    void theNewestAgreementIsTheNewestSolveThatAgrees() {
+        double limit = Math.toRadians(5.0);
+        HeadingCheck check = new HeadingCheck(1.0, 5);
+        for (double t : new double[] {10.0, 10.3, 10.2, 10.1}) { // cameras report out of order
+            check.addSample(t, Math.toRadians(-4.0), 0.0);
+        }
+        assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(limit), "too few");
+        check.addSample(10.4, Math.toRadians(-90.0), 0.0);
+        check.addSample(10.5, Math.toRadians(90.0), 0.0);
+        assertEquals(10.3, check.newestAgreementSecs(limit), "two newer ones disagree");
+        for (int i = 0; i < 5; i++) {
+            check.addSample(10.6, Math.toRadians(-90.0), 0.0);
+        }
+        assertEquals(Double.NEGATIVE_INFINITY, check.newestAgreementSecs(limit), "most disagree");
     }
 }
