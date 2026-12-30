@@ -141,6 +141,12 @@ public class SwerveDrive extends SubsystemBase
     /** The last loop in which enough wheels said how the robot moved. */
     private double lastTrackedSecs = Double.NEGATIVE_INFINITY;
 
+    /**
+     * Whether readings were missing since then. A loop that only came late has the readings from before
+     * it still queued, so the distance is not missing.
+     */
+    private boolean missedSinceTracked = false;
+
     /** A camera confirms the position when it agrees with the estimate this well, meters. */
     private static final double CONFIRM_DISTANCE_METERS = 0.2;
 
@@ -155,6 +161,15 @@ public class SwerveDrive extends SubsystemBase
 
     /** The first loop with wheel readings again after they were silent too long. */
     private double trackedAgainSecs = Double.NaN;
+
+    /** {@link GyroHeading#adoptedCount} the last time the position was not lost. */
+    private int adoptedBeforeLoss = 0;
+
+    /** Whether the heading was set after the wheel readings came back. */
+    private boolean headingSetSinceLoss = false;
+
+    /** From when in this loss the heading is known, or NaN: the robot may have turned unseen. */
+    private double headingKnownSecs = Double.NaN;
     private final SwerveDrivePoseEstimator poseEstimator;
     private final VisionCorrections visionCorrections;
     /**
@@ -345,7 +360,14 @@ public class SwerveDrive extends SubsystemBase
                 }
             }
             odometryHeld |= odometryGuard.isHolding();
-            if (!odometryGuard.isHolding()) {
+            if (odometryGuard.isHolding()) {
+                missedSinceTracked = true;
+            } else {
+                // Before these readings end the silence: it may have run out since the last loop.
+                if (missedSinceTracked && Double.isFinite(lastTrackedSecs) && wheelsSilentTooLong()) {
+                    losePosition();
+                }
+                missedSinceTracked = false;
                 lastTrackedSecs = Timer.getTimestamp();
             }
 
@@ -359,6 +381,7 @@ public class SwerveDrive extends SubsystemBase
                 simTruePose.update(modulePositions);
             }
         }
+        missedSinceTracked |= sampleCount == 0;
         // AdvantageKit logs this time once per loop, so a replay ignores the same camera frames.
         visionCorrections.odometryUpdated(Timer.getTimestamp(), Arrays.copyOf(sampleTimestamps, sampleCount));
         if (simTruePose != null) {
@@ -559,8 +582,12 @@ public class SwerveDrive extends SubsystemBase
      * position then stands still while the robot may not, so nothing should drive by it.
      *
      * <p>It stays lost when the readings come back, because the distance driven meanwhile is missing.
-     * It ends when a camera frame taken after that agrees with the estimate, or with {@link #setPose}.
-     * A driver's {@link #setPose} that only turns the heading does not end it.
+     * It ends when a camera frame taken after that agrees with the estimate, or with {@link #setPose}
+     * once the wheels answer. A driver's {@link #setPose} that only turns the heading does not end it.
+     *
+     * <p>A frame that does not measure the heading (an infinite deviation, as {@link
+     * org.mrt3216.lib.vision.Vision} sends) counts only while the heading is known: the gyro kept it
+     * through the loss, or it was set after the wheels came back.
      */
     public boolean isPositionLost() {
         return positionUnconfirmed || wheelsSilentTooLong();
@@ -573,18 +600,36 @@ public class SwerveDrive extends SubsystemBase
     /** Remembers a loss, but not the wait for the first readings: nothing was driven before them. */
     private void updatePositionLost() {
         if (Double.isFinite(lastTrackedSecs) && wheelsSilentTooLong()) {
-            positionUnconfirmed = true;
-            trackedAgainSecs = Double.NaN;
+            losePosition();
         } else if (positionUnconfirmed && Double.isNaN(trackedAgainSecs)) {
             trackedAgainSecs = lastTrackedSecs;
+        }
+        if (!positionUnconfirmed) {
+            if (!missedSinceTracked) {
+                adoptedBeforeLoss = gyroHeading.adoptedCount();
+            }
+        } else if (!headingSetSinceLoss
+                && !(gyroHeading.isOwnHeading() && gyroHeading.adoptedCount() == adoptedBeforeLoss)) {
+            headingKnownSecs = Double.NaN;
+        } else if (Double.isNaN(headingKnownSecs)) {
+            headingKnownSecs = Timer.getTimestamp();
         }
         positionLostAlert.set(positionUnconfirmed);
         Logger.recordOutput("Drive/PositionLost", isPositionLost());
     }
 
+    private void losePosition() {
+        positionUnconfirmed = true;
+        trackedAgainSecs = Double.NaN;
+        headingSetSinceLoss = false;
+        headingKnownSecs = Double.NaN;
+    }
+
     /** Ends a loss when the estimate, corrected by this camera frame, is where the camera saw it. */
-    private void confirmPosition(Pose2d visionRobotPose, double timestampSeconds) {
+    private void confirmPosition(
+            Pose2d visionRobotPose, double timestampSeconds, boolean measuresHeading) {
         if (positionUnconfirmed
+                && (measuresHeading || timestampSeconds >= headingKnownSecs) // false for NaN
                 && timestampSeconds >= trackedAgainSecs // false for NaN: the wheels are still silent
                 && getPoseAt(timestampSeconds)
                         .filter(
@@ -704,7 +749,10 @@ public class SwerveDrive extends SubsystemBase
             headingSetByDriverCount++;
         }
         // A driver's heading button keeps the position, right or wrong, so it does not end a loss.
-        if (!headingSet.byDriver || !pose.getTranslation().equals(getPose().getTranslation())) {
+        // While the wheels are silent nothing does: the robot can move on before they are heard again.
+        if (!wheelsSilentTooLong()
+                && (!headingSet.byDriver
+                        || !pose.getTranslation().equals(getPose().getTranslation()))) {
             positionUnconfirmed = false;
         }
         resetEstimate(pose);
@@ -717,6 +765,7 @@ public class SwerveDrive extends SubsystemBase
         gyroHeading.headingReset();
         poseEstimator.resetPosition(gyroHeading.heading(), odometryGuard.positions(), pose);
         visionCorrections.reset(Timer.getTimestamp());
+        headingSetSinceLoss = !wheelsSilentTooLong();
     }
 
     @Override
@@ -784,7 +833,7 @@ public class SwerveDrive extends SubsystemBase
             Pose2d visionRobotPose, double timestampSeconds, Matrix<N3, N1> stdDevs) {
         // An ignored frame, such as one from before a heading reset, did not correct the estimate.
         if (visionCorrections.add(visionRobotPose, timestampSeconds, stdDevs)) {
-            confirmPosition(visionRobotPose, timestampSeconds);
+            confirmPosition(visionRobotPose, timestampSeconds, Double.isFinite(stdDevs.get(2, 0)));
         }
     }
 

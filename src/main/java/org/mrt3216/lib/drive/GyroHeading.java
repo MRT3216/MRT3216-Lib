@@ -97,6 +97,9 @@ final class GyroHeading {
 
     private boolean rebooted = false;
 
+    /** How often a gyro that returned was lined up for good with a heading it did not measure itself. */
+    private int adoptedCount = 0;
+
     /**
      * Call once per loop, before its samples.
      *
@@ -159,6 +162,7 @@ final class GyroHeading {
             linedUpLoopsLeft = LATE_REPORT_LOOPS;
             if (keepHeading || !everRead || mayBeNewZero) {
                 stayLinedUp();
+                adoptedCount++;
             }
         }
         everRead = true;
@@ -192,6 +196,19 @@ final class GyroHeading {
     /** The heading at the last sample. */
     Rotation2d heading() {
         return heading;
+    }
+
+    /**
+     * Whether the last sample's heading is the gyro's own, not the wheels' or still lined up with them.
+     * With an unchanged {@link #adoptedCount} it then also holds every turn since that count was read,
+     * whether or not anybody heard from the gyro meanwhile.
+     */
+    boolean isOwnHeading() {
+        return useGyro && sampledThisLoop && !outage && linedUpLoopsLeft == 0;
+    }
+
+    int adoptedCount() {
+        return adoptedCount;
     }
 
     /** True from a reboot of the gyro until the robot's heading is reset. */

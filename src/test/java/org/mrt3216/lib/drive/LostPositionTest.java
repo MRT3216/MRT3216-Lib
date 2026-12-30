@@ -76,6 +76,23 @@ class LostPositionTest {
         }
     }
 
+    /** A gyro that knows how the robot is turned, whether or not anybody hears from it. */
+    private static final class FakeGyroIO implements GyroIO {
+        Rotation2d yaw = Rotation2d.ZERO;
+        boolean answers = true;
+        boolean rebooted = false;
+
+        @Override
+        public void updateInputs(GyroIOInputs inputs) {
+            inputs.connected = answers;
+            inputs.resetOccurred = rebooted;
+            rebooted = false;
+            inputs.odometryYawPositions = answers ? new Rotation2d[] {yaw} : new Rotation2d[0];
+            inputs.odometryYawTimestamps = answers ? new double[] {Timer.getTimestamp()} : new double[0];
+        }
+    }
+
+    private final FakeGyroIO gyro = new FakeGyroIO();
     private final FakeModuleIO[] modules = {
         new FakeModuleIO(), new FakeModuleIO(), new FakeModuleIO(), new FakeModuleIO()
     };
@@ -87,7 +104,7 @@ class LostPositionTest {
         SimHooks.pauseTiming();
         DriverStationSim.setEnabled(true);
         DriverStationSim.notifyNewData();
-        drive = new SwerveDrive(config(), new GyroIO() {}, modules[0], modules[1], modules[2], modules[3]);
+        drive = new SwerveDrive(config(), gyro, modules[0], modules[1], modules[2], modules[3]);
         loop();
         loop();
     }
@@ -95,6 +112,8 @@ class LostPositionTest {
     @AfterEach
     void putRight() {
         answerAll();
+        loop();
+        loop();
         drive.setPose(new Pose2d(1.0, 1.0, Rotation2d.ZERO));
         loop(); // alerts are shared by every drive in this JVM, so none may stay on
         loop();
@@ -320,6 +339,7 @@ class LostPositionTest {
         next.initialize();
         loopsUntilItEnds(next);
         assertTrue(next.atGoal());
+        assertEquals(6.0, trueX(), 0.25, "the robot itself is there");
     }
 
     @Test
@@ -397,6 +417,175 @@ class LostPositionTest {
         loop();
         loop();
         assertTrue(drive.isPositionLost(), "no loop saw the wheels answer before the position was set");
+    }
+
+    private void silence() {
+        for (FakeModuleIO module : modules) {
+            module.answers = false;
+        }
+    }
+
+    /** Heard again on the loop in which the time ran out: no loop ever saw the wheels silent too long. */
+    @Test
+    void aSilenceThatRunsOutBetweenTwoLoopsIsRemembered() {
+        for (boolean stalled : new boolean[] {false, true}) {
+            for (int missed = 9; missed <= 13; missed++) {
+                answerAll();
+                loop();
+                loop();
+                // Another place each time: the same one would only be a heading, which ends no loss.
+                drive.setPose(new Pose2d(missed, stalled ? 2.0 : 1.0, Rotation2d.ZERO));
+                loop();
+                for (FakeModuleIO module : modules) {
+                    module.answers = stalled;
+                    module.sampled = !stalled;
+                }
+                for (int i = 0; i < missed; i++) {
+                    loop();
+                }
+                answerAll();
+                loop();
+                loop(); // after wheels that did not answer, the first reading is only a baseline
+                double silent = (missed + (stalled ? 1 : 2)) * DT;
+                String what = (stalled ? "no samples" : "no answers") + " for " + silent + " s";
+                if (Math.abs(silent - 0.25) > 0.005) {
+                    assertEquals(silent > 0.25, drive.isPositionLost(), what);
+                }
+                for (int i = 0; i < 5; i++) {
+                    loop();
+                }
+                assertEquals(silent > 0.25, drive.isPositionLost(), what + ", later");
+            }
+        }
+    }
+
+    /** The robot code hung, but the reading thread went on: the distance is all there. */
+    @Test
+    void aLoopThatComesLateIsNotALoss() {
+        for (FakeModuleIO module : modules) {
+            module.speedRadPerSec = 1.0 / WHEEL_RADIUS;
+        }
+        loop();
+        double before = trueX() - drive.getPose().getX();
+        SimHooks.stepTiming(0.4 - DT);
+        for (FakeModuleIO module : modules) {
+            module.positionRad += module.speedRadPerSec * (0.4 - DT);
+        }
+        loop();
+        assertFalse(drive.isPositionLost());
+        assertEquals(before, trueX() - drive.getPose().getX(), 1e-6);
+    }
+
+    /** The robot can roll on after the position was set and before the wheels are heard again. */
+    @Test
+    void aPositionSetWhileTheWheelsAreSilentDoesNotEndTheLoss() {
+        silence();
+        for (int i = 0; i < 15; i++) {
+            loop();
+        }
+        assertTrue(drive.isPositionLost());
+        for (FakeModuleIO module : modules) {
+            module.answers = true; // from now on, but no loop has heard them yet
+            module.speedRadPerSec = 60.0;
+        }
+        drive.setPose(new Pose2d(5.0, 1.0, Rotation2d.ZERO));
+        assertTrue(drive.isPositionLost());
+        for (int i = 0; i < 5; i++) {
+            loop();
+            assertTrue(drive.isPositionLost(), "loop " + i);
+        }
+        drive.setPose(new Pose2d(5.0, 1.0, Rotation2d.ZERO));
+        assertFalse(drive.isPositionLost(), "set again with the wheels heard");
+        loop();
+        assertFalse(drive.isPositionLost());
+    }
+
+    /** Loses the position; the gyro is gone for the same time, and the robot turns meanwhile. */
+    private void loseTheGyroToo(double turnDegrees, boolean reboots) {
+        silence();
+        gyro.answers = false;
+        for (int i = 0; i < 20; i++) {
+            loop();
+        }
+        gyro.yaw = reboots ? Rotation2d.ZERO : gyro.yaw.plus(Rotation2d.fromDegrees(turnDegrees));
+        answerAll();
+        gyro.answers = true;
+        gyro.rebooted = reboots;
+    }
+
+    /** A frame that takes its heading from the robot, as one with a single tag can. */
+    private void cameraBelievesTheHeading(double headingDeviation) {
+        drive.addVisionMeasurement(
+                drive.getPose(),
+                Timer.getTimestamp(),
+                VecBuilder.fill(0.1, 0.1, headingDeviation));
+    }
+
+    /** A gyro that only dropped out still knows the turn, but is lined up with the wheels at first. */
+    @Test
+    void afterAGyroDropoutACameraWaitsUntilTheGyrosOwnHeadingIsBack() {
+        loseTheGyroToo(40.0, false);
+        int loops = 0;
+        while (drive.isPositionLost() && loops < 100) {
+            loop();
+            loops++;
+            cameraBelievesTheHeading(Double.POSITIVE_INFINITY);
+            if (!drive.isPositionLost()) {
+                assertEquals(40.0, drive.getPose().getRotation().getDegrees(), 0.5);
+            }
+        }
+        assertTrue(loops > 20 && loops < 40, loops + " loops");
+    }
+
+    /** After a reboot the gyro does not know the turn, so nobody does until the heading is set. */
+    @Test
+    void afterAGyroRebootAFrameWithoutItsOwnHeadingEndsNothing() {
+        for (int how = 0; how < 3; how++) {
+            loseTheGyroToo(40.0, true);
+            for (int i = 0; i < 60; i++) {
+                loop();
+                cameraBelievesTheHeading(Double.POSITIVE_INFINITY);
+                assertTrue(drive.isPositionLost(), "loop " + i);
+            }
+            if (how == 0) {
+                cameraBelievesTheHeading(0.1); // it measured the heading
+                assertFalse(drive.isPositionLost());
+            } else {
+                if (how == 1) {
+                    drive.turnHeading(Rotation2d.fromDegrees(40.0)); // as vision does by itself
+                } else {
+                    DriverStationSim.setDsAttached(true);
+                    DriverStationSim.notifyNewData();
+                    drive.setPose(
+                            new Pose2d(drive.getPose().getTranslation(), Rotation2d.fromDegrees(40.0)));
+                }
+                assertTrue(drive.isPositionLost(), "that was only the heading");
+                loop();
+                loop();
+                cameraBelievesTheHeading(Double.POSITIVE_INFINITY);
+                assertFalse(drive.isPositionLost());
+            }
+            loop();
+        }
+        DriverStationSim.setDsAttached(false);
+        DriverStationSim.notifyNewData();
+    }
+
+    /** A heading set while nothing is heard is old by the time the wheels come back. */
+    @Test
+    void aHeadingSetDuringTheLossIsNotEnough() {
+        silence();
+        gyro.answers = false;
+        for (int i = 0; i < 20; i++) {
+            loop();
+        }
+        drive.turnHeading(Rotation2d.fromDegrees(10.0));
+        answerAll(); // the wheels, but not the gyro
+        for (int i = 0; i < 40; i++) {
+            loop();
+            cameraBelievesTheHeading(Double.POSITIVE_INFINITY);
+            assertTrue(drive.isPositionLost(), "loop " + i);
+        }
     }
 
     /** An auto sets its start, often where the robot already believes it is. */
