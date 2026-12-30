@@ -75,27 +75,45 @@ public final class TagApproach {
         if (!footprintInsideField(field, target, robotLengthMeters, robotWidthMeters)) {
             return Optional.empty();
         }
-        // The nearest the robot's edge gets to its center, so a tag closer than this is hit at any heading.
-        double reach = Math.min(robotLengthMeters, robotWidthMeters) / 2.0;
         for (FieldTag tag : field.getTags()) {
             if (!facesRobot(tag, robot)
-                    && distanceToPath(
-                                    tag.getPose().toPose2d().getTranslation(),
-                                    robot.getTranslation(),
-                                    target.getTranslation())
-                            < reach) {
+                    && inTheWay(
+                            tag.getPose().toPose2d().getTranslation(),
+                            robot.getTranslation(),
+                            target,
+                            robotLengthMeters,
+                            robotWidthMeters)) {
                 return Optional.empty();
             }
         }
         return Optional.of(target);
     }
 
-    /** How near a point is to the straight line between two others, meters. */
-    private static double distanceToPath(Translation2d point, Translation2d from, Translation2d to) {
-        Translation2d path = to.minus(from);
+    /** True when a robot that drives straight to {@code target} can get over {@code point}. */
+    private static boolean inTheWay(
+            Translation2d point,
+            Translation2d from,
+            Pose2d target,
+            double robotLengthMeters,
+            double robotWidthMeters) {
+        double halfLength = robotLengthMeters / 2.0;
+        double halfWidth = robotWidthMeters / 2.0;
+        // At the target the heading is known.
+        Translation2d atTarget =
+                point.minus(target.getTranslation()).rotateBy(target.getRotation().unaryMinus());
+        if (Math.abs(atTarget.getX()) < halfLength && Math.abs(atTarget.getY()) < halfWidth) {
+            return true;
+        }
+        Translation2d path = target.getTranslation().minus(from);
         double lengthSquared = path.getSquaredNorm();
         double along = lengthSquared > 0.0 ? point.minus(from).dot(path) / lengthSquared : 0.0;
-        return point.getDistance(from.plus(path.times(Math.clamp(along, 0.0, 1.0))));
+        double distance = point.getDistance(from.plus(path.times(Math.clamp(along, 0.0, 1.0))));
+        // On the way the robot may be turning, so a corner counts. Not for a tag it only drives away from,
+        // or that is past the target: the robot already stands beside the one, and the outline above is
+        // for the other. Those are in the way only when they are hit at any heading.
+        boolean passes = along > 0.0 && along < 1.0;
+        return distance
+                < (passes ? Math.hypot(halfLength, halfWidth) : Math.min(halfLength, halfWidth));
     }
 
     /** True when the robot's center is on the side the tag's face points to (the tag's +X side). */
