@@ -110,6 +110,9 @@ public class ModuleIOTalonFX implements ModuleIO {
     /** Update rate of the supply current, temperature, fault and license signals. */
     private static final double HEALTH_SIGNAL_HZ = 10.0;
 
+    /** Oldest steer readings a wheel may be driven by: five messages at 50 Hz. */
+    static final double MAX_STEER_AGE_SECS = 0.1;
+
     // Connection debouncers
     private final Debouncer driveConnectedDebounce =
             new Debouncer(0.5, Debouncer.DebounceType.FALLING);
@@ -336,6 +339,11 @@ public class ModuleIOTalonFX implements ModuleIO {
         // Turn inputs
         inputs.turnConnected = turnConnectedDebounce.calculate(turnStatus.isOK());
         inputs.turnEncoderConnected = turnEncoderConnectedDebounce.calculate(turnEncoderStatus.isOK());
+        // Known limits: a wheel is driven for the first 0.1 s of silence, and a robot loop that stands
+        // still after this check drives once by the old readings. A late loop reads again first.
+        inputs.turnFeedbackFresh =
+                PhoenixOdometryThread.isArriving(turnVelocity, MAX_STEER_AGE_SECS)
+                        && PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_STEER_AGE_SECS);
         inputs.turnAbsolutePosition = Rotation2d.fromRotations(turnAbsolutePosition.getValueAsDouble());
         inputs.turnPosition = Rotation2d.fromRotations(turnPosition.getValueAsDouble());
         inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());

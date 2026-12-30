@@ -19,12 +19,14 @@ import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
-/** A module whose turn motor stops answering must not drive its wheel; it rolls freely. */
+/** A module whose turn motor or turn encoder stops answering must not drive its wheel; it rolls freely. */
 class DeadSteeringTest {
     private static final double WHEEL_RADIUS = 0.05;
 
     private static final class FakeModuleIO implements ModuleIO {
         boolean turnConnected = true;
+        boolean encoderConnected = true;
+        boolean feedbackFresh = true;
         String drive = "";
         double driveOutput = Double.NaN;
         double turnRotations = Double.NaN;
@@ -34,7 +36,8 @@ class DeadSteeringTest {
         public void updateInputs(ModuleIOInputs inputs) {
             inputs.driveConnected = true;
             inputs.turnConnected = turnConnected;
-            inputs.turnEncoderConnected = true;
+            inputs.turnEncoderConnected = encoderConnected;
+            inputs.turnFeedbackFresh = feedbackFresh;
             inputs.turnPosition = turnPosition;
         }
 
@@ -122,6 +125,25 @@ class DeadSteeringTest {
         module.runCharacterization(6.0);
         assertEquals("coast", io.drive);
         assertEquals(0.0, io.turnRotations, 1e-9, "still told to point straight");
+    }
+
+    @Test
+    void withoutItsEncoderOrFreshFeedbackTheWheelIsNotDrivenEither() {
+        for (boolean silentForLong : new boolean[] {true, false}) {
+            io.encoderConnected = !silentForLong;
+            io.feedbackFresh = silentForLong;
+            assertEquals(0.0, run().velocity, "the logged setpoint must say the wheel is not driven");
+            assertEquals("coast", io.drive);
+
+            io.drive = "";
+            module.runCharacterization(6.0);
+            assertEquals("coast", io.drive);
+
+            io.encoderConnected = true;
+            io.feedbackFresh = true;
+            assertEquals(2.0, run().velocity, 1e-9);
+            assertEquals("velocity", io.drive);
+        }
     }
 
     @Test
