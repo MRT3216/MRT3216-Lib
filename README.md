@@ -20,6 +20,11 @@ robot repo. Code that more than one robot would copy lives here.
 | `shooting` | `ShotSolver`: where to aim a launcher while driving (phase delay, launcher offset, time-of-flight lookahead, aim-rate feedforward, range check), unit tested, not wired to any robot yet |
 | `util` | `AllianceFlipUtil`, `LoggedTunableNumber`, `ControllerUtil`, `GeometryUtil`, `EnergyTracker`, `PhoenixUtil`, `LoggedTracer`, `MatchSummary`, `ImuMountCheck` |
 
+`TagApproach` gives a target, it does not plan the drive there. Known limits, older than its check for tags the robot
+is behind (issue #277): the target can put the robot on a tag that faces it, and a corner can pass over the field wall
+while the robot turns on the way (9 cm at most in a count on the 2025 and 2026 fields). It also refuses some straight
+drives beside a tag that would fit.
+
 Every subsystem follows the AdvantageKit IO pattern: hardware is read into an `@AutoLog` inputs
 object, and all decisions are made from those logged inputs, so a log replays exactly.
 
