@@ -21,6 +21,7 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.simulation.SimHooks;
+import org.wpilib.system.Timer;
 
 /** A module that stops answering keeps its last speed, which must not count as the robot's. */
 class DeadWheelSpeedTest {
@@ -57,7 +58,8 @@ class DeadWheelSpeedTest {
             inputs.driveVelocityRadPerSec =
                     fault == Fault.SPEED_NOT_A_NUMBER ? Double.NaN : speed / WHEEL_RADIUS;
             inputs.turnPosition = fault == Fault.ANGLE_NOT_A_NUMBER ? new Rotation2d(Double.NaN) : angle;
-            inputs.odometryTimestamps = new double[2];
+            double now = Timer.getTimestamp();
+            inputs.odometryTimestamps = new double[] {now, now};
             inputs.odometryDrivePositionsRad = new double[2];
             inputs.odometryTurnPositions = new Rotation2d[] {Rotation2d.ZERO, Rotation2d.ZERO};
             inputs.odometryValid =

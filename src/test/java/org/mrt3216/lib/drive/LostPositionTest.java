@@ -11,6 +11,7 @@ import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
 import java.util.Arrays;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,8 @@ class LostPositionTest {
         boolean answers = true;
         /** The reading thread stopped, for every wheel: no samples, but the motors still answer. */
         boolean sampled = true;
+        /** How long before now each sample of the next loop was taken, or null for one taken now. */
+        double[] agesSecs = null;
 
         @Override
         public void updateInputs(ModuleIOInputs inputs) {
@@ -49,13 +52,17 @@ class LostPositionTest {
             inputs.turnEncoderConnected = true;
             inputs.driveVelocityRadPerSec = speedRadPerSec;
             inputs.turnPosition = angle;
-            int count = sampled ? 1 : 0;
+            double[] ages = agesSecs != null ? agesSecs : new double[sampled ? 1 : 0];
+            agesSecs = null;
+            int count = ages.length;
             inputs.odometryTimestamps = new double[count];
             inputs.odometryDrivePositionsRad = new double[count];
             inputs.odometryTurnPositions = new Rotation2d[count];
             inputs.odometryValid = new boolean[count];
-            Arrays.fill(inputs.odometryTimestamps, Timer.getTimestamp());
-            Arrays.fill(inputs.odometryDrivePositionsRad, positionRad);
+            for (int i = 0; i < count; i++) {
+                inputs.odometryTimestamps[i] = Timer.getTimestamp() - ages[i];
+                inputs.odometryDrivePositionsRad[i] = positionRad - speedRadPerSec * ages[i];
+            }
             Arrays.fill(inputs.odometryTurnPositions, angle);
             Arrays.fill(inputs.odometryValid, answers);
         }
@@ -213,6 +220,12 @@ class LostPositionTest {
                 new Pose2d(trueX() + off, 0.0, Rotation2d.fromDegrees(headingDegrees)),
                 timestamp,
                 VecBuilder.fill(0.1, 0.1, Double.POSITIVE_INFINITY));
+    }
+
+    /** As {@link #cameraSees(double)}, by a camera that measures the heading: only the wheels can be at fault. */
+    private void cameraSeesTheHeadingToo(double off, double timestamp) {
+        drive.addVisionMeasurement(
+                new Pose2d(trueX() + off, 0.0, Rotation2d.ZERO), timestamp, VecBuilder.fill(0.1, 0.1, 0.1));
     }
 
     @Test
@@ -474,6 +487,154 @@ class LostPositionTest {
         loop();
         assertFalse(drive.isPositionLost());
         assertEquals(before, trueX() - drive.getPose().getX(), 1e-6);
+    }
+
+    /**
+     * One loop that comes {@code secs} after the last one, with a sample for every 10 ms in between,
+     * except from {@code silentFrom} to {@code silentTo} seconds after the last loop.
+     */
+    private void lateLoop(double secs, double silentFrom, double silentTo) {
+        SimHooks.stepTiming(secs);
+        double[] ages =
+                IntStream.rangeClosed(1, (int) Math.round(secs * 100.0))
+                        .mapToDouble(i -> i / 100.0)
+                        .filter(at -> at < silentFrom + 1e-6 || at > silentTo - 1e-6)
+                        .map(at -> secs - at)
+                        .toArray();
+        for (FakeModuleIO module : modules) {
+            module.positionRad += module.speedRadPerSec * secs;
+            module.agesSecs = ages;
+        }
+        drive.periodic();
+    }
+
+    /** The reading thread stopped just after a sample, and the robot code hung meanwhile. */
+    @Test
+    void aSampleThatWaitedInTheQueueIsAsOldAsItIs() {
+        DriveToPose command = underWay(8.0);
+        lateLoop(0.3, 0.02, 9.0);
+        command.execute();
+        assertTrue(command.isFinished(), "nothing was heard for 0.28 s");
+        assertFalse(command.atGoal());
+        assertTrue(drive.isPositionLost());
+    }
+
+    @Test
+    void anEmptyLoopBeforeALateOneWithEverySampleIsNotALoss() {
+        for (FakeModuleIO module : modules) {
+            module.speedRadPerSec = 1.0 / WHEEL_RADIUS;
+        }
+        loop();
+        double before = trueX() - drive.getPose().getX();
+        SimHooks.stepTiming(DT);
+        for (FakeModuleIO module : modules) {
+            module.positionRad += module.speedRadPerSec * DT;
+            module.agesSecs = new double[0];
+        }
+        drive.periodic();
+        lateLoop(0.4, 9.0, 9.0);
+        assertFalse(drive.isPositionLost());
+        assertEquals(before, trueX() - drive.getPose().getX(), 1e-6);
+    }
+
+    /** The samples from both sides of the silence come in the same late loop. */
+    @Test
+    void aSilenceInsideALateLoopIsALoss() {
+        lateLoop(0.4, 0.05, 0.25);
+        assertFalse(drive.isPositionLost(), "0.2 s");
+        lateLoop(0.4, 0.05, 0.35);
+        assertTrue(drive.isPositionLost(), "0.3 s");
+    }
+
+    /** Lost, heard again, and then silent once more for less than the limit. */
+    @Test
+    void whileTheWheelsAreSilentAgainNothingEndsTheLoss() {
+        for (boolean sampled : new boolean[] {true, false}) {
+            answerAll();
+            loop();
+            loop();
+            drive.setPose(new Pose2d(1.0, 1.0, Rotation2d.ZERO));
+            drive.setPose(Pose2d.ZERO);
+            assertFalse(drive.isPositionLost());
+            loseThePositionAndHearTheWheelsAgain();
+            double off = drive.getPose().getX() - trueX();
+            double heard = Timer.getTimestamp();
+            for (FakeModuleIO module : modules) {
+                module.answers = false;
+                module.sampled = sampled;
+            }
+            for (int i = 0; i < 5; i++) {
+                loop();
+            }
+            drive.setPose(new Pose2d(5.0, 1.0, Rotation2d.ZERO));
+            assertTrue(drive.isPositionLost(), "set 100 ms into the silence");
+            drive.setPose(new Pose2d(trueX() + off, 0.0, Rotation2d.ZERO));
+            loop();
+            cameraSeesTheHeadingToo(off, Timer.getTimestamp());
+            assertTrue(drive.isPositionLost(), "seen while the wheels are silent");
+            answerAll();
+            loop();
+            loop();
+            cameraSeesTheHeadingToo(off, heard);
+            assertTrue(drive.isPositionLost(), "seen before that silence");
+            loop();
+            cameraSeesTheHeadingToo(off, Timer.getTimestamp());
+            assertFalse(drive.isPositionLost(), "seen after it");
+        }
+    }
+
+    /** With the gyro gone, a heading that was set is only known while the wheels measure every turn. */
+    @Test
+    void aHeadingSetInALossIsUnknownAgainAfterATurnNobodySaw() {
+        for (boolean gyroReturns : new boolean[] {false, true}) {
+            loseTheGyroToo(40.0, true);
+            gyro.answers = false;
+            for (int i = 0; i < 5; i++) {
+                loop();
+            }
+            drive.turnHeading(Rotation2d.fromDegrees(40.0));
+            silence();
+            for (int i = 0; i < 5; i++) {
+                loop();
+            }
+            gyro.yaw = gyro.yaw.plus(Rotation2d.fromDegrees(30.0));
+            gyro.answers = gyroReturns;
+            answerAll();
+            for (int i = 0; i < 60; i++) {
+                loop();
+                cameraBelievesTheHeading(Double.POSITIVE_INFINITY);
+                assertTrue(drive.isPositionLost(), "loop " + i + ", gyro back: " + gyroReturns);
+            }
+            drive.turnHeading(Rotation2d.fromDegrees(30.0));
+            loop();
+            loop();
+            cameraBelievesTheHeading(Double.POSITIVE_INFINITY);
+            assertFalse(drive.isPositionLost(), "set again");
+            loop();
+        }
+    }
+
+    /** The gyro was heard all along, so it knows how far the robot turned while the wheels were silent. */
+    @Test
+    void aHeadingSetInALossStaysKnownWhileTheGyroMeasures() {
+        loseTheGyroToo(40.0, true);
+        for (int i = 0; i < 40; i++) {
+            loop();
+        }
+        drive.turnHeading(Rotation2d.fromDegrees(40.0));
+        loop();
+        silence();
+        for (int i = 0; i < 5; i++) {
+            loop();
+        }
+        gyro.yaw = gyro.yaw.plus(Rotation2d.fromDegrees(5.0));
+        answerAll();
+        for (int i = 0; i < 4; i++) {
+            loop();
+        }
+        cameraBelievesTheHeading(Double.POSITIVE_INFINITY);
+        assertFalse(drive.isPositionLost());
+        assertEquals(45.0, drive.getPose().getRotation().getDegrees(), 0.5);
     }
 
     /** The robot can roll on after the position was set and before the wheels are heard again. */
