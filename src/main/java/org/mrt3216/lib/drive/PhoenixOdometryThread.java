@@ -207,13 +207,44 @@ public final class PhoenixOdometryThread extends Thread {
         return signal.getStatus().isOK() && signal.getTimestamp().getLatency() <= maxAgeSecs;
     }
 
-    private static boolean allArriving(BaseStatusSignal[] signals) {
+    private static boolean allArriving(BaseStatusSignal[] signals, double maxAgeSecs) {
         for (BaseStatusSignal signal : signals) {
-            if (!isArriving(signal)) {
+            if (!isArriving(signal, maxAgeSecs)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean readAgain(BaseStatusSignal[] signals) {
+        boolean[] statusOk = new boolean[signals.length];
+        double[] latencySecs = new double[signals.length];
+        for (int i = 0; i < signals.length; i++) {
+            statusOk[i] = signals[i].getStatus().isOK();
+            latencySecs[i] = signals[i].getTimestamp().getLatency();
+        }
+        return readAgain(statusOk, latencySecs);
+    }
+
+    /**
+     * Whether the waited values are too old to keep: a signal that works is old, or none works. One
+     * that failed, beside fresh ones, is no reason: it stays failed, and reading the others again could
+     * split a pair that belongs together.
+     *
+     * <p>A working signal that is old reads every signal again, on purpose: the thread stood still, or a
+     * device has just gone silent, and a whole new set keeps the distance. The rare mixed pair is accepted.
+     */
+    static boolean readAgain(boolean[] statusOk, double[] latencySecs) {
+        boolean anyOk = false;
+        for (int i = 0; i < statusOk.length; i++) {
+            if (statusOk[i]) {
+                if (!isFresh(true, latencySecs[i])) {
+                    return true;
+                }
+                anyOk = true;
+            }
+        }
+        return statusOk.length > 0 && !anyOk;
     }
 
     /**
@@ -305,6 +336,15 @@ public final class PhoenixOdometryThread extends Thread {
         // Save new data to queues
         ODOMETRY_LOCK.lock();
         try {
+            // This thread can stand still between the wait and here: Java stops every thread to clean up
+            // memory, or the main loop holds the lock. The values are then from before that, and the
+            // drive would throw them away with the distance driven since. So read again, which does not
+            // wait. Otherwise the values are kept: they belong together, and a new read could pair a new
+            // wheel position with an older wheel angle.
+            if (readAgain(phoenixSignals)) {
+                BaseStatusSignal.refreshAll(phoenixSignals);
+            }
+
             // Sample time is now minus the average CAN latency. Phoenix timestamps use a
             // different clock from the robot's, so this is close but not exact.
             double timestamp = sampleTime(Timer.getMonotonicTimestamp(), phoenixSignals);
@@ -320,7 +360,7 @@ public final class PhoenixOdometryThread extends Thread {
             }
             boolean[] arriving = new boolean[arrivingSignals.size()];
             for (int i = 0; i < arriving.length; i++) {
-                arriving[i] = allArriving(arrivingSignals.get(i));
+                arriving[i] = allArriving(arrivingSignals.get(i), MAX_POSITION_AGE_SECS);
             }
             double[] frameTimes = new double[frameTimeSignals.size()];
             for (int i = 0; i < frameTimes.length; i++) {
