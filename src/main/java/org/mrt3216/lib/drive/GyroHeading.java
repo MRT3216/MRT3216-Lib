@@ -97,6 +97,12 @@ final class GyroHeading {
 
     private boolean rebooted = false;
 
+    /** Whether the last sample's turn came from the wheels, also when a gyro was lined up with them. */
+    private boolean turnFromWheels = false;
+
+    /** How often a gyro that returned was lined up for good with a heading it did not measure itself. */
+    private int adoptedCount = 0;
+
     /**
      * Call once per loop, before its samples.
      *
@@ -131,6 +137,7 @@ final class GyroHeading {
     Rotation2d sample(Rotation2d yaw, double wheelChangeRad) {
         Rotation2d fromWheels = heading.plus(new Rotation2d(wheelChangeRad));
         sampledThisLoop = true;
+        turnFromWheels = true;
         if (!usesGyro(yaw)) {
             noYaw();
             heading = fromWheels;
@@ -159,7 +166,10 @@ final class GyroHeading {
             linedUpLoopsLeft = LATE_REPORT_LOOPS;
             if (keepHeading || !everRead || mayBeNewZero) {
                 stayLinedUp();
+                adoptedCount++;
             }
+        } else {
+            turnFromWheels = false;
         }
         everRead = true;
         lastYaw = yaw;
@@ -192,6 +202,24 @@ final class GyroHeading {
     /** The heading at the last sample. */
     Rotation2d heading() {
         return heading;
+    }
+
+    /**
+     * Whether the last sample's heading is the gyro's own, not the wheels' or still lined up with them.
+     * With an unchanged {@link #adoptedCount} it then also holds every turn since that count was read,
+     * whether or not anybody heard from the gyro meanwhile.
+     */
+    boolean isOwnHeading() {
+        return useGyro && sampledThisLoop && !outage && linedUpLoopsLeft == 0;
+    }
+
+    /** Whether the turn up to the last sample is what the wheels said: none, if they were not heard. */
+    boolean isTurnFromWheels() {
+        return turnFromWheels;
+    }
+
+    int adoptedCount() {
+        return adoptedCount;
     }
 
     /** True from a reboot of the gyro until the robot's heading is reset. */

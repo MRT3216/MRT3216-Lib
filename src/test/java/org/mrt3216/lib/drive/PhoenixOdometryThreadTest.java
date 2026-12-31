@@ -516,4 +516,22 @@ class PhoenixOdometryThreadTest {
             PhoenixOdometryThread.ODOMETRY_LOCK.unlock();
         }
     }
+
+    /** After a very long loop the newest sample must be there: it says whether the wheels answer now. */
+    @Test
+    void aFullQueueDropsTheOldestSamples() throws InterruptedException {
+        PhoenixOdometryThread thread = new PhoenixOdometryThread();
+        thread.configure(1000.0, false);
+        AtomicInteger reads = new AtomicInteger();
+        Queue<Double> values = thread.registerSignal(() -> reads.getAndIncrement());
+        Queue<Double> timestamps = thread.makeTimestampQueue();
+        for (int i = 0; i < PhoenixOdometryThread.QUEUE_SAMPLES + 3; i++) {
+            thread.sampleOnce();
+        }
+        List<Double> kept = List.copyOf(values);
+        assertEquals(PhoenixOdometryThread.QUEUE_SAMPLES, kept.size());
+        assertEquals(kept.size(), timestamps.size());
+        assertEquals(3.0, kept.get(0));
+        assertEquals(reads.get() - 1.0, kept.get(kept.size() - 1));
+    }
 }

@@ -44,6 +44,12 @@ public final class PhoenixOdometryThread extends Thread {
      */
     static final double MAX_POSITION_AGE_SECS = 0.04;
 
+    /**
+     * Samples kept for a loop that comes late: one second at 250 Hz. A full queue drops the oldest ones, so
+     * the newest always tells whether the wheels answer now.
+     */
+    static final int QUEUE_SAMPLES = 250;
+
     /** Each sample is stamped at least this long after the one before it, seconds. */
     private static final double MIN_SAMPLE_STEP_SECS = 1e-6;
 
@@ -110,7 +116,7 @@ public final class PhoenixOdometryThread extends Thread {
 
     /** Registers a Phoenix signal to be read from the thread. */
     public Queue<Double> registerSignal(StatusSignal<Angle> signal) {
-        Queue<Double> queue = new ArrayBlockingQueue<>(20);
+        Queue<Double> queue = new ArrayBlockingQueue<>(QUEUE_SAMPLES);
         signalsLock.lock();
         ODOMETRY_LOCK.lock();
         try {
@@ -128,7 +134,7 @@ public final class PhoenixOdometryThread extends Thread {
 
     /** Registers a generic (non-Phoenix) signal to be read from the thread. */
     public Queue<Double> registerSignal(DoubleSupplier signal) {
-        Queue<Double> queue = new ArrayBlockingQueue<>(20);
+        Queue<Double> queue = new ArrayBlockingQueue<>(QUEUE_SAMPLES);
         signalsLock.lock();
         ODOMETRY_LOCK.lock();
         try {
@@ -143,7 +149,7 @@ public final class PhoenixOdometryThread extends Thread {
 
     /** Returns a new queue that receives the timestamp of each sample. */
     public Queue<Double> makeTimestampQueue() {
-        Queue<Double> queue = new ArrayBlockingQueue<>(20);
+        Queue<Double> queue = new ArrayBlockingQueue<>(QUEUE_SAMPLES);
         ODOMETRY_LOCK.lock();
         try {
             timestampQueues.add(queue);
@@ -159,7 +165,7 @@ public final class PhoenixOdometryThread extends Thread {
      * refreshes those.
      */
     public Queue<Boolean> makeArrivingQueue(BaseStatusSignal... signals) {
-        Queue<Boolean> queue = new ArrayBlockingQueue<>(20);
+        Queue<Boolean> queue = new ArrayBlockingQueue<>(QUEUE_SAMPLES);
         ODOMETRY_LOCK.lock();
         try {
             arrivingSignals.add(signals.clone());
@@ -175,7 +181,7 @@ public final class PhoenixOdometryThread extends Thread {
      * the same object given to {@link #registerSignal(StatusSignal)}.
      */
     public Queue<Double> makeFrameTimeQueue(BaseStatusSignal signal) {
-        Queue<Double> queue = new ArrayBlockingQueue<>(20);
+        Queue<Double> queue = new ArrayBlockingQueue<>(QUEUE_SAMPLES);
         ODOMETRY_LOCK.lock();
         try {
             frameTimeSignals.add(signal);
@@ -368,22 +374,30 @@ public final class PhoenixOdometryThread extends Thread {
             }
 
             for (int i = 0; i < phoenixValues.length; i++) {
-                phoenixQueues.get(i).offer(phoenixValues[i]);
+                add(phoenixQueues.get(i), phoenixValues[i]);
             }
             for (int i = 0; i < genericValues.length; i++) {
-                genericQueues.get(i).offer(genericValues[i]);
+                add(genericQueues.get(i), genericValues[i]);
             }
             for (int i = 0; i < arriving.length; i++) {
-                arrivingQueues.get(i).offer(arriving[i]);
+                add(arrivingQueues.get(i), arriving[i]);
             }
             for (int i = 0; i < frameTimes.length; i++) {
-                frameTimeQueues.get(i).offer(frameTimes[i]);
+                add(frameTimeQueues.get(i), frameTimes[i]);
             }
             for (Queue<Double> timestampQueue : timestampQueues) {
-                timestampQueue.offer(timestamp);
+                add(timestampQueue, timestamp);
             }
         } finally {
             ODOMETRY_LOCK.unlock();
+        }
+    }
+
+    /** Every queue gets one entry per sample, so they all drop the same samples. */
+    private static <T> void add(Queue<T> queue, T value) {
+        if (!queue.offer(value)) {
+            queue.poll();
+            queue.offer(value);
         }
     }
 
