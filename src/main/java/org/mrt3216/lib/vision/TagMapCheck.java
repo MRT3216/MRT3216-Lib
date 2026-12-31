@@ -5,6 +5,7 @@ package org.mrt3216.lib.vision;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -59,6 +60,9 @@ public final class TagMapCheck {
     private final Field field;
     private final Deque<Sample> samples = new ArrayDeque<>();
 
+    /** The last loop's multi-tag frames of which no tag could be compared, by capture time. */
+    private final Set<Double> unchecked = new HashSet<>();
+
     /** @param field the tag map the robot code uses */
     public TagMapCheck(Field field) {
         this.field = field;
@@ -66,19 +70,37 @@ public final class TagMapCheck {
 
     /** Adds every multi-tag frame of one loop. */
     public void update(VisionIOInputs inputs) {
+        Set<Double> used = new HashSet<>();
+        Set<Double> compared = new HashSet<>();
         for (TagObservation tag : inputs.tags) {
             if (tag.frameIndex() < 0 || tag.frameIndex() >= inputs.frames.length) {
                 continue;
             }
-            sample(field, inputs.frames[tag.frameIndex()], tag)
-                    .ifPresent(
-                            sample -> {
-                                samples.addLast(sample);
-                                if (samples.size() > WINDOW) {
-                                    samples.removeFirst();
-                                }
-                            });
+            FrameObservation frame = inputs.frames[tag.frameIndex()];
+            if (frame.hasMultitag() && tag.usedInMultitag()) {
+                used.add(frame.timestamp());
+            }
+            Optional<Sample> sample = sample(field, frame, tag);
+            if (sample.isPresent()) {
+                compared.add(frame.timestamp());
+                samples.addLast(sample.get());
+                if (samples.size() > WINDOW) {
+                    samples.removeFirst();
+                }
+            }
         }
+        unchecked.clear();
+        unchecked.addAll(used);
+        unchecked.removeAll(compared);
+    }
+
+    /**
+     * True when the last {@link #update} could compare no tag of the frame taken at {@code timestamp}: with
+     * single-target estimation on, all were too far. That solve may be on a wrong map, however many other
+     * frames of the loop were compared.
+     */
+    boolean isUnchecked(double timestamp) {
+        return unchecked.contains(timestamp);
     }
 
     /** What one tag in a multi-tag frame says about the coprocessor's map; empty when nothing. */

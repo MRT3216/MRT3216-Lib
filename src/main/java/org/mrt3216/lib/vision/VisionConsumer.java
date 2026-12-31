@@ -25,7 +25,8 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
 
     /**
      * The way to turn the robot's heading, or empty when vision cannot. A wrapper around the drive that
-     * does not pass it on makes {@link Vision#correctHeadingAfterRestart} fail at boot.
+     * does not pass it on makes {@link Vision#correctHeadingAfterRestart} and {@link
+     * Vision#correctHeadingBeforeMatch} fail at boot.
      */
     default Optional<HeadingControl> headingControl() {
         return Optional.empty();
@@ -38,7 +39,7 @@ public interface VisionConsumer extends VisionProcessor.RobotHistory {
     interface HeadingControl {
         /**
          * Turns the robot's heading by this much and keeps its position. Vision asks for it only when
-         * {@link Vision#correctHeadingAfterRestart} allows it, until it was done once.
+         * {@link Vision#correctHeadingAfterRestart} or {@link Vision#correctHeadingBeforeMatch} allows it.
          *
          * @return whether the heading was turned. False if it may not be now: vision asks again.
          */
