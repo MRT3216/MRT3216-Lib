@@ -306,8 +306,7 @@ class GyroIOPigeon2Test {
                         .withMountPoseYaw(yaw)
                         .withMountPosePitch(pitch)
                         .withMountPoseRoll(roll);
-        StatusCode status = pigeon.getConfigurator().apply(mount, CALL_TIMEOUT_SECS);
-        assertTrue(status.isOK(), "storing the mount: " + status);
+        SimulatedMotors.write(() -> pigeon.getConfigurator().apply(mount, CALL_TIMEOUT_SECS));
         assertMount(pigeon, yaw, pitch, roll);
     }
 

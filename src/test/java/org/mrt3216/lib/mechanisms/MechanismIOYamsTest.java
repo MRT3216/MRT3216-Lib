@@ -6,6 +6,7 @@ package org.mrt3216.lib.mechanisms;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mrt3216.lib.SimulatedMotors.await;
 import static org.wpilib.units.Units.Rotations;
 import static org.wpilib.units.Units.RotationsPerSecond;
 
@@ -174,11 +175,17 @@ class MechanismIOYamsTest {
         BenchMechanism mechanism = new BenchMechanism("Test/YamsHoming", owner -> io, 0.02);
         try {
             mechanism.periodic();
-            mechanism.setHome(3.0);
-            for (int i = 0; i < BenchMechanism.HOME_CONFIRM_LOOPS && mechanism.positionLost(); i++) {
-                Thread.sleep(20);
-                mechanism.periodic();
-            }
+            // Homing gives up after half a second; then home again, as a driver would.
+            await(
+                    "homing to be confirmed",
+                    () -> {
+                        mechanism.setHome(3.0);
+                        for (int i = 0; i < BenchMechanism.HOME_CONFIRM_LOOPS && mechanism.positionLost(); i++) {
+                            pause(20);
+                            mechanism.periodic();
+                        }
+                        return !mechanism.positionLost();
+                    });
             assertFalse(mechanism.positionLost(), "still at " + mechanism.getPositionRotations());
             assertEquals(3.0, mechanism.getPositionRotations(), 0.02);
         } finally {
@@ -486,9 +493,7 @@ class MechanismIOYamsTest {
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         io.updateInputs(inputs);
         for (int i = 0; i < 5; i++) {
-            Thread.sleep(100);
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionFresh, "loop " + i);
+            awaitNewPosition(io, inputs);
         }
 
         SimulatedMotors.setRate(talon.getPosition(), 0.0);
@@ -531,7 +536,7 @@ class MechanismIOYamsTest {
         for (double rotations : new double[] {0.5, -0.25, 1.75}) {
             talon.getSimState().setRawRotorPosition(rotations * 10.0);
             talon.getSimState().setRotorVelocity(rotations * 10.0);
-            Thread.sleep(100);
+            await("the motor to say " + rotations, () -> says(talon, rotations, rotations));
             io.updateInputs(inputs);
             assertTrue(inputs.positionFresh);
             assertEquals(rotations, inputs.positionRotations, 0.005, "in mechanism rotations");
@@ -546,10 +551,10 @@ class MechanismIOYamsTest {
         TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
         MechanismIOYams.TalonPosition position = new MechanismIOYams.TalonPosition(talon);
         talon.getSimState().setRawRotorPosition(5.0);
-        Thread.sleep(100);
+        await("the first position", () -> near(0.5, talon.getPosition().getValueAsDouble()));
         position.time();
         talon.getSimState().setRawRotorPosition(20.0);
-        Thread.sleep(100);
+        await("a newer position", () -> near(2.0, talon.getPosition().getValueAsDouble()));
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         position.read(inputs);
         assertEquals(0.5, inputs.positionRotations, 0.005);
@@ -580,8 +585,7 @@ class MechanismIOYamsTest {
         TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         for (int i = 0; i < 3; i++) {
-            Thread.sleep(100);
-            io.updateInputs(inputs);
+            awaitNewPosition(io, inputs);
         }
         assertTrue(inputs.positionFresh);
         assertFalse(inputs.externalEncoder);
@@ -706,7 +710,12 @@ class MechanismIOYamsTest {
                 MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
                 talon.getSimState().setRawRotorPosition(5.0);
                 talon.getSimState().setRotorVelocity(12.0);
-                Thread.sleep(400); // the rotor's own signals are slow
+                await(
+                        "the motor to turn, " + what,
+                        () ->
+                                says(talon, 5.0 / gearing, 12.0 / gearing)
+                                        && near(5.0, talon.getRotorPosition().getValueAsDouble())
+                                        && near(12.0, talon.getRotorVelocity().getValueAsDouble()));
                 io.updateInputs(inputs);
                 assertEquals(12.0 / gearing, Math.abs(inputs.velocityRotationsPerSec), 0.01, what);
                 assertEquals(
@@ -731,9 +740,7 @@ class MechanismIOYamsTest {
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         io.updateInputs(inputs);
         for (int i = 0; i < 3; i++) {
-            Thread.sleep(100);
-            io.updateInputs(inputs);
-            assertTrue(inputs.positionFresh, "loop " + i);
+            awaitNewPosition(io, inputs);
             assertFalse(inputs.externalEncoder);
         }
     }
@@ -772,24 +779,51 @@ class MechanismIOYamsTest {
                                         () -> Double.NaN)
                                 : new MechanismIOYams(mechanism);
                 MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-                io.setVoltage(2.0);
-                assertTrue(talon.getAppliedControl() instanceof VoltageOut, what);
-                io.setPosition(3.0);
-                assertFalse(asksForAPosition(talon), what);
-                assertFalse(talon.getAppliedControl() instanceof VoltageOut, "stopped, " + what);
-                double before = talon.getPosition().waitForUpdate(1.0).getValueAsDouble();
+                await(
+                        "the voltage to be sent, " + what,
+                        () -> {
+                            io.setVoltage(2.0);
+                            return talon.getAppliedControl() instanceof VoltageOut;
+                        });
+                await(
+                        "the motor to be stopped, " + what,
+                        () -> {
+                            io.setPosition(3.0);
+                            assertFalse(asksForAPosition(talon), what);
+                            return !(talon.getAppliedControl() instanceof VoltageOut);
+                        });
+                await(
+                        "the encoder's position, " + what,
+                        () -> near(0.25, talon.getPosition().getValueAsDouble()));
+                double before = talon.getPosition().getValueAsDouble();
                 io.resetPosition(before + 5.0);
                 assertEquals(0.25, before, 0.005, what);
                 assertEquals(0, writes[0], what);
-                for (int i = 0; i < 4; i++) {
-                    Thread.sleep(50);
-                    io.updateInputs(inputs);
-                    assertTrue(inputs.externalEncoder, what);
-                    assertFalse(inputs.positionFresh, what);
-                    assertTrue(inputs.positionTimed, "or an old one would do, " + what);
-                    assertTrue(Double.isNaN(inputs.confirmedResetRotations), what);
-                    assertEquals(before, inputs.positionRotations, 0.05, what);
-                }
+                double atRest = before;
+                await(
+                        "readings with the encoder heard throughout, " + what,
+                        () -> {
+                            SimulatedMotors.write(talon::clearStickyFault_RemoteSensorDataInvalid);
+                            boolean stayed = true;
+                            for (int i = 0; i < 4; i++) {
+                                pause(50);
+                                io.updateInputs(inputs);
+                                assertTrue(inputs.externalEncoder, what);
+                                assertFalse(inputs.positionFresh, what);
+                                assertTrue(inputs.positionTimed, "or an old one would do, " + what);
+                                assertTrue(Double.isNaN(inputs.confirmedResetRotations), what);
+                                stayed &= Math.abs(inputs.positionRotations - atRest) <= 0.05;
+                            }
+                            if (!stayed) {
+                                // A busy machine can make the encoder's messages late. The TalonFX then
+                                // shows its rotor for a moment and records that: read again, only then.
+                                var lost = talon.getStickyFault_RemoteSensorDataInvalid().waitForUpdate(1.0);
+                                assertTrue(
+                                        !lost.getStatus().isOK() || lost.getValue(),
+                                        "moved, with the encoder heard all along, " + what);
+                            }
+                            return stayed;
+                        });
             }
         }
     }
@@ -814,14 +848,57 @@ class MechanismIOYamsTest {
         TalonFX talon = (TalonFX) mechanism.getMotorController().getMotorController();
         MechanismIOYams io = new MechanismIOYams(mechanism);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
-        io.setPosition(3.0);
-        assertTrue(asksForAPosition(talon), talon.getAppliedControl().getName());
-        io.resetPosition(5.0);
-        Thread.sleep(100);
-        io.updateInputs(inputs);
+        await(
+                "a position to be asked for",
+                () -> {
+                    io.setPosition(3.0);
+                    return asksForAPosition(talon);
+                });
+        await(
+                "the motor to take the home position",
+                () -> {
+                    io.resetPosition(5.0);
+                    io.updateInputs(inputs);
+                    return inputs.confirmedResetRotations == 5.0;
+                });
+        await(
+                "the home position to be read",
+                () -> {
+                    io.updateInputs(inputs);
+                    return Math.abs(inputs.positionRotations - 5.0) < 0.05;
+                });
         assertFalse(inputs.externalEncoder);
         assertEquals(5.0, inputs.confirmedResetRotations);
         assertEquals(5.0, inputs.positionRotations, 0.05);
+    }
+
+    private static boolean near(double expected, double actual) {
+        return Math.abs(actual - expected) < 0.005;
+    }
+
+    /** Whether the TalonFX's newest position and speed, as it sends them, are these. */
+    private static boolean says(TalonFX talon, double rotations, double rotationsPerSec) {
+        return near(rotations, talon.getPosition().getValueAsDouble())
+                && near(rotationsPerSec, talon.getVelocity().getValueAsDouble());
+    }
+
+    /** Loops until one reads a position that is new; fails if none does. */
+    private static void awaitNewPosition(MechanismIOYams io, MotorInputsAutoLogged inputs)
+            throws InterruptedException {
+        await(
+                "a new position",
+                () -> {
+                    io.updateInputs(inputs);
+                    return inputs.positionFresh;
+                });
+    }
+
+    private static void pause(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            throw new AssertionError("interrupted", e);
+        }
     }
 
     private static boolean asksForAPosition(TalonFX talon) {

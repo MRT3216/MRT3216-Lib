@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.hardware.TalonFX;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /** Start-up for tests that use the motors Phoenix simulates. */
@@ -61,5 +62,32 @@ public final class SimulatedMotors {
             status = refresh.get();
         } while (!status.isOK() && System.nanoTime() < end);
         assertTrue(status.isOK(), "could not read the settings: " + status);
+    }
+
+    /**
+     * Writes settings to a device. Repeated until it says it took them, for the same reason as {@link
+     * #setRate}.
+     */
+    public static void write(Supplier<StatusCode> apply) {
+        long end = System.nanoTime() + (long) (START_LIMIT_SECS * 1e9);
+        StatusCode status;
+        do {
+            status = apply.get();
+        } while (!status.isOK() && System.nanoTime() < end);
+        assertTrue(status.isOK(), "could not write the settings: " + status);
+    }
+
+    /**
+     * Waits until {@code done} says yes, for a reading that has to arrive or a call that has to get
+     * through: on a busy machine no fixed time is long enough. {@code done} may send the call again.
+     */
+    public static void await(String what, BooleanSupplier done) throws InterruptedException {
+        long end = System.nanoTime() + (long) (START_LIMIT_SECS * 1e9);
+        boolean yes = done.getAsBoolean();
+        while (!yes && System.nanoTime() < end) {
+            Thread.sleep(5);
+            yes = done.getAsBoolean();
+        }
+        assertTrue(yes, "waited " + START_LIMIT_SECS + " s for " + what);
     }
 }

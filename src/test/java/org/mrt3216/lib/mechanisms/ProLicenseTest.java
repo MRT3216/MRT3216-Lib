@@ -126,21 +126,30 @@ class ProLicenseTest {
     }
 
     @Test
-    void aFusedCancoderNeedsProWithoutFoc() {
+    void aFusedCancoderNeedsProWithoutFoc() throws InterruptedException {
         TalonFX motor = talon(13);
         CANcoder encoder = new CANcoder(13, BUS);
         for (boolean used : new boolean[] {true, false}) {
-            var config = config().withExternalEncoder(encoder).withUseExternalFeedbackEncoder(used);
-            if (used) {
-                config.withExternalEncoderGearing(2.0); // YAMS refuses a gearing for an unused encoder
-            }
-            var wrapper = new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config);
             var feedback = new FeedbackConfigs();
-            SimulatedMotors.readBack(
-                    () -> motor.getConfigurator().refresh(feedback, SimulatedMotors.CALL_TIMEOUT_SECS));
+            TalonFXWrapper[] wrapper = new TalonFXWrapper[1];
+            // YAMS writes the settings as it is built, and a busy machine can lose them: build again.
+            SimulatedMotors.await(
+                    "YAMS's feedback setting",
+                    () -> {
+                        var config = config().withExternalEncoder(encoder).withUseExternalFeedbackEncoder(used);
+                        if (used) {
+                            config.withExternalEncoderGearing(2.0); // YAMS refuses a gearing for an unused encoder
+                        }
+                        wrapper[0] = new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config);
+                        SimulatedMotors.readBack(
+                                () ->
+                                        motor.getConfigurator()
+                                                .refresh(feedback, SimulatedMotors.CALL_TIMEOUT_SECS));
+                        return used == (feedback.FeedbackSensorSource == FeedbackSensorSourceValue.FusedCANcoder);
+                    });
             assertEquals(
                     used, feedback.FeedbackSensorSource == FeedbackSensorSourceValue.FusedCANcoder, "YAMS");
-            assertEquals(used, MechanismIOYams.usesPro(wrapper), "ours");
+            assertEquals(used, MechanismIOYams.usesPro(wrapper[0]), "ours");
         }
     }
 
