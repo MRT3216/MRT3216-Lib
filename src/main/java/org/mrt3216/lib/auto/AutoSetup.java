@@ -13,6 +13,7 @@ import org.littletonrobotics.junction.Logger;
 import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
 import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
+import org.mrt3216.lib.robot.NoAutoAlert;
 import org.mrt3216.lib.util.AllianceFlipUtil;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
@@ -106,9 +107,13 @@ public final class AutoSetup {
 
     /**
      * Builds the auto chooser from every PathPlanner auto in {@code deploy/pathplanner/autos},
-     * published and logged under {@code key}. Add test routines with {@code chooser.add(...)}.
+     * published and logged under {@code key}. Add test routines with {@code chooser.add(...)}. While the
+     * robot is disabled with "None" chosen, {@link NoAutoAlert} warns.
      */
     public static LoggedNetworkChooser<Command> buildAutoChooser(String key) {
-        return new LoggedNetworkChooser<>(key, AutoBuilder.buildAutoChooser());
+        LoggedNetworkChooser<Command> chooser =
+                new LoggedNetworkChooser<>(key, AutoBuilder.buildAutoChooser());
+        NoAutoAlert.watch(chooser);
+        return chooser;
     }
 }

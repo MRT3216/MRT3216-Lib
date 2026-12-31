@@ -76,7 +76,7 @@ exclusions for those targets so imported files keep Lib's formatting policy.
 A robot's `Robot` extends `MrtRobot`, passes a `RobotSetup` (name, mode, tuning mode, expected
 controller serial, its `BuildConstants`) and builds its `RobotContainer` in `createBody()`. The base
 sets up AdvantageKit logging for real, sim and replay; records robot and Lib git metadata; runs the
-wrong-robot serial check, command logging, `LoggedTracer` and a low-battery alert. Design:
+wrong-robot serial check, command logging, `LoggedTracer`, a low-battery alert and a no-auto-chosen alert. Design:
 `docs/design/robot-base.md`.
 
 `mrtlib.gradle` also guards event deploys (branch names starting with `event`): it refuses to

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.littletonrobotics.junction.Logger;
+import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
 import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.SeparateJvm;
 import org.mrt3216.lib.util.LoggedTunableNumber;
@@ -56,7 +57,8 @@ class MrtRobotLoopTest {
         LOW_BATTERY(MrtRobotLoopTest::lowBattery),
         MATCH(MrtRobotLoopTest::match),
         DRIVER_STATION(MrtRobotLoopTest::driverStation),
-        SYSTEM_LOAD(MrtRobotLoopTest::systemLoad);
+        SYSTEM_LOAD(MrtRobotLoopTest::systemLoad),
+        NO_AUTO(MrtRobotLoopTest::noAuto);
 
         private final SeparateJvm.Check check;
 
@@ -284,6 +286,64 @@ class MrtRobotLoopTest {
         mode(RobotMode.UTILITY, true);
         robot.loop();
         assertFalse(teleop.isScheduled(), "utility mode starts with nothing running");
+    }
+
+    private static void noAuto() throws InterruptedException {
+        TestRobot robot = TestRobot.start();
+        String practice = "Auto/NoneChosen";
+        String field = "Auto/NoneChosenOnField";
+        robot.loop();
+        assertFalse(LogCapture.alertOn(practice), "no chooser, no alert");
+
+        LoggedNetworkChooser<Command> chooser = new LoggedNetworkChooser<>("Auto Choices");
+        chooser.addDefault("None", Commands.none());
+        Command drive = Commands.idle().withName("Auto");
+        chooser.add("Drive", drive);
+        NoAutoAlert.watch(chooser);
+        robot.loop();
+        assertTrue(LogCapture.alertOn(practice));
+        assertFalse(LogCapture.alertOn(field));
+
+        DriverStationSim.setFmsAttached(true);
+        mode(RobotMode.AUTONOMOUS, false);
+        robot.loop();
+        assertTrue(LogCapture.alertOn(field), "stronger on the field");
+        assertFalse(LogCapture.alertOn(practice));
+
+        mode(RobotMode.AUTONOMOUS, true);
+        robot.loop();
+        assertFalse(LogCapture.alertOn(field), "too late to choose once enabled");
+        mode(RobotMode.AUTONOMOUS, false);
+        robot.loop();
+        assertTrue(LogCapture.alertOn(field));
+
+        // Picked on the dashboard. It arrives in the chooser a loop or so later.
+        try (var dashboard =
+                NetworkTableInstance.getDefault().getStringTopic("/Auto Choices/selected/tune").publish()) {
+            dashboard.set("Drive");
+            long deadline = System.nanoTime() + 10_000_000_000L;
+            while (chooser.get() != drive) {
+                assertTrue(System.nanoTime() < deadline, "the choice never arrived");
+                Thread.sleep(5);
+                robot.loop();
+            }
+            assertFalse(LogCapture.alertOn(field), "an auto is chosen");
+
+            TestRobot.auto = chooser.get();
+            mode(RobotMode.AUTONOMOUS, true);
+            robot.loop();
+            assertTrue(drive.isScheduled(), "the chosen auto still runs");
+
+            // "None" on purpose still works, and warns again while disabled.
+            mode(RobotMode.TELEOPERATED, false);
+            dashboard.set("None");
+            while (chooser.get() == drive) {
+                assertTrue(System.nanoTime() < deadline, "the choice never arrived");
+                Thread.sleep(5);
+                robot.loop();
+            }
+            assertTrue(LogCapture.alertOn(field));
+        }
     }
 
     private static void lowBattery() {
