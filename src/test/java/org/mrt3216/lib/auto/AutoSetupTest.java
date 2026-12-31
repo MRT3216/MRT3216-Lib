@@ -20,6 +20,7 @@ import com.pathplanner.lib.pathfinding.Pathfinding;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
 import org.mrt3216.lib.drive.GyroIO;
 import org.mrt3216.lib.drive.ModuleIO;
 import org.mrt3216.lib.drive.SwerveConfig;
@@ -193,6 +194,13 @@ class AutoSetupTest {
         boolean[] ended = {false};
         scheduler.onCommandFinish(command -> ended[0] |= command.getName().equals("PathfindingWarmup"));
         return ended;
+    }
+
+    /** Robots get the no-auto alert from the chooser alone, with no code of their own. */
+    @Test
+    void theAutoChooserIsWatchedForNone() {
+        LoggedNetworkChooser<Command> chooser = AutoSetup.buildAutoChooser("Auto Choices");
+        assertEquals("None", chooser.get().getName(), "PathPlanner's default is now ours");
     }
 
     /** For good: it must not go on at the next disable, with a path that is not its own. */

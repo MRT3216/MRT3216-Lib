@@ -32,9 +32,10 @@ import org.wpilib.util.Alert;
 
 /**
  * Shared robot start-up for MRT3216 robots: AdvantageKit logging, build metadata (robot and Lib),
- * the wrong-robot check, command logging, loop timing, the low-battery alert and the late-loop and stall alerts. A robot's
- * {@code Robot} extends this, passes a {@link RobotSetup}, and builds its container in
- * {@link #createBody()}, which runs after the logger has started.
+ * the wrong-robot check, command logging, loop timing, the low-battery alert, the no-auto-chosen
+ * alert and the late-loop and stall alerts. A robot's {@code Robot} extends this, passes a {@link
+ * RobotSetup}, and builds its container in {@link #createBody()}, which runs after the logger has
+ * started.
  */
 public abstract class MrtRobot extends LoggedRobot {
     /** Where the log goes on the robot (AdvantageKit's default), so the summary lands next to it. */
@@ -190,6 +191,7 @@ public abstract class MrtRobot extends LoggedRobot {
         // times.
         double nowSecs = logTimestampSecs(Logger.getTimestamp());
         updateLowBattery(nowSecs);
+        NoAutoAlert.update(summaryInputs.enabled, summaryInputs.fmsAttached);
         updateSummary(nowSecs);
         systemLoad.update();
     }
