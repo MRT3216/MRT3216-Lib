@@ -158,6 +158,22 @@ class SilentSteerMotorTest {
         assertEquals(-TURNING * RATIO, commanded(), 0.05, "it is made up for again once it is heard");
     }
 
+    /** One stop, then nothing more, as at the end of a command: the IO itself sends the stop again. */
+    @Test
+    void oneStopIsNotKeptTurningByASteerMotorThatWentSilent() throws Exception {
+        turnUntilReported(TURNING);
+        loop(0.0, TURNING); // the stop, with the steering made up for
+        setSteerRate(0.0);
+        double silentSince = lastMessageTime(turnVelocity);
+        while (now() < silentSince + STOP_LIMIT_SECS) {
+            Unmanaged.feedEnable(1000);
+            Thread.sleep(20);
+            module.periodic();
+        }
+        assertEquals(TURNING, turnVelocity.getValueAsDouble(), 0.05, "test setup: it is frozen");
+        assertEquals(0.0, commanded(), 1e-9);
+    }
+
     /**
      * While the steer motor is heard the command is what it always was, readings that come late
      * included: with one message every 50 ms, most loops use one that is a loop or two old.

@@ -279,17 +279,21 @@ class AutoSetupTest {
     void aPathDoesNotDriveWhileThePositionIsLost() {
         setEnabled(true);
         loops(1);
-        scheduler.schedule(straightPath());
+        Command follow = straightPath();
+        scheduler.schedule(follow);
         loops(50);
         assertTrue(drive.velocities.vx > 0.5, "driving first");
         drive.positionLost = true;
-        loops(1);
         for (int i = 0; i < 50; i++) {
             loops(1);
             assertEquals(0.0, drive.velocities.vx, 1e-9);
             assertEquals(0.0, drive.velocities.vy, 1e-9);
             assertEquals(0.0, drive.velocities.omega, 1e-9);
         }
+        assertTrue(scheduler.isScheduled(follow), "the path command runs on");
+        drive.positionLost = false;
+        loops(1);
+        assertTrue(Math.hypot(drive.velocities.vx, drive.velocities.vy) > 0.1, "drives again");
     }
 
     @Test

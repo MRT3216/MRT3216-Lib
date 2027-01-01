@@ -319,12 +319,6 @@ public class ModuleIOTalonFX implements ModuleIO {
             couplingStartTurnRotations = turnPosition.getValueAsDouble();
         }
 
-        // A stop may be sent only once (the end of a command), with the steering speed of that moment
-        // in it. The Talon would hold that, so send the stop again with this loop's steering speed.
-        if (holdingStop) {
-            setDriveVelocity(0.0);
-        }
-
         // Drive inputs
         inputs.driveConnected = driveConnectedDebounce.calculate(driveStatus.isOK());
         inputs.drivePositionRad =
@@ -352,6 +346,12 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnFeedbackFresh =
                 PhoenixOdometryThread.isArriving(turnVelocity, MAX_STEER_AGE_SECS)
                         && PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_STEER_AGE_SECS);
+        // A stop may be sent only once (the end of a command), with the steering speed of that moment
+        // in it. The Talon would hold that, so send the stop again with this loop's steering speed,
+        // or none if the steering is not heard: its last speed stays frozen.
+        if (holdingStop) {
+            sendDriveVelocity(0.0, inputs.turnFeedbackFresh ? turnVelocity.getValueAsDouble() : 0.0);
+        }
         inputs.turnAbsolutePosition = Rotation2d.fromRotations(turnAbsolutePosition.getValueAsDouble());
         inputs.turnPosition = Rotation2d.fromRotations(turnPosition.getValueAsDouble());
         inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());
@@ -466,12 +466,14 @@ public class ModuleIOTalonFX implements ModuleIO {
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
         holdingStop = velocityRadPerSec == 0.0;
+        sendDriveVelocity(velocityRadPerSec, turnVelocity.getValueAsDouble());
+    }
+
+    private void sendDriveVelocity(double velocityRadPerSec, double turnRotPerSec) {
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
         double velocityRotPerSec =
                 coupledDriveSetpoint(
-                        Units.radiansToRotations(velocityRadPerSec),
-                        turnVelocity.getValueAsDouble(),
-                        couplingRatio);
+                        Units.radiansToRotations(velocityRadPerSec), turnRotPerSec, couplingRatio);
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {
                     case Voltage -> velocityVoltageRequest.withVelocity(velocityRotPerSec);

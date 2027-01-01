@@ -66,10 +66,23 @@ class StopWhileSteeringTest {
                             () -> Math.abs(inputs.turnVelocityRadPerSec) > 6.0),
                     "the module is steering");
             io.setDriveVelocity(0.0); // one stop command, then nothing
+            assertTrue(
+                    loopsUntil(io, inputs, steering, () -> Math.abs(reference(drive) - 0.5) < 0.05),
+                    "the steering is made up for, told " + reference(drive) + " rotations/s");
 
             assertTrue(
                     loopsUntil(io, inputs, still, () -> Math.abs(reference(drive)) < 0.01),
                     "still told to turn at " + reference(drive) + " rotations/s");
+
+            // A later speed is not overwritten by the repeated stop
+            io.setDriveVelocity(4.0 * Math.PI); // 2 rotations/s
+            assertTrue(
+                    loopsUntil(io, inputs, still, () -> Math.abs(reference(drive) - 2.0) < 0.01),
+                    "told " + reference(drive) + " rotations/s");
+            for (int i = 0; i < 5; i++) {
+                io.updateInputs(inputs);
+            }
+            assertEquals(2.0, reference(drive), 0.01);
         }
     }
 
