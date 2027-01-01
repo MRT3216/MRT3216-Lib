@@ -380,12 +380,10 @@ public class Vision extends SubsystemBase {
             // One fault, one alert: a camera that is off because of an error is not unplugged.
             boolean disconnected = !cameraInputs.connected && !hasError;
             disconnectedAlerts[i].set(disconnected);
-            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Disconnected", disconnected);
             if (hasError) {
                 errorAlerts[i].setText(errorText);
             }
             errorAlerts[i].set(hasError);
-            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Error", hasError);
             // Forget the last frame while disconnected, so a reconnect doesn't read as a stall.
             lastFrameTimestamps[i] =
                     cameraInputs.connected
@@ -394,7 +392,6 @@ public class Vision extends SubsystemBase {
             double frameAge = now - lastFrameTimestamps[i];
             boolean stalled = isStalled(cameraInputs.connected, frameAge);
             stalledAlerts[i].set(stalled);
-            MatchSummary.shared().recordAlert("Vision/Camera" + i + "/Stalled", stalled);
 
             updateTagMapCheck(i);
 
@@ -482,7 +479,6 @@ public class Vision extends SubsystemBase {
             tagMapAlerts[i].setText(text);
         }
         tagMapAlerts[i].set(mismatched);
-        MatchSummary.shared().recordAlert("Vision/Camera" + i + "/TagMap", mismatched);
         String prefix = "Vision/Camera" + i + "/TagMapCheck/";
         Logger.recordOutput(prefix + "Mismatched", mismatched);
         Logger.recordOutput(prefix + "MedianErrorMeters", check.medianErrorMeters());

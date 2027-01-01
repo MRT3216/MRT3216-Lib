@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.fields.Field;
@@ -165,6 +166,7 @@ class VisionAlertsTest {
         for (int i = 0; i < Math.round(seconds / TICK); i++) {
             SimHooks.stepTiming(TICK);
             vision.periodic();
+            LogCapture.countAlerts();
         }
     }
 
@@ -191,7 +193,7 @@ class VisionAlertsTest {
     void aConnectedCameraThatSendsNoFramesIsCalledStalled() {
         Vision vision = vision(2);
         run(vision, 0.2);
-        int raised = timesRaised("Vision/Camera1/Stalled");
+        int raised = timesRaised(alertId(1, "Stalled"));
         cameras.get(1).sending = false;
 
         run(vision, 1.3);
@@ -202,7 +204,7 @@ class VisionAlertsTest {
         assertEquals(Alert.Level.MEDIUM, alert.level);
         assertFalse(isOn(0, "Stalled"), "the other camera still sends frames");
         assertFalse(isOn(1, "Disconnected"), "one fault, one alert");
-        assertEquals(raised + 1, timesRaised("Vision/Camera1/Stalled"));
+        assertEquals(raised + 1, timesRaised(alertId(1, "Stalled")));
 
         cameras.get(1).sending = true;
         run(vision, 0.02);
@@ -222,7 +224,7 @@ class VisionAlertsTest {
     void anUnpluggedCameraIsDisconnectedAndPluggingItInIsNotAStall() {
         Vision vision = vision(2);
         run(vision, 0.2);
-        int raised = timesRaised("Vision/Camera1/Disconnected");
+        int raised = timesRaised(alertId(1, "Disconnected"));
         cameras.get(1).connected = false;
         cameras.get(1).sending = false;
         run(vision, 3.0);
@@ -231,7 +233,7 @@ class VisionAlertsTest {
         assertEquals(Alert.Level.MEDIUM, alert.level);
         assertFalse(isOn(1, "Stalled"), "one fault, one alert");
         assertFalse(isOn(0, "Disconnected"));
-        assertEquals(raised + 1, timesRaised("Vision/Camera1/Disconnected"));
+        assertEquals(raised + 1, timesRaised(alertId(1, "Disconnected")));
 
         cameras.get(1).connected = true; // back, with its first frame still on the way
         run(vision, 0.1);
@@ -243,15 +245,15 @@ class VisionAlertsTest {
     void aCameraThatCannotBeReadCountsInTheMatchSummaryAsThatOnly() {
         Vision vision = vision(1);
         run(vision, 0.02);
-        int errors = timesRaised("Vision/Camera0/Error");
-        int disconnects = timesRaised("Vision/Camera0/Disconnected");
+        int errors = timesRaised(alertId(0, "Error"));
+        int disconnects = timesRaised(alertId(0, "Disconnected"));
         cameras.get(0).connected = false;
         cameras.get(0).sending = false;
         cameras.get(0).error = "wrong version";
         run(vision, 0.1);
         assertTrue(isOn(0, "Error"));
-        assertEquals(errors + 1, timesRaised("Vision/Camera0/Error"));
-        assertEquals(disconnects, timesRaised("Vision/Camera0/Disconnected"));
+        assertEquals(errors + 1, timesRaised(alertId(0, "Error")));
+        assertEquals(disconnects, timesRaised(alertId(0, "Disconnected")));
     }
 
     @Test

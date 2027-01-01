@@ -14,6 +14,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
+import org.wpilib.util.Alert;
+import org.mrt3216.lib.util.PhoenixUtil;
+import org.mrt3216.lib.mechanisms.MotorResetMonitor;
+import com.ctre.phoenix6.StatusCode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -58,7 +62,8 @@ class MrtRobotLoopTest {
         MATCH(MrtRobotLoopTest::match),
         DRIVER_STATION(MrtRobotLoopTest::driverStation),
         SYSTEM_LOAD(MrtRobotLoopTest::systemLoad),
-        NO_AUTO(MrtRobotLoopTest::noAuto);
+        NO_AUTO(MrtRobotLoopTest::noAuto),
+        ALERTS(MrtRobotLoopTest::alerts);
 
         private final SeparateJvm.Check check;
 
@@ -384,6 +389,41 @@ class MrtRobotLoopTest {
         robot.loop();
         assertFalse(LogCapture.alertOn(alert));
         assertFalse(robot.log.flag(output));
+    }
+
+    /**
+     * Issue #188: the summary has every alert that is on, without being told about any: the Lib's, a
+     * robot's own, and one raised in the very loop the summary is read.
+     */
+    private static void alerts() {
+        TestRobot robot = TestRobot.start();
+        Alert own = new Alert("Testy/Own", "A robot's own alert.", Alert.Level.LOW);
+        Alert grouped = new Alert("Shooter", "Jammed", "A grouped alert.", Alert.Level.MEDIUM);
+        robot.loop();
+        assertSummary("\"alertsRaised\":{}");
+
+        MotorResetMonitor rebooted = new MotorResetMonitor("Test/Pivot");
+        MotorResetMonitor lost = new MotorResetMonitor("Test/Hood");
+        SubsystemBase mechanism =
+                new SubsystemBase() {
+                    @Override
+                    public void periodic() {
+                        own.set(true);
+                        grouped.set(true);
+                        rebooted.markHomed();
+                        rebooted.update(true);
+                        lost.markLost();
+                        PhoenixUtil.tryUntilOk("Test config", 1, () -> StatusCode.GeneralError);
+                    }
+                };
+        robot.loop();
+        String raised =
+                "\"alertsRaised\":{\"PhoenixConfig/Test config\":1,\"Shooter/Jammed\":1,"
+                        + "\"Test/Hood/Reset\":1,\"Test/Pivot/Reset\":1,\"Testy/Own\":1}";
+        assertSummary(raised);
+        robot.loops(3);
+        assertSummary(raised); // still on is not raised again
+        mechanism.getName();
     }
 
     /** Files the match summary was asked to write, name then content. */

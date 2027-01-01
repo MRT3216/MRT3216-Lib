@@ -4,6 +4,7 @@
 package org.mrt3216.lib.util;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,7 +25,9 @@ import org.littletonrobotics.junction.Logger;
  *       MrtRobot} does these.
  *   <li>{@link #recordConnection}: each drive device (gyro, module motors) and any device you add.
  *   <li>{@link #recordVision}: accepted and rejected measurements per camera.
- *   <li>{@link #recordAlert}: raised alerts, counted when they turn on.
+ *   <li>{@link #recordActiveAlerts}: every alert that is on, counted when it turns on. {@code
+ *       MrtRobot} does this for all alerts, a robot's own included: just raise a WPILib {@code
+ *       Alert}.
  *   <li>{@link #recordMotorTemperature}: peak temperature per named motor.
  * </ul>
  *
@@ -59,6 +62,7 @@ public final class MatchSummary {
     private final Map<String, Integer> visionRejected = new TreeMap<>();
     private final Map<String, Boolean> alertActive = new TreeMap<>();
     private final Map<String, Integer> alertCounts = new TreeMap<>();
+    private Set<String> listedAlerts = new TreeSet<>();
     private final Map<String, Double> peakTemperatures = new TreeMap<>();
     private double lastLogSecs = Double.NaN;
 
@@ -175,7 +179,25 @@ public final class MatchSummary {
     }
 
     /**
-     * Records an alert's state; counts each time it turns on.
+     * Records the whole list of alerts that are on; each one counts each time it turns on, and an id
+     * that was in the last list but not in this one is off.
+     *
+     * @param activeIds the ids of the alerts that are on now
+     */
+    public synchronized void recordActiveAlerts(String... activeIds) {
+        Set<String> listed = new TreeSet<>(Arrays.asList(activeIds));
+        for (String id : listedAlerts) {
+            if (!listed.contains(id)) {
+                recordAlert(id, false);
+            }
+        }
+        listed.forEach(id -> recordAlert(id, true));
+        listedAlerts = listed;
+    }
+
+    /**
+     * Records an alert's state; counts each time it turns on. For something that is not a WPILib
+     * alert: {@link #recordActiveAlerts} already has those.
      *
      * @param alertId the alert's id, for example {@code Drive/GyroDisconnected}
      * @param active whether it is on now

@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.util.MatchSummary;
 import org.mrt3216.lib.vision.VisionIO.FrameObservation;
 import org.mrt3216.lib.vision.VisionIO.TagObservation;
@@ -297,9 +298,10 @@ class TagMapCheckTest {
         String text = vision.tagMapText(0);
         assertTrue(isAlertOn(text));
         assertTrue(Arrays.stream(AlertSim.getActive()).noneMatch(alert -> alert.text.isEmpty()));
+        LogCapture.countAlerts();
         String summary = MatchSummary.shared().toJson();
-        assertTrue(summary.contains("\"Vision/Camera0/TagMap\":"), summary);
-        assertFalse(summary.contains("\"Vision/Camera1/TagMap\":"), summary);
+        assertTrue(summary.contains("\"Vision/tag-map-wrong/TagMap\":"), summary);
+        assertFalse(summary.contains("\"Vision/tag-map-right/TagMap\":"), summary);
 
         // The right map is uploaded: the alert goes away.
         firstMap.set(UnaryOperator.identity());
