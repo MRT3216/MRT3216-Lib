@@ -25,18 +25,16 @@ repo's settings are in `agent-workflow.json`. Project specifics:
 <!-- agent-workflow:begin -->
 ## Multi-agent workflow (shared; do not edit here)
 
-Synced from the agent-workflow repo (`npx --no-install agent-workflow rules sync`); a project edit is overwritten and `npm test` fails until it matches. Project rules go outside the markers. **These lines are the rules in short; the full text of every rule is in `node_modules/agent-workflow/rules/shared-rules-detail.md`, and it binds you too: always before dispatch, review or merge work, and whenever your task touches a rule, read that rule's section (its rule map names it; a mixed task may need several); you need not read the sections your task does not touch.**
+Synced by `npx --no-install agent-workflow rules sync`; `npm test` fails on edits; project rules go outside the markers. **These are short forms. The full rules in `node_modules/agent-workflow/rules/shared-rules-detail.md` bind you too: read the section for any rule your task touches (its rule map names it), always before dispatch, review or merge work.**
 
-- **Worktree and branch:** own worktree, branch `<agent>/<topic>`; never write to another agent's worktree; changes reach main only by PR; the main checkout is for releases only (on main, clean, no edits). Run `git worktree list` and `git status --short --branch` before editing.
-- **Tools missing in a cloud session** (the install cannot fetch the private `agent-workflow` package): attach `CSGuy57/agent-workflow` read-only with the `add_repo` tool, then install again; if git still tries SSH, first run `git config --global --add url.https://github.com/.insteadOf X` twice, with X as `ssh://git@github.com/` and as `git@github.com:`. If it cannot be attached, say so in the PR body, check the open PRs, pushed branches and issue comments on GitHub before you start, and leave the merge to a session that has the tools.
-- **Claim:** work beyond one session gets a draft PR; run `npx --no-install agent-workflow status` first (work with an open PR, a pushed branch or a worktree belongs to that agent unless the owner says otherwise); at most three code-writing tasks in flight.
-- **Dispatch and phases:** `/dispatch`; Claude cloud threads and Duet develop, Antigravity never; the plan names a primary and fallback agent.
-- **Review:** a Claude PR needs a non-Claude review of its head SHA (new Verdict after any re-push); high-risk adds `--high-risk`; the PR body names the reviewer.
-- **Handoff in the PR body:** Goal, Done (SHA), User-facing change, Verification, Next step, Open questions.
-- **Approvals:** push your own agent branch and open or update its PR freely, never push main; tag, release, deploy and any change to permission or settings files only after the owner's yes in chat.
-- **Merging:** CI green and `agent-workflow/review` clear, then `npx --no-install agent-workflow gate --merge`; the gate stops for the owner on high-risk work, CI, deploys, releases, secrets, settings files or this block.
+- **Worktree:** own worktree and `<agent>/<topic>` branch, never another agent's; main changes only by PR; the main checkout is for releases only (on main, clean, no edits). Before editing: `git worktree list`, `git status --short --branch`.
+- **Cloud session without the tools** (private package won't install): attach `CSGuy57/agent-workflow` read-only with `add_repo`, reinstall; if git still tries SSH, first run `git config --global --add url.https://github.com/.insteadOf X` for X = `ssh://git@github.com/` and `git@github.com:`. If it can't be attached: say so in the PR body, check open PRs, pushed branches and issue comments before starting, and don't merge.
+- **Claim:** run `npx --no-install agent-workflow status` first; an open PR, pushed branch or worktree means the work is that agent's unless the owner says otherwise. Work beyond one session gets a draft PR. At most three code-writing tasks in flight.
+- **Review:** a Claude PR needs a non-Claude review of its head SHA (again after any push); high-risk adds `--high-risk`; the PR body names the reviewer.
+- **PR body:** Goal, Done (SHA), User-facing change, Verification, Next step, Open questions.
+- **Approvals:** push your own branch and open or update its PR freely, never push main; tag, release, deploy or change permission or settings files only after the owner's yes in chat.
+- **Merge:** when CI is green and `agent-workflow/review` clear, `npx --no-install agent-workflow gate --merge`, which stops where the owner must decide.
+- **Secrets and tests:** the key is `MRT_ANTHROPIC_KEY`, never `ANTHROPIC_API_KEY`; never copy secrets into a worktree; run tests before every push, never skip or weaken one.
+- **Owner:** plain words, one question at a time as choices, recommended first; run tools yourself.
 - **Close finished threads** once the PR is merged or handed off.
-- **Secrets:** the key is `MRT_ANTHROPIC_KEY`, never `ANTHROPIC_API_KEY`; never copy secrets into a worktree.
-- **Tests:** run the project's tests before every push; never skip or weaken one.
-- **Owner:** plain, one question at a time as choices, recommended first, run tools yourself.
 <!-- agent-workflow:end -->
