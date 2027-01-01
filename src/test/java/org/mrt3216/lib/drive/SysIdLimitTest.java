@@ -262,6 +262,15 @@ class SysIdLimitTest {
         assertEquals(7.0, io[2].commandedVolts, 1e-9, "just under it, the test runs");
     }
 
+    /** A button holds one command object and schedules it each time it is pressed. */
+    @Test
+    void theSameCommandRunsAgainFromWhereItThenStarts() {
+        Command test = drive.sysIdDynamic(Direction.FORWARD, 2.0);
+        double first = run(test);
+        assertUsedMostOf(2.0, first, "the first run");
+        assertUsedMostOf(2.0, run(test), "the second run"); // measured from its own start
+    }
+
     /** It could not stop inside this room again after even one loop of driving. */
     @Test
     void aRoomTooSmallToStopInGetsNoVoltage() {

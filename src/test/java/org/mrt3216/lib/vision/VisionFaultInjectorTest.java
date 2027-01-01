@@ -196,7 +196,7 @@ class VisionFaultInjectorTest {
     void anOlderFrameThatGetsThroughGivesItsOwnTargetForItsOwnTime() {
         VisionFaultInjector faults = new VisionFaultInjector();
         VisionIOInputs in = onlyTheOlderFrameGetsThrough(faults);
-        // Best tag first: 45 degrees to the right and level, then one straight ahead.
+        // Best tag first: 45 degrees to the right and level, then one 9.5 degrees to the left.
         Transform3d right = new Transform3d(new Translation3d(2.0, -2.0, 0.0), Rotation3d.ZERO);
         in.tags =
                 new TagObservation[] {
@@ -217,6 +217,25 @@ class VisionFaultInjectorTest {
         in = withTarget(inputs(1.36), 9.0);
         faults.apply(in);
         assertFalse(in.hasTarget, "0.26 s old");
+    }
+
+    /** Of several older frames that get through, the newest one's target is kept. */
+    @Test
+    void theNewestOfTheOlderFramesGivesTheTarget() {
+        VisionFaultInjector faults = new VisionFaultInjector().setDropWindow(1.17, 9.0);
+        VisionIOInputs in = withTarget(inputs(1.10, 1.15, 1.20), 9.0); // 1.20 is dropped
+        Transform3d right = new Transform3d(new Translation3d(2.0, -2.0, 0.0), Rotation3d.ZERO);
+        Transform3d left = new Transform3d(new Translation3d(2.0, 2.0, 0.0), Rotation3d.ZERO);
+        in.tags =
+                new TagObservation[] {
+                    new TagObservation(0, 1, right, right, 0.1, false),
+                    new TagObservation(1, 2, left, left, 0.1, false),
+                    in.tags[2]
+                };
+        faults.apply(in);
+        assertEquals(2, in.frames.length);
+        assertTrue(in.hasTarget);
+        assertEquals(-45.0, in.latestTargetObservation.tx().getDegrees(), 1e-9);
     }
 
     @Test

@@ -207,6 +207,7 @@ class GyroReturnTest {
                         && Math.abs(yaw.getValueAsDouble() - degrees) < 0.01)
                 && System.nanoTime() < end);
         assertEquals(degrees, yaw.getValueAsDouble(), 0.01, "the simulated yaw never came");
+        assertTrue(PhoenixOdometryThread.isArriving(yaw), "only an old reading of the simulated yaw");
     }
 
     private GyroIO spied(GyroIO io) {
