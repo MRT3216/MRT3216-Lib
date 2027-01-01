@@ -147,6 +147,7 @@ class VisionCorrectionsTest {
         apply(List.of(seen(1.9, 5.0, 3.0, 0.02)));
         estimator.resetPosition(Rotation2d.ZERO, wheels(2.0), Pose2d.ZERO);
         corrections.reset(2.0);
+        assertEquals(0, corrections.keptCount(), "a reset forgets what it kept");
         for (int i = 101; i <= 110; i++) {
             estimator.updateWithTime(i * 0.02, Rotation2d.ZERO, wheels(2.0));
             corrections.odometryUpdated(i * 0.02, new double[] {i * 0.02});
@@ -202,6 +203,19 @@ class VisionCorrectionsTest {
         kept.odometryUpdated(5.6, new double[] {5.59, 5.6});
         kept.add(Pose2d.ZERO, 5.5, stdDevs);
         assertEquals(List.of(4.9, 5.1, 5.105, 5.5), given);
+    }
+
+    /** A camera's clock can be a little ahead: such a frame is used, and kept. */
+    @Test
+    void aFrameAheadOfTheOdometryIsUsedAndKept() {
+        List<Double> given = new ArrayList<>();
+        VisionCorrections kept = new VisionCorrections((pose, timestamp, stdDevs) -> given.add(timestamp));
+        Matrix<N3, N1> stdDevs = seen(0, 0, 0, 0.05).stdDevs();
+        kept.odometryUpdated(5.0, new double[] {5.0});
+        assertTrue(kept.add(Pose2d.ZERO, 5.01, stdDevs));
+        kept.add(Pose2d.ZERO, 4.9, stdDevs);
+        assertEquals(List.of(5.01, 4.9, 5.01), given, "given again after the older one");
+        assertEquals(2, kept.keptCount());
     }
 
     @Test

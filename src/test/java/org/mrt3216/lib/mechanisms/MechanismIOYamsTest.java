@@ -14,6 +14,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.configs.FeedbackConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.DutyCycleOut;
 import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.CANdi;
@@ -563,21 +564,6 @@ class MechanismIOYamsTest {
         assertEquals(2.0, inputs.positionRotations, 0.005);
     }
 
-    /** YAMS reads the position a little later than its time is read; {@code meanwhile} runs in between. */
-    private static SmartMechanism slowlyRead(int canId, Runnable meanwhile) {
-        var config =
-                new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
-        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(canId, new CANBus("")));
-        return new BareMechanism(
-                new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
-                    @Override
-                    public Angle getMechanismPosition() {
-                        meanwhile.run();
-                        return super.getMechanismPosition();
-                    }
-                });
-    }
-
     @Test
     void aMotorReadingFromBeforeAResetIsNotNewAfterIt() throws InterruptedException {
         SmartMechanism mechanism = mechanism(18);
@@ -603,8 +589,19 @@ class MechanismIOYamsTest {
         double[] time = {1.0};
         double[] step = {0.0};
         assertTrue(HAL.initialize());
+        var config = new SmartMotorControllerConfig(new SubsystemBase() {}).withGearing(10.0);
+        TalonFX motor = SimulatedMotors.awaitAnswer(new TalonFX(59, new CANBus("")));
+        // The position is the time it is read at, so the log says which reading it holds.
         SmartMechanism mechanism =
-                slowlyRead(59, () -> time[0] += step[0]);
+                new BareMechanism(
+                        new TalonFXWrapper(motor, DCMotor.getKrakenX60(1), config) {
+                            @Override
+                            public Angle getMechanismPosition() {
+                                Angle value = Rotations.of(time[0]);
+                                time[0] += step[0];
+                                return value;
+                            }
+                        });
         MechanismIOYams io =
                 new MechanismIOYams(mechanism, () -> true, () -> false, r -> true, () -> time[0]);
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
@@ -613,6 +610,8 @@ class MechanismIOYamsTest {
         step[0] = 1.0;
         io.updateInputs(inputs);
         assertTrue(inputs.positionFresh);
+        // Read at 2, which moved on to 3: read again there, and no third time.
+        assertEquals(3.0, inputs.positionRotations, 1e-9, "the second reading");
         step[0] = 0.0;
         io.updateInputs(inputs);
         assertFalse(inputs.positionFresh);
@@ -791,6 +790,26 @@ class MechanismIOYamsTest {
                             io.setPosition(3.0);
                             assertFalse(asksForAPosition(talon), what);
                             return !(talon.getAppliedControl() instanceof VoltageOut);
+                        });
+                var refused = talon.getAppliedControl();
+                assertTrue(
+                        refused instanceof DutyCycleOut stop && stop.Output == 0.0,
+                        "asks for no output, not " + refused.getName() + " " + refused.getControlInfo() + ", " + what);
+                // The encoder is the sensor the motor really has.
+                var applied = new FeedbackConfigs();
+                SimulatedMotors.readBack(() -> talon.getConfigurator().refresh(applied));
+                assertEquals(
+                        kind == 0
+                                ? FeedbackSensorSourceValue.FusedCANcoder
+                                : FeedbackSensorSourceValue.FusedCANdiPWM1,
+                        applied.FeedbackSensorSource,
+                        what);
+                // Speed control needs no position to be right, so it is not refused.
+                await(
+                        "a speed to be asked for, " + what,
+                        () -> {
+                            io.setVelocity(2.0);
+                            return talon.getAppliedControl().getName().contains("Velocity");
                         });
                 await(
                         "the encoder's position, " + what,

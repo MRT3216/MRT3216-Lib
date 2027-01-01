@@ -552,6 +552,10 @@ class MrtRobotLoopTest {
         robot.loop();
         Thread.sleep(150);
         loopUntil(robot, () -> robot.log.has(share) && robot.log.number(share) >= 0.2);
+        // Late for longer than the 5 s the overrun alert waits for, so that counting disabled time
+        // would show.
+        long late = System.nanoTime();
+        loopUntil(robot, () -> System.nanoTime() - late > 7_000_000_000L);
         assertFalse(LogCapture.alertOn("Robot/LoopOverruns"), "nobody drives a disabled robot");
         assertFalse(LogCapture.alertOn("Robot/LoopStall"), "nobody drives a disabled robot");
 

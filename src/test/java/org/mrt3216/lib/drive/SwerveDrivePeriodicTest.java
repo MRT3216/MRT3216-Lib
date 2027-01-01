@@ -46,6 +46,18 @@ class SwerveDrivePeriodicTest {
         Rotation2d[] turnPositions = new Rotation2d[] {};
         double driveVelocityRadPerSec = 0.0;
         Rotation2d turnPosition = Rotation2d.ZERO;
+        double driveOpenLoop = Double.NaN;
+        double turnOpenLoop = Double.NaN;
+
+        @Override
+        public void setDriveOpenLoop(double output) {
+            driveOpenLoop = output;
+        }
+
+        @Override
+        public void setTurnOpenLoop(double output) {
+            turnOpenLoop = output;
+        }
 
         /** One sample at the given absolute travel, so the drive's history catches up. */
         void flush(double meters, double t) {
@@ -155,6 +167,30 @@ class SwerveDrivePeriodicTest {
         assertEquals(2.0, drive.getSimTruePose().getX(), EPS);
         assertEquals(3.05, drive.getSimTruePose().getY(), EPS);
         assertEquals(90.0, drive.getSimTruePose().getRotation().getDegrees(), EPS);
+
+        // Placed again, and then the robot is told of two places: it stays where it was put.
+        Pose2d again = new Pose2d(7.0, 2.0, Rotation2d.fromDegrees(-45.0));
+        drive.setSimTruePose(again);
+        assertEquals(again, drive.getSimTruePose(), "placed a second time");
+        drive.setPose(believed);
+        assertEquals(again, drive.getSimTruePose());
+        drive.setPose(Pose2d.ZERO);
+        assertEquals(again, drive.getSimTruePose());
+    }
+
+    /** Or a setpoint from before the disable would still be there at the next enable. */
+    @Test
+    void aDisabledRobotStopsItsModulesInEveryLoop() {
+        flush();
+        for (FakeModuleIO m : modules) {
+            m.driveOpenLoop = Double.NaN;
+            m.turnOpenLoop = Double.NaN;
+        }
+        drive.periodic();
+        for (FakeModuleIO m : modules) {
+            assertEquals(0.0, m.driveOpenLoop);
+            assertEquals(0.0, m.turnOpenLoop);
+        }
     }
 
     /** Away from the field's corner, so that turning around that corner would show. */

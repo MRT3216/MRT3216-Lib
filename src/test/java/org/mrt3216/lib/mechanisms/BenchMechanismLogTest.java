@@ -41,6 +41,7 @@ class BenchMechanismLogTest {
             DriverStationSim.setEnabled(true);
             DriverStationSim.notifyNewData();
             double[] position = {0.0};
+            boolean[] rebooted = {false};
             BenchMechanism mechanism =
                     new BenchMechanism(
                             "Test/Log",
@@ -51,6 +52,7 @@ class BenchMechanismLogTest {
                                             inputs.positionRotations = position[0];
                                             inputs.positionFresh = true;
                                             inputs.positionTimed = true;
+                                            inputs.resetOccurred = rebooted[0];
                                         }
                                     },
                             0.02);
@@ -70,6 +72,13 @@ class BenchMechanismLogTest {
                 assertEquals(2.0, log.number(OUTPUTS + "GoalRotations"));
                 assertEquals(next == 2.01, log.flag(OUTPUTS + "AtSetpoint"), "two readings there, at " + next);
             }
+
+            rebooted[0] = true;
+            log.loop(mechanism::periodic);
+            rebooted[0] = false;
+            assertTrue(log.flag(INPUTS + "ResetOccurred"), "the log says that the motor rebooted");
+            assertTrue(log.flag(OUTPUTS + "PositionLost"), "and what that meant");
+            assertTrue(Double.isNaN(log.number(OUTPUTS + "GoalRotations")), "the goal is dropped");
 
             mechanism.setHome(0.5);
             log.loop(mechanism::periodic);

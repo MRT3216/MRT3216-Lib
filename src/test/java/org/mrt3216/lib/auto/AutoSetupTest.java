@@ -239,15 +239,27 @@ class AutoSetupTest {
         return AutoBuilder.followPath(path);
     }
 
-    /** Along {@link #straightPath}; the position jumps back by some meters after 1 s. */
-    private double[] fastestAndLastX(double jump) {
+    /** A fresh start with this limit, or with none. */
+    private void bootWithLimit(double limit) {
+        shutDown();
+        boot();
+        AutoBuilder.resetForTesting();
+        if (Double.isInfinite(limit)) {
+            AutoSetup.configurePathPlanner(drive);
+        } else {
+            AutoSetup.configurePathPlanner(drive, limit);
+        }
+    }
+
+    /** Along {@link #straightPath}; the position jumps back by some meters after so many loops. */
+    private double[] fastestAndLastX(double jump, int jumpAtLoop) {
         setEnabled(true);
         loops(1);
         Command follow = straightPath();
         scheduler.schedule(follow);
         double fastest = 0.0;
         for (int i = 0; i < 400 && (i == 0 || scheduler.isScheduled(follow)); i++) {
-            if (i == 50) {
+            if (i == jumpAtLoop) {
                 drive.pose = new Pose2d(drive.pose.getX() - jump, drive.pose.getY(), Rotation2d.ZERO);
             }
             loops(1);
@@ -259,12 +271,35 @@ class AutoSetupTest {
 
     @Test
     void aPositionJumpInAPathIsNotChasedFasterThanTheCap() {
+        for (double limit : new double[] {2.5, 2.2}) {
+            for (double jump : new double[] {0.3, 1.0}) {
+                bootWithLimit(limit);
+                double[] result = fastestAndLastX(jump, 50);
+                String what = " after a jump of " + jump + " m with a limit of " + limit;
+                assertEquals(limit, result[0], 1e-6, "top speed" + what);
+                assertEquals(GOAL.getX(), result[1], 0.05, "the end" + what);
+            }
+        }
+    }
+
+    /**
+     * 0.2 s before the planned end there is no time to make up a jump: the command ends on time and the
+     * robot stops short, with a limit or without one. The limit can only add to the distance.
+     */
+    @Test
+    void aJumpLateInAPathLeavesTheRobotShortWithOrWithoutALimit() {
         for (double jump : new double[] {0.3, 1.0}) {
-            shutDown();
-            boot();
-            double[] result = fastestAndLastX(jump);
-            assertEquals(2.5, result[0], 1e-6, "top speed after a jump of " + jump + " m");
-            assertEquals(GOAL.getX(), result[1], 0.05, "the end after a jump of " + jump + " m");
+            bootWithLimit(Double.POSITIVE_INFINITY);
+            double shortFree = GOAL.getX() - fastestAndLastX(jump, 140)[1];
+            bootWithLimit(2.5);
+            double[] capped = fastestAndLastX(jump, 140);
+            double shortCapped = GOAL.getX() - capped[1];
+            String what = " for a jump of " + jump + " m: " + shortFree + " free, " + shortCapped + " capped";
+
+            assertTrue(capped[0] <= 2.5 + 1e-6, "top speed " + capped[0] + what);
+            assertTrue(shortFree > 0.05, "short without a limit" + what);
+            assertTrue(shortCapped >= shortFree - 0.005, "no better with a limit" + what);
+            assertTrue(shortCapped < 0.6 * jump, "most of the way still" + what);
         }
     }
 
@@ -283,10 +318,7 @@ class AutoSetupTest {
     @Test
     void theCapKeepsTheDirectionAndTheTurningSpeedAndIsOffUnlessAskedFor() {
         ChassisVelocities capped = commandAfterADiagonalJump();
-        shutDown();
-        boot();
-        AutoBuilder.resetForTesting();
-        AutoSetup.configurePathPlanner(drive); // no limit
+        bootWithLimit(Double.POSITIVE_INFINITY);
         ChassisVelocities free = commandAfterADiagonalJump();
 
         // 2 m/s planned, plus 5 times the error of 0.6 m and 0.4 m; turning back at 5 times 20 degrees.
@@ -297,6 +329,13 @@ class AutoSetupTest {
         assertEquals(free.vx * 2.5 / freeSpeed, capped.vx, 1e-6);
         assertEquals(free.vy * 2.5 / freeSpeed, capped.vy, 1e-6);
         assertEquals(free.omega, capped.omega, 1e-6);
+
+        // A limit above what is asked for changes nothing.
+        bootWithLimit(freeSpeed + 0.5);
+        ChassisVelocities underTheLimit = commandAfterADiagonalJump();
+        assertEquals(free.vx, underTheLimit.vx, 1e-6);
+        assertEquals(free.vy, underTheLimit.vy, 1e-6);
+        assertEquals(free.omega, underTheLimit.omega, 1e-6);
     }
 
     @Test
@@ -307,17 +346,18 @@ class AutoSetupTest {
         scheduler.schedule(toGoal);
         awaitTheLastPath();
         double fastest = 0.0;
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < 500 && scheduler.isScheduled(toGoal); i++) {
             loops(1);
             fastest = Math.max(fastest, Math.hypot(drive.velocities.vx, drive.velocities.vy));
         }
+        assertFalse(scheduler.isScheduled(toGoal), "never ended, at " + drive.pose);
         assertEquals(2.5, fastest, 1e-6);
     }
 
     /** Passes already and must keep passing. */
     @Test
     void aPathWithoutAJumpIsDrivenAsPlanned() {
-        double[] result = fastestAndLastX(0.0);
+        double[] result = fastestAndLastX(0.0, 50);
         assertEquals(2.0, result[0], 0.05);
         assertEquals(GOAL.getX(), result[1], 0.05);
     }

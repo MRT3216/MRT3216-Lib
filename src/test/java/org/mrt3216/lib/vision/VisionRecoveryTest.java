@@ -513,6 +513,7 @@ class VisionRecoveryTest {
             restarted("restart" + turned, turned);
             vision.correctHeadingAfterRestart();
             Pose2d truth = drive.getSimTruePose();
+            assertEquals(turned, truth.getRotation().getDegrees(), 1e-9, "turned by this much");
             int headingsSet = drive.headingSetCount();
             ticks(20, 0.0);
             assertEquals(0.0, drive.getRotation().getDegrees(), 1e-9, "not after 0.4 s");

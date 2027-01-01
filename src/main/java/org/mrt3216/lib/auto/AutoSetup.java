@@ -44,7 +44,8 @@ public final class AutoSetup {
      *
      * @param maxPathSpeedMps the fastest any PathPlanner command may drive, pathfinding included; choose
      *     it a little above the fastest speed of any planned path or pathfinding command, such as 2.5 for
-     *     2.0 m/s, because a command planned faster than the limit falls behind its plan
+     *     2.0 m/s, because a command planned faster than the limit falls behind its plan. The limit is on
+     *     driving speed only, not on turning speed.
      */
     public static void configurePathPlanner(SwerveDrive drive, double maxPathSpeedMps) {
         if (!(maxPathSpeedMps > 0.0)) { // also refuses NaN
