@@ -50,6 +50,7 @@ class AutoSetupTest {
     private static final class PerfectDrive extends SwerveDrive {
         Pose2d pose = START;
         ChassisVelocities velocities = new ChassisVelocities();
+        boolean positionLost = false;
 
         PerfectDrive() {
             super(config(), new GyroIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {});
@@ -61,6 +62,11 @@ class AutoSetupTest {
         @Override
         public Pose2d getPose() {
             return pose;
+        }
+
+        @Override
+        public boolean isPositionLost() {
+            return positionLost;
         }
 
         @Override
@@ -267,6 +273,23 @@ class AutoSetupTest {
         }
         assertFalse(scheduler.isScheduled(follow));
         return new double[] {fastest, drive.pose.getX()};
+    }
+
+    @Test
+    void aPathDoesNotDriveWhileThePositionIsLost() {
+        setEnabled(true);
+        loops(1);
+        scheduler.schedule(straightPath());
+        loops(50);
+        assertTrue(drive.velocities.vx > 0.5, "driving first");
+        drive.positionLost = true;
+        loops(1);
+        for (int i = 0; i < 50; i++) {
+            loops(1);
+            assertEquals(0.0, drive.velocities.vx, 1e-9);
+            assertEquals(0.0, drive.velocities.vy, 1e-9);
+            assertEquals(0.0, drive.velocities.omega, 1e-9);
+        }
     }
 
     @Test

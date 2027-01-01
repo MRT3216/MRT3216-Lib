@@ -56,7 +56,15 @@ public final class AutoSetup {
                 drive::getPose,
                 drive::setPose,
                 drive::getChassisVelocities,
-                velocities -> drive.runVelocity(limitSpeed(velocities, maxPathSpeedMps)),
+                // With the position lost the controller would push ever harder against a pose that
+                // no longer moves, so stop instead. The path command itself runs on.
+                velocities -> {
+                    if (drive.isPositionLost()) {
+                        drive.stop();
+                    } else {
+                        drive.runVelocity(limitSpeed(velocities, maxPathSpeedMps));
+                    }
+                },
                 new PPHolonomicDriveController(
                         config.pathTranslationPid(), config.pathRotationPid()),
                 config.pathPlannerConfig(),
