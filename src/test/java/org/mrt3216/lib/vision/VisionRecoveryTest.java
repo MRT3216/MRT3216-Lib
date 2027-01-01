@@ -409,6 +409,19 @@ class VisionRecoveryTest {
         assertFalse(fused.isEmpty(), "still refusing every position after 11 seconds");
     }
 
+    /** A robot keeping its own trust in the position needs to hear of the refusal. */
+    @Test
+    void aViewRefusedForTheHeadingSaysWhenItWasTaken() {
+        withCameras("refusal-time");
+        assertEquals(Double.NEGATIVE_INFINITY, vision.lastHeadingRefusalSecs());
+        fused.clear();
+        cameras.get(0).wrongTurn = new Rotation3d(0.0, 0.0, Math.PI / 2);
+        ticks(1, 0.0);
+        assertEquals(0, fused.size());
+        assertEquals(
+                Timer.getTimestamp() - cameras.get(0).ageSecs, vision.lastHeadingRefusalSecs(), 1e-6);
+    }
+
     /** A solve that is wrong in another way too says nothing about the robot's heading. */
     @Test
     void aSolveOffTheFloorIsNoEvidenceAboutTheHeading() {
@@ -454,6 +467,7 @@ class VisionRecoveryTest {
         ticks(60, 0.0);
         assertEquals(0, fused.size());
         assertFalse(vision.isHeadingMismatched());
+        assertEquals(Double.NEGATIVE_INFINITY, vision.lastHeadingRefusalSecs());
     }
 
     /** Booted facing the wrong way: nothing has confirmed the heading, so positions still count. */

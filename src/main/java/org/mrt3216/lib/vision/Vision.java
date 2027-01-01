@@ -131,6 +131,9 @@ public class Vision extends SubsystemBase {
     /** Capture time of the newest multi-tag solve that agreed with the robot's heading, seconds. */
     private double lastHeadingAgreement = Double.NEGATIVE_INFINITY;
 
+    /** Capture time of the newest multi-tag solve refused for disagreeing with the heading, seconds. */
+    private double lastHeadingRefusal = Double.NEGATIVE_INFINITY;
+
     /**
      * @param consumer where accepted poses go, and where heading comes from: usually the drive
      * @param field AprilTag layout and field size
@@ -497,6 +500,7 @@ public class Vision extends SubsystemBase {
         }
         for (Rejection rejection : result.rejected()) {
             if (rejection.multiTag() && rejection.reason() == RejectReason.HEADING_MISMATCH) {
+                lastHeadingRefusal = Math.max(lastHeadingRefusal, rejection.timestamp());
                 addHeadingSample(i, rejection.timestamp(), rejection.pose());
             }
         }
@@ -552,6 +556,16 @@ public class Vision extends SubsystemBase {
                     "Vision/RestartHeading/CorrectionDeg", Math.toDegrees(correction.getAsDouble()));
         }
         Logger.recordOutput("Vision/RestartHeading/State", restartHeading.state().name());
+    }
+
+    /**
+     * Capture time, in seconds, of the newest view refused because it disagreed with the robot's
+     * heading, or negative infinity if none. Such a view never reaches the drive, so code that trusts
+     * the position because of an earlier frame should check this. Multi-tag views from cameras that are
+     * not log-only count.
+     */
+    public double lastHeadingRefusalSecs() {
+        return lastHeadingRefusal;
     }
 
     /** True while recent multi-tag solves agree that the robot's heading is wrong. */
