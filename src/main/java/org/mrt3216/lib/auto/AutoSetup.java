@@ -57,7 +57,9 @@ public final class AutoSetup {
                 drive::setPose,
                 drive::getChassisVelocities,
                 // With the position lost the controller would push ever harder against a pose that
-                // no longer moves, so stop instead. The path command itself runs on.
+                // no longer moves, so stop instead. The path command and its clock run on, so a
+                // position found again mid-path is chased straight toward where the path is by then
+                // (issue 308).
                 velocities -> {
                     if (drive.isPositionLost()) {
                         drive.stop();
