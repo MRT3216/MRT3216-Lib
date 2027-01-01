@@ -15,8 +15,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.auto.DriveToPose;
 import org.mrt3216.lib.util.ImuMountCheck;
+import org.wpilib.command2.CommandScheduler;
 import org.wpilib.hardware.hal.HAL;
-import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
@@ -35,6 +35,8 @@ class DeadWheelSpeedTest {
         /** Silent, but still inside the half second before it counts as disconnected. */
         LAST_SAMPLE,
         SPEED_NOT_A_NUMBER,
+        SPEED_INFINITE,
+        SPEED_MINUS_INFINITE,
         ANGLE_NOT_A_NUMBER
     }
 
@@ -44,6 +46,8 @@ class DeadWheelSpeedTest {
         Fault fault = null;
         /** An older sample says nothing about now, so a module that works misses it here. */
         boolean missesTheFirstSample = true;
+        /** A loop that brought no odometry sample. */
+        boolean noSamples = false;
 
         void set(Translation2d motion) {
             speed = motion.getNorm();
@@ -56,7 +60,13 @@ class DeadWheelSpeedTest {
             inputs.turnConnected = fault != Fault.TURN_MOTOR;
             inputs.turnEncoderConnected = true;
             inputs.driveVelocityRadPerSec =
-                    fault == Fault.SPEED_NOT_A_NUMBER ? Double.NaN : speed / WHEEL_RADIUS;
+                    fault == Fault.SPEED_NOT_A_NUMBER
+                            ? Double.NaN
+                            : fault == Fault.SPEED_INFINITE
+                                    ? Double.POSITIVE_INFINITY
+                                    : fault == Fault.SPEED_MINUS_INFINITE
+                                            ? Double.NEGATIVE_INFINITY
+                                            : speed / WHEEL_RADIUS;
             inputs.turnPosition = fault == Fault.ANGLE_NOT_A_NUMBER ? new Rotation2d(Double.NaN) : angle;
             double now = Timer.getTimestamp();
             inputs.odometryTimestamps = new double[] {now, now};
@@ -66,6 +76,12 @@ class DeadWheelSpeedTest {
                     new boolean[] {
                         fault == Fault.LAST_SAMPLE || !missesTheFirstSample, fault != Fault.LAST_SAMPLE
                     };
+            if (noSamples) {
+                inputs.odometryTimestamps = new double[0];
+                inputs.odometryDrivePositionsRad = new double[0];
+                inputs.odometryTurnPositions = new Rotation2d[0];
+                inputs.odometryValid = new boolean[0];
+            }
         }
     }
 
@@ -113,6 +129,7 @@ class DeadWheelSpeedTest {
         }
         drive.periodic(); // twice: the first sample only sets the baselines
         drive.periodic(); // alerts are shared by every drive in this JVM, so none may stay on
+        CommandScheduler.getInstance().unregisterSubsystem(drive);
         SimHooks.resumeTiming();
     }
 
@@ -204,6 +221,50 @@ class DeadWheelSpeedTest {
         command.end(false);
     }
 
+    /** A wheel turned half way round and driving backwards moves the robot the same way. */
+    @Test
+    void negativeWheelSpeedsCount() {
+        move(1.5, -2.0, 2.5);
+        for (FakeModuleIO module : modules) {
+            module.speed = -module.speed;
+            module.angle = module.angle.plus(Rotation2d.PI);
+        }
+        drive.periodic();
+        assertMeasured(1.5, -2.0, 2.5, "backwards wheels");
+    }
+
+    /** No sample says nothing against a module that answers. */
+    @Test
+    void aModuleWithNoOdometrySamplesStillGivesItsSpeed() {
+        modules[0].fault = Fault.DRIVE_MOTOR;
+        modules[1].fault = Fault.DRIVE_MOTOR;
+        for (FakeModuleIO module : modules) {
+            module.noSamples = true;
+        }
+        move(1.5, -2.0, 2.5);
+        assertMeasured(1.5, -2.0, 2.5, "the two that answer have no samples");
+    }
+
+    /** With too few modules the robot is not known to stand still, whatever the gyro says. */
+    @Test
+    void skippedLoopsGiveNoVerdictAboutLevel() {
+        try (FakeMathClock clock = new FakeMathClock()) {
+            gyro.yawRate = 3.0;
+            spin(clock, 2.0, 0.0, 3.0); // driven
+            for (int i = 1; i < 4; i++) {
+                modules[i].fault = Fault.DRIVE_MOTOR;
+            }
+            gyro.yawRate = 0.0;
+            spin(clock, 0.0, 0.0, 0.0);
+            assertEquals(ImuMountCheck.Verdict.UNKNOWN, drive.imuMountCheck().levelAtRest());
+            for (FakeModuleIO module : modules) {
+                module.fault = null;
+            }
+            spin(clock, 0.0, 0.0, 0.0);
+            assertEquals(ImuMountCheck.Verdict.OK, drive.imuMountCheck().levelAtRest());
+        }
+    }
+
     /** The gyro turns the other way than wheels that no longer answer: that proves nothing. */
     @Test
     void theMountCheckSkipsLoopsWithTooFewModules() {
@@ -222,10 +283,14 @@ class DeadWheelSpeedTest {
     }
 
     private void spin(FakeMathClock clock) {
+        spin(clock, 0.0, 0.0, 3.0);
+    }
+
+    private void spin(FakeMathClock clock, double vx, double vy, double omega) {
         for (int i = 0; i < 100; i++) {
             SimHooks.stepTiming(0.02);
             clock.nowSecs += 0.02;
-            move(0.0, 0.0, 3.0);
+            move(vx, vy, omega);
         }
     }
 

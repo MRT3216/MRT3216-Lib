@@ -88,6 +88,7 @@ class DeadSteeringTest {
         io.turnConnected = true;
         run();
         assertEquals("velocity", io.drive);
+        assertEquals(2.0 / WHEEL_RADIUS, io.driveOutput, 1e-9, "the speed asked for, as before");
     }
 
     /**
@@ -177,6 +178,10 @@ class DeadSteeringTest {
         assertTrue(modeBecomes(driveMotor, ControlModeValue.VoltageFOC), "driving first");
         real.coastDrive();
         assertTrue(modeBecomes(driveMotor, ControlModeValue.CoastOut), "then coasting");
+        real.setDriveVelocity(10.0);
+        assertTrue(modeBecomes(driveMotor, ControlModeValue.VelocityVoltageFOC), "and driving again");
+        real.coastDrive();
+        driveMotor.close(); // PhoenixOdometryThreadTest uses these CAN ids too
     }
 
     /** Whether the motor reports this mode within ten seconds, on an enabled robot. */

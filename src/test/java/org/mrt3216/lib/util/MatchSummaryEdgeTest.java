@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.ref.Reference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -139,12 +140,15 @@ class MatchSummaryEdgeTest {
     @Test
     void theFileIsUtf8AndItsThreadDoesNotKeepTheProgramAlive(@TempDir Path directory)
             throws Exception {
-        MatchSummaryWriter.toDirectory(directory).write("a.json", "{\"caf\u00e9\":1}");
+        // Kept to the end: the thread of a writer that was collected as garbage ends.
+        MatchSummaryWriter writer = MatchSummaryWriter.toDirectory(directory);
+        writer.write("a.json", "{\"caf\u00e9\":1}");
         awaitFile(directory.resolve("a.json"), "{\"caf\u00e9\":1}");
         List<Thread> writers =
                 Thread.getAllStackTraces().keySet().stream()
                         .filter(thread -> thread.getName().equals("MatchSummaryWriter"))
                         .toList();
+        Reference.reachabilityFence(writer);
         assertTrue(!writers.isEmpty() && writers.stream().allMatch(Thread::isDaemon));
     }
 
