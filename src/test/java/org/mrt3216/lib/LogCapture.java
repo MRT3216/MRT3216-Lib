@@ -12,6 +12,8 @@ import org.littletonrobotics.junction.LogTable;
 import org.littletonrobotics.junction.Logger;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.networktables.NetworkTableInstance;
+import org.mrt3216.lib.util.ActiveAlerts;
+import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.simulation.AlertSim;
 import org.wpilib.simulation.DriverStationSim;
 
@@ -93,6 +95,13 @@ public final class LogCapture implements LogDataReceiver {
 
     public boolean flag(String key) {
         return with(key).get(key, false);
+    }
+
+    /** Hands the alerts that are on to the shared match summary, as {@code MrtRobot} does each loop. */
+    public static void countAlerts() {
+        ActiveAlerts alerts = new ActiveAlerts();
+        alerts.read();
+        MatchSummary.shared().recordActiveAlerts(alerts.ids());
     }
 
     /** @return whether the alert with this id is on, as the dashboard sees it */

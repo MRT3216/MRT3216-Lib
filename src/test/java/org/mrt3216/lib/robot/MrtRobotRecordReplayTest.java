@@ -237,7 +237,9 @@ class MrtRobotRecordReplayTest {
                             "\"minBatteryVolts\":" + RECORDED_VOLTS,
                             "\"brownouts\":1",
                             "\"worstLoopSecs\":" + RECORDED_LOOP_SECS,
-                            "\"Robot/LowBattery\":1")) {
+                            "\"Robot/LowBattery\":1",
+                            // Raised on the robot only: no replay compares serial numbers.
+                            "\"RobotIdentity/WrongRobot\":1")) {
                 assertTrue(json.contains(part), () -> "expected " + part + " in " + json);
             }
             assertTrue(LogCapture.alertOn("Robot/LowBattery"));

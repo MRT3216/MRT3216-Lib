@@ -247,4 +247,20 @@ class MatchSummaryTest {
             return "";
         }
     }
+
+    @Test
+    void aListOfActiveAlertsCountsEachTimeOneTurnsOn() {
+        MatchSummary s = new MatchSummary(0.03);
+        s.recordAlert("Own/NotAnAlertObject", true);
+        s.recordActiveAlerts("a", "b");
+        s.recordActiveAlerts("a");
+        s.recordActiveAlerts("a", "b");
+        s.recordActiveAlerts();
+        // The list says nothing about what was never in it: this one stayed on.
+        s.recordAlert("Own/NotAnAlertObject", true);
+        assertTrue(
+                s.toJson()
+                        .contains("\"alertsRaised\":{\"Own/NotAnAlertObject\":1,\"a\":1,\"b\":2}"),
+                s.toJson());
+    }
 }

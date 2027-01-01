@@ -15,6 +15,7 @@ import org.littletonrobotics.junction.Logger;
 import org.littletonrobotics.junction.networktables.NT4Publisher;
 import org.littletonrobotics.junction.wpilog.WPILOGReader;
 import org.littletonrobotics.junction.wpilog.WPILOGWriter;
+import org.mrt3216.lib.util.ActiveAlerts;
 import org.mrt3216.lib.util.LoggedTracer;
 import org.mrt3216.lib.util.LoggedTunableNumber;
 import org.mrt3216.lib.util.MatchSummary;
@@ -53,6 +54,7 @@ public abstract class MrtRobot extends LoggedRobot {
                     Alert.Level.MEDIUM);
     private final SummaryInputs summaryInputs = new SummaryInputs();
     private final MatchSummary summary = MatchSummary.shared();
+    private final ActiveAlerts activeAlerts = new ActiveAlerts();
     private double lastLoopSecs = Double.NaN;
     private Command autonomousCommand;
 
@@ -192,8 +194,9 @@ public abstract class MrtRobot extends LoggedRobot {
         double nowSecs = logTimestampSecs(Logger.getTimestamp());
         updateLowBattery(nowSecs);
         NoAutoAlert.update(summaryInputs.enabled, summaryInputs.fmsAttached);
-        updateSummary(nowSecs);
         systemLoad.update();
+        // Last, so that the summary has this loop's alerts.
+        updateSummary(nowSecs);
     }
 
     /**
@@ -230,7 +233,9 @@ public abstract class MrtRobot extends LoggedRobot {
         lastLoopSecs = nowSecs;
         summary.recordBattery(summaryInputs.batteryVolts);
         summary.recordBrownedOut(summaryInputs.brownedOut);
-        summary.recordAlert("Robot/LowBattery", lowBattery.isOn());
+        activeAlerts.read();
+        Logger.processInputs("Summary/Alerts", activeAlerts);
+        summary.recordActiveAlerts(activeAlerts.ids());
         summary.updateDriverStation(
                 summaryInputs.fmsAttached,
                 summaryInputs.dsAttached,
