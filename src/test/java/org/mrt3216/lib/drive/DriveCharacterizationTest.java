@@ -12,12 +12,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import com.ctre.phoenix6.swerve.SwerveModuleConstants.ClosedLoopOutputType;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +28,7 @@ import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.util.Units;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.simulation.SimHooks;
 import org.wpilib.system.Timer;
@@ -248,6 +251,192 @@ class DriveCharacterizationTest {
     }
 
     @Test
+    void feedforwardReportsKvWhenAllFourWheelsTurn() {
+        Wheels wheels = new Wheels();
+
+        String out = runFeedforward(wheels, i -> {});
+
+        assertTrue(out.contains("Drive FF Characterization Results"), out);
+        double kV = Double.parseDouble(out.split("kV: ")[1].lines().findFirst().orElseThrow());
+        assertEquals(FAKE_KV, kV, 0.001, out);
+    }
+
+    @Test
+    void feedforwardRefusesAResultWithADeadDriveMotor() {
+        Wheels wheels = new Wheels();
+        wheels.driveConnected[1] = false;
+        wheels.speed[1] = 0.0;
+
+        String out = runFeedforward(wheels, i -> {});
+
+        assertRefused(out, "module 1 (front right): drive motor disconnected");
+    }
+
+    @Test
+    void feedforwardRemembersAMotorThatCameBack() {
+        Wheels wheels = new Wheels();
+
+        String out = runFeedforward(wheels, i -> wheels.driveConnected[2] = i < 10 || i > 12);
+
+        assertRefused(out, "module 2 (back left): drive motor disconnected");
+    }
+
+    @Test
+    void feedforwardRefusesAResultWhenADriveMotorRebooted() {
+        Wheels wheels = new Wheels();
+
+        String out = runFeedforward(wheels, i -> wheels.reset[3] = i == 10);
+
+        assertRefused(out, "module 3 (back right): drive motor rebooted");
+    }
+
+    @Test
+    void feedforwardRefusesAResultWhenAModuleCannotSteer() {
+        Wheels wheels = new Wheels();
+        wheels.turnConnected[0] = false;
+        String out = runFeedforward(wheels, i -> {});
+        assertRefused(out, "module 0 (front left): turn motor disconnected");
+
+        captured.reset();
+        wheels = new Wheels();
+        wheels.encoderConnected[0] = false;
+        out = runFeedforward(wheels, i -> {});
+        assertRefused(out, "module 0 (front left): turn encoder disconnected");
+    }
+
+    @Test
+    void feedforwardRefusesAResultWhenOneWheelAnswersButDoesNotTurn() {
+        Wheels wheels = new Wheels();
+        wheels.speed[2] = 0.0;
+
+        String out = runFeedforward(wheels, i -> {});
+
+        assertRefused(out, "module 2 (back left): turned 0% as far as the others");
+    }
+
+    @Test
+    void feedforwardForgetsTheLastRunsFault() {
+        Wheels wheels = new Wheels();
+        SwerveDrive drive = newDrive(new FakeGyroIO(), wheels);
+        Command ff = DriveCommands.feedforwardCharacterization(drive);
+        wheels.driveConnected[1] = false;
+        runFeedforward(ff, i -> {});
+
+        captured.reset();
+        wheels.driveConnected[1] = true;
+        String out = runFeedforward(ff, i -> {});
+
+        assertTrue(out.contains("Drive FF Characterization Results"), out);
+    }
+
+    @Test
+    void feedforwardDoesNotRunATorqueCurrentDrive() {
+        Wheels wheels = new Wheels();
+        SwerveConfig config = config();
+        config.frontLeft().DriveMotorClosedLoopOutput = ClosedLoopOutputType.TorqueCurrentFOC;
+        SwerveDrive drive = newDrive(config, new FakeGyroIO(), wheels);
+        Command ff = DriveCommands.feedforwardCharacterization(drive);
+
+        CommandScheduler scheduler = CommandScheduler.getInstance();
+        scheduler.schedule(ff);
+        for (int i = 0; i < 10; i++) {
+            step(0.5);
+        }
+
+        assertFalse(scheduler.isScheduled(ff), "the command should have ended");
+        assertEquals(0.0, wheels.maxOutput, 0.0);
+        String out = output();
+        assertTrue(out.contains("Drive FF Characterization: not run"), out);
+        assertTrue(out.contains("TorqueCurrentFOC"), out);
+        assertFalse(out.contains("Results"), out);
+    }
+
+    @Test
+    void wheelRadiusRefusesAResultWithADeadDriveMotor() {
+        Wheels wheels = new Wheels();
+        wheels.driveConnected[3] = false;
+        wheels.speed[3] = 0.0;
+
+        String out = runWheelRadius(wheels, i -> {});
+
+        assertRefused(out, "module 3 (back right): drive motor disconnected");
+    }
+
+    @Test
+    void wheelRadiusRefusesAResultWhenADriveMotorRebooted() {
+        Wheels wheels = new Wheels();
+
+        String out = runWheelRadius(wheels, i -> wheels.reset[0] = i == 5);
+
+        assertRefused(out, "module 0 (front left): drive motor rebooted");
+    }
+
+    @Test
+    void wheelRadiusRefusesAResultWhenOneWheelTravelsFarFromTheOthers() {
+        Wheels wheels = new Wheels();
+        wheels.speed[1] = 0.5;
+
+        String out = runWheelRadius(wheels, i -> {});
+
+        assertRefused(out, "module 1 (front right): turned 50% as far as the others");
+    }
+
+    @Test
+    void wheelRadiusAllowsTheSmallDifferencesOfAHealthyDrive() {
+        Wheels wheels = new Wheels();
+        wheels.speed[0] = 1.05;
+        wheels.speed[1] = 0.95;
+
+        String out = runWheelRadius(wheels, i -> {});
+
+        assertTrue(out.contains("Wheel Radius Characterization Results"), out);
+    }
+
+    private static final double FAKE_KV = 0.12; // volts per rotation/s
+
+    private String runFeedforward(Wheels wheels, IntConsumer eachLoop) {
+        SwerveDrive drive = newDrive(new FakeGyroIO(), wheels);
+        return runFeedforward(DriveCommands.feedforwardCharacterization(drive), eachLoop);
+    }
+
+    /** Runs the settle delay and 40 loops of the ramp; {@code eachLoop} changes the fake wheels. */
+    private String runFeedforward(Command ff, IntConsumer eachLoop) {
+        schedule(ff);
+        step(2.1);
+        for (int i = 0; i < 40; i++) {
+            eachLoop.accept(i);
+            step(0.1);
+        }
+        cancel(ff);
+        return output();
+    }
+
+    private String runWheelRadius(Wheels wheels, IntConsumer eachLoop) {
+        FakeGyroIO gyro = new FakeGyroIO();
+        SwerveDrive drive = newDrive(gyro, wheels);
+        Command radius = DriveCommands.wheelRadiusCharacterization(drive);
+        wheels.anglesDegrees = new double[] {135, 45, -135, -45};
+
+        schedule(radius);
+        step(1.1);
+        step(LOOP);
+        for (int i = 0; i < 25; i++) {
+            eachLoop.accept(i);
+            gyro.yawRad += 0.2;
+            wheels.positionRad += 1.7;
+            step(LOOP);
+        }
+        cancel(radius);
+        return output();
+    }
+
+    private static void assertRefused(String out, String why) {
+        assertTrue(out.contains(why), out);
+        assertTrue(out.contains("no result"), out);
+        assertFalse(out.contains("Results"), out);
+    }
+
+    @Test
     void fitFeedforwardRecoversALine() {
         List<Double> velocities = new ArrayList<>();
         List<Double> voltages = new ArrayList<>();
@@ -301,8 +490,12 @@ class DriveCharacterizationTest {
     }
 
     private static SwerveDrive newDrive(FakeGyroIO gyro, Wheels wheels) {
+        return newDrive(config(), gyro, wheels);
+    }
+
+    private static SwerveDrive newDrive(SwerveConfig config, FakeGyroIO gyro, Wheels wheels) {
         return new SwerveDrive(
-                config(),
+                config,
                 gyro,
                 new FakeModuleIO(wheels, 0),
                 new FakeModuleIO(wheels, 1),
@@ -325,16 +518,34 @@ class DriveCharacterizationTest {
         }
     }
 
-    /** Drive position shared by the four fake modules (all wheels turn together). */
+    /**
+     * Drive position shared by the four fake modules. By default all wheels turn together and answer;
+     * the arrays change one of them.
+     */
     private static final class Wheels {
         double positionRad = 0.0;
         double[] anglesDegrees = {0, 0, 0, 0};
+        /** Each wheel's travel and speed, as a part of the others'. */
+        final double[] speed = {1, 1, 1, 1};
+        final boolean[] driveConnected = {true, true, true, true};
+        final boolean[] turnConnected = {true, true, true, true};
+        final boolean[] encoderConnected = {true, true, true, true};
+        final boolean[] reset = new boolean[4];
+        double maxOutput = 0.0;
     }
 
     /** A module whose angle and drive position the test sets; one odometry sample per loop. */
     private static final class FakeModuleIO implements ModuleIO {
         private final Wheels wheels;
         private final int index;
+
+        private double output = 0.0;
+
+        @Override
+        public void setDriveOpenLoop(double volts) {
+            output = volts;
+            wheels.maxOutput = Math.max(wheels.maxOutput, volts);
+        }
 
         FakeModuleIO(Wheels wheels, int index) {
             this.wheels = wheels;
@@ -343,13 +554,16 @@ class DriveCharacterizationTest {
 
         @Override
         public void updateInputs(ModuleIOInputs inputs) {
-            inputs.driveConnected = true;
-            inputs.turnConnected = true;
-            inputs.turnEncoderConnected = true;
-            inputs.drivePositionRad = wheels.positionRad;
+            inputs.driveConnected = wheels.driveConnected[index];
+            inputs.turnConnected = wheels.turnConnected[index];
+            inputs.turnEncoderConnected = wheels.encoderConnected[index];
+            inputs.driveResetOccurred = wheels.reset[index];
+            inputs.driveVelocityRadPerSec =
+                    wheels.speed[index] * Units.rotationsToRadians(output / FAKE_KV);
+            inputs.drivePositionRad = wheels.speed[index] * wheels.positionRad;
             inputs.turnPosition = Rotation2d.fromDegrees(wheels.anglesDegrees[index]);
             inputs.odometryTimestamps = new double[] {Timer.getTimestamp()};
-            inputs.odometryDrivePositionsRad = new double[] {wheels.positionRad};
+            inputs.odometryDrivePositionsRad = new double[] {inputs.drivePositionRad};
             inputs.odometryTurnPositions = new Rotation2d[] {inputs.turnPosition};
         }
     }

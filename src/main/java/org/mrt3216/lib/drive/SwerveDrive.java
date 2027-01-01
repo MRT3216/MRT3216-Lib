@@ -705,6 +705,15 @@ public class SwerveDrive extends SubsystemBase
         return values;
     }
 
+    /** {@link Module#wheelFault} of each module, for the characterizations. */
+    String[] getWheelFaults() {
+        String[] faults = new String[4];
+        for (int i = 0; i < 4; i++) {
+            faults[i] = modules[i].wheelFault();
+        }
+        return faults;
+    }
+
     /** Average module velocity in rotations/sec (Phoenix units), for FF characterization. */
     public double getFFCharacterizationVelocity() {
         double output = 0.0;

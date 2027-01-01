@@ -250,6 +250,26 @@ public class Module {
         return inputs.odometryTimestamps;
     }
 
+    /**
+     * Why a characterization cannot count this module's wheel in this loop, or null when it can. A
+     * module that cannot steer counts too: its wheel is not driven.
+     */
+    String wheelFault() {
+        if (!inputs.driveConnected) {
+            return "drive motor disconnected";
+        }
+        if (inputs.driveResetOccurred) {
+            return "drive motor rebooted";
+        }
+        if (!inputs.turnConnected) {
+            return "turn motor disconnected";
+        }
+        if (!inputs.turnEncoderConnected) {
+            return "turn encoder disconnected";
+        }
+        return null;
+    }
+
     /** Drive position in radians, for wheel radius characterization. */
     public double getWheelRadiusCharacterizationPosition() {
         return inputs.drivePositionRad;
