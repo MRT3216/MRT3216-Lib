@@ -369,6 +369,8 @@ class VisionProcessorTest {
                         result.rejected().stream()
                                 .anyMatch(rejection -> rejection.reason() == RejectReason.OUTSIDE_FIELD),
                         spot[0] + ", " + spot[1]);
+                // Inside the margin it is used, not refused for some other reason.
+                assertEquals(past > margin ? 0 : 1, result.accepted().size(), spot[0] + ", " + spot[1]);
             }
         }
     }

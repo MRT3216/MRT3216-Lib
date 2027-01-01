@@ -9,8 +9,9 @@ package org.mrt3216.lib.util;
  *
  * <p>The overrun alert turns on only after its condition has held for the hold time, and turns off
  * as soon as it clears. It counts only while the robot was enabled for the whole window (disabled
- * start-up is slow and harmless). The stall alert turns on at once for a single long loop while
- * enabled and stays latched for a few seconds so the drive team can see it.
+ * start-up is slow and harmless). The stall alert turns on for a single long loop while enabled,
+ * with no hold time but only when the window with that loop closes (up to {@link
+ * SystemLoadMonitor}'s one second later), and stays latched for a few seconds so the drive team can see it.
  */
 public final class SystemLoadRules {
     /**

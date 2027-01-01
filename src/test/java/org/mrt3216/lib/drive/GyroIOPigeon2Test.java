@@ -12,6 +12,7 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.GyroTrimConfigs;
 import com.ctre.phoenix6.configs.MountPoseConfigs;
 import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
@@ -241,6 +242,9 @@ class GyroIOPigeon2Test {
                     loop();
                     shown = yawSeen == wantedYaw && rateSeen == wantedRate;
                 } while (!shown && System.nanoTime() < end);
+                if (shown && !(stopYaw && stopRate)) {
+                    assertTrue(inputs.connected, "one old signal is not a lost gyro");
+                }
                 setRates(yawSource, RATE_HZ);
                 setRates(rateSource, RATE_HZ);
                 loopUntilFresh();
@@ -290,14 +294,33 @@ class GyroIOPigeon2Test {
         try (Pigeon2 pigeon = new Pigeon2(PIGEON_ID, bus)) {
             awaitAnswer(pigeon);
             storeMount(pigeon, 90.0, -3.0, 1.5);
+            SimulatedMotors.write(
+                    () ->
+                            pigeon.getConfigurator()
+                                    .apply(new GyroTrimConfigs().withGyroScalarZ(2.0), CALL_TIMEOUT_SECS));
+            SimulatedMotors.write(() -> pigeon.getConfigurator().setYaw(77.0, CALL_TIMEOUT_SECS));
+            awaitYaw(pigeon, 77.0);
             new GyroIOPigeon2(config(bus), pigeon, new PhoenixOdometryThread());
             assertMount(pigeon, 90.0, -3.0, 1.5);
+            GyroTrimConfigs trim = new GyroTrimConfigs();
+            SimulatedMotors.readBack(() -> pigeon.getConfigurator().refresh(trim, CALL_TIMEOUT_SECS));
+            assertEquals(2.0, trim.GyroScalarZ, 0.1, "no other stored setting changes");
+            awaitYaw(pigeon, 0.0); // the start heading is reset all the same
 
             Pigeon2Configuration own = new Pigeon2Configuration();
             own.MountPose.withMountPoseYaw(-45.0).withMountPosePitch(2.0).withMountPoseRoll(4.0);
             new GyroIOPigeon2(config(bus, own), pigeon, new PhoenixOdometryThread());
             assertMount(pigeon, -45.0, 2.0, 4.0);
         }
+    }
+
+    private static void awaitYaw(Pigeon2 pigeon, double degrees) {
+        long end = System.nanoTime() + (long) (LIMIT_SECS * 1e9);
+        double yaw;
+        do {
+            yaw = pigeon.getYaw(false).waitForUpdate(0.25, false).getValueAsDouble();
+        } while (Math.abs(yaw - degrees) > 0.5 && System.nanoTime() < end);
+        assertEquals(degrees, yaw, 0.5);
     }
 
     private static void storeMount(Pigeon2 pigeon, double yaw, double pitch, double roll) {

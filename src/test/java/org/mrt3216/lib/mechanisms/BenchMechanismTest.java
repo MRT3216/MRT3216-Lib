@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
@@ -111,6 +112,8 @@ class BenchMechanismTest {
         double confirmedReset = Double.NaN;
         /** What the motor says its position is; NaN for where the sim is. */
         double reads = Double.NaN;
+        /** When set, gets a copy of every loop's inputs, as a log would hold them. */
+        List<MotorInputsAutoLogged> log = null;
 
         @Override
         public void updateInputs(MotorInputs inputs) {
@@ -132,6 +135,11 @@ class BenchMechanismTest {
             inputs.externalEncoder = externalEncoder;
             lastAppliedVolts = inputs.appliedVolts;
             lastSetpointRotations = inputs.setpointRotations;
+            if (log != null) {
+                MotorInputsAutoLogged logged = new MotorInputsAutoLogged();
+                copyThroughLog((MotorInputsAutoLogged) inputs, logged);
+                log.add(logged);
+            }
         }
 
         @Override
@@ -261,6 +269,7 @@ class BenchMechanismTest {
         MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
         double[] notThere = {0.1, 0.5, 0.6 + 1.5 * TOLERANCE, 0.6 - 1.5 * TOLERANCE, 0.4, Double.NaN};
         inputs.continuousWrap = true;
+        inputs.connected = true;
         for (double position : notThere) {
             inputs.positionRotations = position;
             assertFalse(BenchMechanism.isAtSetpoint(-0.4, inputs, TOLERANCE), "at " + position);
@@ -288,6 +297,27 @@ class BenchMechanismTest {
             mechanism.periodic();
         }
         assertTrue(mechanism.positionLost());
+
+        // The same setup with the readings at 0 does confirm it, so nothing else held it back.
+        io.reads = 0.0;
+        mechanism.setHome(0.0);
+        for (int i = 0; i < BenchMechanism.HOME_CONFIRM_LOOPS; i++) {
+            mechanism.periodic();
+        }
+        assertFalse(mechanism.positionLost());
+    }
+
+    /** Values that are exact in binary, so the limit itself is tried: 0.25 off still counts. */
+    @Test
+    void exactlyTheToleranceAwayCounts() {
+        MotorInputsAutoLogged inputs = new MotorInputsAutoLogged();
+        inputs.connected = true;
+        inputs.positionRotations = 0.75;
+        assertTrue(BenchMechanism.isAtSetpoint(0.5, inputs, 0.25));
+        inputs.positionRotations = 1.75;
+        assertFalse(BenchMechanism.isAtSetpoint(0.5, inputs, 0.25), "a rotation and 0.25 off");
+        inputs.continuousWrap = true;
+        assertTrue(BenchMechanism.isAtSetpoint(0.5, inputs, 0.25));
     }
 
     @Test
@@ -495,17 +525,85 @@ class BenchMechanismTest {
 
         @Override
         public void updateInputs(MotorInputs inputs) {
-            MotorInputsAutoLogged source = recorded.get(index++);
-            inputs.positionRotations = source.positionRotations;
-            inputs.velocityRotationsPerSec = source.velocityRotationsPerSec;
-            inputs.setpointRotations = source.setpointRotations;
-            inputs.appliedVolts = source.appliedVolts;
-            inputs.statorCurrentAmps = source.statorCurrentAmps;
-            inputs.supplyCurrentAmps = source.supplyCurrentAmps;
-            inputs.temperatureCelsius = source.temperatureCelsius;
-            inputs.positionFresh = source.positionFresh;
-            inputs.positionTimed = source.positionTimed;
+            copyThroughLog(recorded.get(index++), (MotorInputsAutoLogged) inputs);
         }
+    }
+
+    /** Every field, the way AdvantageKit writes it to a log and reads it back in replay. */
+    private static void copyThroughLog(MotorInputsAutoLogged from, MotorInputsAutoLogged to) {
+        LogTable table = new LogTable(0);
+        from.toLog(table);
+        to.fromLog(table);
+    }
+
+    /**
+     * A goal, a reboot, a motor that stops answering and comes back, homing and a goal again. The same
+     * loops live and in replay: {@code io} is null in replay, where only the recorded inputs tell.
+     */
+    private static void rebootScenario(BenchMechanism mechanism, SpyIO io, Runnable afterLoop) {
+        Command first = mechanism.goToCommand(1.0);
+        first.initialize();
+        commandLoops(mechanism, first, 100, afterLoop);
+        first.end(false);
+        if (io != null) {
+            io.rebootNow = true;
+        }
+        periodicLoops(mechanism, 5, afterLoop);
+        if (io != null) {
+            io.connected = false;
+        }
+        periodicLoops(mechanism, 5, afterLoop);
+        if (io != null) {
+            io.connected = true;
+        }
+        periodicLoops(mechanism, 5, afterLoop);
+        mechanism.setHome(0.5);
+        periodicLoops(mechanism, 10, afterLoop);
+        Command second = mechanism.goToCommand(1.0);
+        second.initialize();
+        commandLoops(mechanism, second, 100, afterLoop);
+        second.end(false);
+    }
+
+    private static void commandLoops(
+            BenchMechanism mechanism, Command command, int count, Runnable afterLoop) {
+        for (int i = 0; i < count; i++) {
+            loop(mechanism, command);
+            afterLoop.run();
+        }
+    }
+
+    private static void periodicLoops(BenchMechanism mechanism, int count, Runnable afterLoop) {
+        for (int i = 0; i < count; i++) {
+            mechanism.periodic();
+            afterLoop.run();
+        }
+    }
+
+    private static String decisions(BenchMechanism mechanism) {
+        return "goal "
+                + mechanism.getGoalRotations()
+                + ", at setpoint "
+                + mechanism.atSetpoint()
+                + ", position lost "
+                + mechanism.positionLost();
+    }
+
+    @Test
+    void recordedInputsReplayThroughARebootAReconnectionAndHoming() {
+        SpyIO io = new SpyIO();
+        io.log = new ArrayList<>();
+        BenchMechanism live = simMechanism(io);
+        List<String> recorded = new ArrayList<>();
+        rebootScenario(live, io, () -> recorded.add(decisions(live)));
+        assertTrue(recorded.stream().anyMatch(d -> d.endsWith("position lost true")), "the reboot");
+        assertTrue(live.atSetpoint(), "homed, and at the second goal");
+
+        BenchMechanism replayed =
+                track(new BenchMechanism("Test/BenchReplay", owner -> new ReplayIO(io.log), TOLERANCE));
+        List<String> again = new ArrayList<>();
+        rebootScenario(replayed, null, () -> again.add(decisions(replayed)));
+        assertEquals(recorded, again);
     }
 
     @Test

@@ -47,6 +47,28 @@ class FieldFrameTest {
         }
     }
 
+    /**
+     * Tags fit a centered field also with X reversed, so one tag of a known wall is checked too: 2026's
+     * tag 31 is on the blue alliance wall.
+     */
+    @Test
+    void aBlueWallTagIsAtTheBlueEndOfX() {
+        Field field = Field.loadField(Fields.FRC_2026_REBUILT_WELDED);
+        double blueWallX = FieldFrame.CURRENT == CENTER ? field.getFieldLength() / 2.0 : 0.0;
+        assertEquals(blueWallX, field.getTagPose(31).orElseThrow().getX(), 0.5);
+    }
+
+    @Test
+    void aMirroredFieldInTheCenterFrameFlipsXOnly() {
+        AllianceFlipUtil.configure(LENGTH, WIDTH, AllianceFlipUtil.Symmetry.MIRRORED);
+        try {
+            assertEquals(-7.0, AllianceFlipUtil.applyX(7.0, true, CENTER), 1e-9);
+            assertEquals(2.0, AllianceFlipUtil.applyY(2.0, true, CENTER), 1e-9);
+        } finally {
+            AllianceFlipUtil.configure(16.541, 8.069, AllianceFlipUtil.Symmetry.ROTATIONAL);
+        }
+    }
+
     @Test
     void bothFramesAgreeOnWhatIsOnTheField() {
         for (double x = -1.05; x < LENGTH + 1.0; x += 0.5) {

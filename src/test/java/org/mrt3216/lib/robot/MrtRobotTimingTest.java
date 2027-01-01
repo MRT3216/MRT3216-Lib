@@ -157,9 +157,14 @@ class MrtRobotTimingTest {
                             .redirectErrorStream(true)
                             .redirectOutput(output.toFile())
                             .start();
-            boolean exited = process.waitFor(60, TimeUnit.SECONDS);
-            if (!exited) {
-                process.destroyForcibly().waitFor();
+            boolean exited;
+            try {
+                exited = process.waitFor(60, TimeUnit.SECONDS);
+                if (!exited) {
+                    process.destroyForcibly().waitFor();
+                }
+            } finally {
+                process.destroyForcibly(); // also when the wait was interrupted; harmless if it ended
             }
             String text = Files.readString(output);
             assertTrue(exited, "the robot process did not end:\n" + text);
@@ -189,10 +194,13 @@ class MrtRobotTimingTest {
             thread.setDaemon(true);
             thread.setUncaughtExceptionHandler((t, e) -> crash.set(e));
             thread.start();
-            long deadline = start + (long) (ALERT_TIMEOUT_SECS * 1e9);
+            boolean toCrash = List.of(args).contains(CRASH);
+            long timeout = (long) (ALERT_TIMEOUT_SECS * 1e9);
+            // A robot that is to crash runs until it does: on a slow computer the alert could come on
+            // first, and stop it cleanly. The times are subtracted, which holds when nanoTime wraps.
             while (thread.isAlive()
-                    && Double.isNaN(robot.alertSecs)
-                    && System.nanoTime() < deadline) {
+                    && (toCrash || Double.isNaN(robot.alertSecs))
+                    && System.nanoTime() - start < timeout) {
                 Thread.sleep(10);
             }
             boolean stoppedByItself = !thread.isAlive();
