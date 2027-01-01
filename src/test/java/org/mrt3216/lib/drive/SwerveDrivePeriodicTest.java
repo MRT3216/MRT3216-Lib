@@ -20,7 +20,6 @@ import org.littletonrobotics.junction.LogTable;
 import org.wpilib.simulation.AlertSim;
 import org.littletonrobotics.junction.LogTable;
 import org.mrt3216.lib.util.ImuMountCheck;
-import org.mrt3216.lib.LogCapture;
 import org.mrt3216.lib.util.MatchSummary;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
@@ -591,7 +590,6 @@ class SwerveDrivePeriodicTest {
             }
             gyro.yawPositions = new Rotation2d[] {Rotation2d.fromDegrees(yawDegrees)};
             drive.periodic();
-            LogCapture.countAlerts();
         }
     }
 

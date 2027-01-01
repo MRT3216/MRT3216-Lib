@@ -412,7 +412,10 @@ public class SwerveDrive extends SubsystemBase
 
         gyroDisconnectedAlert.set(!gyroInputs.connected && RobotBase.isReal());
         MatchSummary.shared().recordConnection("Drive/Gyro", gyroInputs.connected);
+        MatchSummary.shared()
+                .recordAlert("Drive/GyroDisconnected", !gyroInputs.connected && RobotBase.isReal());
         gyroRebootedAlert.set(gyroHeading.rebooted());
+        MatchSummary.shared().recordAlert("Drive/GyroRebooted", gyroHeading.rebooted());
 
         updateImuMountCheck();
 
