@@ -132,6 +132,8 @@ public class ModuleIOTalonFX implements ModuleIO {
     private double couplingStartTurnRotations = Double.NaN;
     // The drive was last told to hold a wheel speed of zero
     private boolean holdingStop = false;
+    // Whether the last read heard the steering
+    private boolean steeringHeard = false;
 
     /**
      * @param config drivetrain config (supplies the CAN bus and odometry rate)
@@ -349,8 +351,9 @@ public class ModuleIOTalonFX implements ModuleIO {
         // A stop may be sent only once (the end of a command), with the steering speed of that moment
         // in it. The Talon would hold that, so send the stop again with this loop's steering speed,
         // or none if the steering is not heard: its last speed stays frozen.
+        steeringHeard = inputs.turnFeedbackFresh;
         if (holdingStop) {
-            sendDriveVelocity(0.0, inputs.turnFeedbackFresh ? turnVelocity.getValueAsDouble() : 0.0);
+            sendStop();
         }
         inputs.turnAbsolutePosition = Rotation2d.fromRotations(turnAbsolutePosition.getValueAsDouble());
         inputs.turnPosition = Rotation2d.fromRotations(turnPosition.getValueAsDouble());
@@ -466,7 +469,15 @@ public class ModuleIOTalonFX implements ModuleIO {
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
         holdingStop = velocityRadPerSec == 0.0;
-        sendDriveVelocity(velocityRadPerSec, turnVelocity.getValueAsDouble());
+        if (holdingStop) {
+            sendStop();
+        } else {
+            sendDriveVelocity(velocityRadPerSec, turnVelocity.getValueAsDouble());
+        }
+    }
+
+    private void sendStop() {
+        sendDriveVelocity(0.0, steeringHeard ? turnVelocity.getValueAsDouble() : 0.0);
     }
 
     private void sendDriveVelocity(double velocityRadPerSec, double turnRotPerSec) {

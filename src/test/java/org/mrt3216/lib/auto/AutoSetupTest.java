@@ -27,6 +27,7 @@ import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command2.Commands;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -275,25 +276,30 @@ class AutoSetupTest {
         return new double[] {fastest, drive.pose.getX()};
     }
 
+    /** The whole auto ends, not only the path: what came after it would run from the wrong place. */
     @Test
-    void aPathDoesNotDriveWhileThePositionIsLost() {
+    void anAutoEndsWhenThePositionIsLostAndDoesNotDriveAgain() {
         setEnabled(true);
         loops(1);
-        Command follow = straightPath();
-        scheduler.schedule(follow);
+        boolean[] nextStep = {false};
+        Command auto = Commands.sequence(straightPath(), Commands.runOnce(() -> nextStep[0] = true));
+        scheduler.schedule(auto);
         loops(50);
         assertTrue(drive.velocities.vx > 0.5, "driving first");
         drive.positionLost = true;
-        for (int i = 0; i < 50; i++) {
-            loops(1);
-            assertEquals(0.0, drive.velocities.vx, 1e-9);
-            assertEquals(0.0, drive.velocities.vy, 1e-9);
-            assertEquals(0.0, drive.velocities.omega, 1e-9);
-        }
-        assertTrue(scheduler.isScheduled(follow), "the path command runs on");
-        drive.positionLost = false;
         loops(1);
-        assertTrue(Math.hypot(drive.velocities.vx, drive.velocities.vy) > 0.1, "drives again");
+        assertFalse(scheduler.isScheduled(auto));
+        assertStopped();
+        drive.positionLost = false;
+        loops(150);
+        assertStopped();
+        assertFalse(nextStep[0], "the step after the path ran");
+    }
+
+    private void assertStopped() {
+        assertEquals(0.0, drive.velocities.vx, 1e-9);
+        assertEquals(0.0, drive.velocities.vy, 1e-9);
+        assertEquals(0.0, drive.velocities.omega, 1e-9);
     }
 
     @Test

@@ -24,14 +24,14 @@ class StopWhileSteeringTest {
     void oneStopCommandDoesNotLeaveTheWheelTurningOnceSteeringEnds() {
         assertTrue(HAL.initialize());
         CANBus bus = new CANBus("");
-        try (TalonFX drive = SimulatedMotors.awaitAnswer(new TalonFX(44, bus));
-                TalonFX turn = SimulatedMotors.awaitAnswer(new TalonFX(45, bus));
-                CANcoder encoder = new CANcoder(46, bus)) {
+        try (TalonFX drive = SimulatedMotors.awaitAnswer(new TalonFX(47, bus));
+                TalonFX turn = SimulatedMotors.awaitAnswer(new TalonFX(48, bus));
+                CANcoder encoder = new CANcoder(49, bus)) {
             SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
                     new SwerveModuleConstants<>();
-            m.DriveMotorId = 44;
-            m.SteerMotorId = 45;
-            m.EncoderId = 46;
+            m.DriveMotorId = 47;
+            m.SteerMotorId = 48;
+            m.EncoderId = 49;
             m.WheelRadius = 0.05;
             m.DriveMotorGearRatio = 6.0;
             m.SteerMotorGearRatio = 20.0;
@@ -83,6 +83,8 @@ class StopWhileSteeringTest {
                 io.updateInputs(inputs);
             }
             assertEquals(2.0, reference(drive), 0.01);
+
+            drive.stopMotor(); // Phoenix keeps sending the last command of a motor left open
         }
     }
 
