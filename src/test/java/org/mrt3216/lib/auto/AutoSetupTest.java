@@ -27,6 +27,7 @@ import org.mrt3216.lib.drive.SwerveConfig;
 import org.mrt3216.lib.drive.SwerveDrive;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.command2.Commands;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -50,6 +51,7 @@ class AutoSetupTest {
     private static final class PerfectDrive extends SwerveDrive {
         Pose2d pose = START;
         ChassisVelocities velocities = new ChassisVelocities();
+        boolean positionLost = false;
 
         PerfectDrive() {
             super(config(), new GyroIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {}, new ModuleIO() {});
@@ -61,6 +63,11 @@ class AutoSetupTest {
         @Override
         public Pose2d getPose() {
             return pose;
+        }
+
+        @Override
+        public boolean isPositionLost() {
+            return positionLost;
         }
 
         @Override
@@ -267,6 +274,65 @@ class AutoSetupTest {
         }
         assertFalse(scheduler.isScheduled(follow));
         return new double[] {fastest, drive.pose.getX()};
+    }
+
+    /** The whole auto ends, not only the path: what came after it would run from the wrong place. */
+    @Test
+    void anAutoEndsWhenThePositionIsLostAndDoesNotDriveAgain() {
+        setEnabled(true);
+        loops(1);
+        boolean[] nextStep = {false};
+        Command auto = Commands.sequence(straightPath(), Commands.runOnce(() -> nextStep[0] = true));
+        scheduler.schedule(auto);
+        loops(50);
+        assertTrue(drive.velocities.vx > 0.5, "driving first");
+        drive.positionLost = true;
+        loops(1);
+        assertFalse(scheduler.isScheduled(auto));
+        assertStopped();
+        drive.positionLost = false;
+        loops(150);
+        assertStopped();
+        assertFalse(nextStep[0], "the step after the path ran");
+    }
+
+    @Test
+    void anAutoStartedWithThePositionAlreadyLostDoesNotDriveOrGoOn() {
+        setEnabled(true);
+        loops(1);
+        boolean[] nextStep = {false};
+        drive.positionLost = true;
+        Command auto = Commands.sequence(straightPath(), Commands.runOnce(() -> nextStep[0] = true));
+        scheduler.schedule(auto);
+        loops(50);
+        assertFalse(scheduler.isScheduled(auto));
+        assertStopped();
+        assertFalse(nextStep[0], "the step after the path ran");
+    }
+
+    /** At the goal already, pathfinding commands once, as it starts. */
+    @Test
+    void pathfindingWithThePositionAlreadyLostAtTheGoalDoesNotGoOn() {
+        setEnabled(true);
+        loops(1);
+        boolean[] nextStep = {false};
+        drive.pose = GOAL;
+        drive.positionLost = true;
+        Command auto =
+                Commands.sequence(
+                        AutoBuilder.pathfindToPose(GOAL, new PathConstraints(2.0, 2.0, 6.0, 6.0)),
+                        Commands.runOnce(() -> nextStep[0] = true));
+        scheduler.schedule(auto);
+        loops(50);
+        assertFalse(scheduler.isScheduled(auto));
+        assertStopped();
+        assertFalse(nextStep[0], "the step after the pathfinding ran");
+    }
+
+    private void assertStopped() {
+        assertEquals(0.0, drive.velocities.vx, 1e-9);
+        assertEquals(0.0, drive.velocities.vy, 1e-9);
+        assertEquals(0.0, drive.velocities.omega, 1e-9);
     }
 
     @Test

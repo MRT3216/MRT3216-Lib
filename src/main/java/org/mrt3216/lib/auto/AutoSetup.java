@@ -31,6 +31,9 @@ public final class AutoSetup {
      * warmup commands so the first auto does not stall on class loading. Call once, after the drive
      * is built and before any {@code NamedCommands} are used.
      *
+     * <p>When the drive loses its position ({@link SwerveDrive#isPositionLost()}), the robot stops and
+     * the PathPlanner command ends, along with any auto it is part of.
+     *
      * <p>The pathfinding warmup runs only while the robot is disabled (see {@link
      * #pathfindingWarmup}), so after a restart in a match the first path may take longer to begin.
      */
@@ -56,7 +59,22 @@ public final class AutoSetup {
                 drive::getPose,
                 drive::setPose,
                 drive::getChassisVelocities,
-                velocities -> drive.runVelocity(limitSpeed(velocities, maxPathSpeedMps)),
+                // With the position lost the controller would push ever harder against a pose that
+                // no longer moves, so stop, and end the command that drives (a whole auto with it).
+                // Waiting for the position would chase the path straight from wherever the robot is.
+                // The cancel waits for the end of the loop, so if the loss lands on the very loop a
+                // path ends, a one-shot step right after it still runs once; nothing more drives.
+                velocities -> {
+                    if (drive.isPositionLost()) {
+                        drive.stop();
+                        Command driving = drive.getCurrentCommand();
+                        if (driving != null) {
+                            driving.cancel();
+                        }
+                    } else {
+                        drive.runVelocity(limitSpeed(velocities, maxPathSpeedMps));
+                    }
+                },
                 new PPHolonomicDriveController(
                         config.pathTranslationPid(), config.pathRotationPid()),
                 config.pathPlannerConfig(),

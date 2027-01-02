@@ -58,6 +58,7 @@ class SilentSteerMotorTest {
     private TalonFX steer;
     private CANcoder encoder;
     private BaseStatusSignal turnVelocity;
+    private ModuleIOTalonFX io;
     private Module module;
     private double angle;
     private double lastStep;
@@ -91,7 +92,7 @@ class SilentSteerMotorTest {
         m.DriveMotorInitialConfigs = new TalonFXConfiguration();
         m.SteerMotorInitialConfigs = new TalonFXConfiguration();
         m.EncoderInitialConfigs = new CANcoderConfiguration();
-        ModuleIOTalonFX io =
+        io =
                 new ModuleIOTalonFX(
                         new SwerveConfig(
                                 bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null),
@@ -156,6 +157,25 @@ class SilentSteerMotorTest {
         turnUntilReported(-TURNING);
         loop(0.0, -TURNING);
         assertEquals(-TURNING * RATIO, commanded(), 0.05, "it is made up for again once it is heard");
+    }
+
+    /** One stop, then nothing more, as at the end of a command: the IO itself sends the stop again. */
+    @Test
+    void oneStopIsNotKeptTurningByASteerMotorThatWentSilent() throws Exception {
+        turnUntilReported(TURNING);
+        loop(0.0, TURNING); // the stop, with the steering made up for
+        setSteerRate(0.0);
+        double silentSince = lastMessageTime(turnVelocity);
+        do { // at least one read, however long the rates took to change
+            Unmanaged.feedEnable(1000);
+            Thread.sleep(20);
+            module.periodic();
+        } while (now() < silentSince + STOP_LIMIT_SECS);
+        assertEquals(TURNING, turnVelocity.getValueAsDouble(), 0.05, "test setup: it is frozen");
+        assertEquals(0.0, commanded(), 1e-9);
+
+        io.setDriveVelocity(0.0); // a new stop, before the next read
+        assertEquals(0.0, commanded(), 1e-9);
     }
 
     /**

@@ -130,6 +130,10 @@ public class ModuleIOTalonFX implements ModuleIO {
     private final double couplingRatio;
     // Module angle (continuous rotations) when coupling tracking started; NaN until then
     private double couplingStartTurnRotations = Double.NaN;
+    // The drive was last told to hold a wheel speed of zero
+    private boolean holdingStop = false;
+    // Whether the last read heard the steering
+    private boolean steeringHeard = false;
 
     /**
      * @param config drivetrain config (supplies the CAN bus and odometry rate)
@@ -344,6 +348,13 @@ public class ModuleIOTalonFX implements ModuleIO {
         inputs.turnFeedbackFresh =
                 PhoenixOdometryThread.isArriving(turnVelocity, MAX_STEER_AGE_SECS)
                         && PhoenixOdometryThread.isArriving(turnAbsolutePosition, MAX_STEER_AGE_SECS);
+        // A stop may be sent only once (the end of a command), with the steering speed of that moment
+        // in it. The Talon would hold that, so send the stop again with this loop's steering speed,
+        // or none if the steering is not heard: its last speed stays frozen.
+        steeringHeard = inputs.turnFeedbackFresh;
+        if (holdingStop) {
+            sendStop();
+        }
         inputs.turnAbsolutePosition = Rotation2d.fromRotations(turnAbsolutePosition.getValueAsDouble());
         inputs.turnPosition = Rotation2d.fromRotations(turnPosition.getValueAsDouble());
         inputs.turnVelocityRadPerSec = Units.rotationsToRadians(turnVelocity.getValueAsDouble());
@@ -432,6 +443,7 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void setDriveOpenLoop(double output) {
+        holdingStop = false;
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {
                     case Voltage -> voltageRequest.withOutput(output);
@@ -441,6 +453,7 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void coastDrive() {
+        holdingStop = false;
         driveTalon.setControl(coastRequest);
     }
 
@@ -455,12 +468,23 @@ public class ModuleIOTalonFX implements ModuleIO {
 
     @Override
     public void setDriveVelocity(double velocityRadPerSec) {
+        holdingStop = velocityRadPerSec == 0.0;
+        if (holdingStop) {
+            sendStop();
+        } else {
+            sendDriveVelocity(velocityRadPerSec, turnVelocity.getValueAsDouble());
+        }
+    }
+
+    private void sendStop() {
+        sendDriveVelocity(0.0, steeringHeard ? turnVelocity.getValueAsDouble() : 0.0);
+    }
+
+    private void sendDriveVelocity(double velocityRadPerSec, double turnRotPerSec) {
         // Add the wheel motion the steering causes, so the wheel itself turns at the requested speed.
         double velocityRotPerSec =
                 coupledDriveSetpoint(
-                        Units.radiansToRotations(velocityRadPerSec),
-                        turnVelocity.getValueAsDouble(),
-                        couplingRatio);
+                        Units.radiansToRotations(velocityRadPerSec), turnRotPerSec, couplingRatio);
         driveTalon.setControl(
                 switch (constants.DriveMotorClosedLoopOutput) {
                     case Voltage -> velocityVoltageRequest.withVelocity(velocityRotPerSec);
