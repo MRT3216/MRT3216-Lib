@@ -296,6 +296,39 @@ class AutoSetupTest {
         assertFalse(nextStep[0], "the step after the path ran");
     }
 
+    @Test
+    void anAutoStartedWithThePositionAlreadyLostDoesNotDriveOrGoOn() {
+        setEnabled(true);
+        loops(1);
+        boolean[] nextStep = {false};
+        drive.positionLost = true;
+        Command auto = Commands.sequence(straightPath(), Commands.runOnce(() -> nextStep[0] = true));
+        scheduler.schedule(auto);
+        loops(50);
+        assertFalse(scheduler.isScheduled(auto));
+        assertStopped();
+        assertFalse(nextStep[0], "the step after the path ran");
+    }
+
+    /** At the goal already, pathfinding commands once, as it starts. */
+    @Test
+    void pathfindingWithThePositionAlreadyLostAtTheGoalDoesNotGoOn() {
+        setEnabled(true);
+        loops(1);
+        boolean[] nextStep = {false};
+        drive.pose = GOAL;
+        drive.positionLost = true;
+        Command auto =
+                Commands.sequence(
+                        AutoBuilder.pathfindToPose(GOAL, new PathConstraints(2.0, 2.0, 6.0, 6.0)),
+                        Commands.runOnce(() -> nextStep[0] = true));
+        scheduler.schedule(auto);
+        loops(50);
+        assertFalse(scheduler.isScheduled(auto));
+        assertStopped();
+        assertFalse(nextStep[0], "the step after the pathfinding ran");
+    }
+
     private void assertStopped() {
         assertEquals(0.0, drive.velocities.vx, 1e-9);
         assertEquals(0.0, drive.velocities.vy, 1e-9);

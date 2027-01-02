@@ -62,6 +62,8 @@ public final class AutoSetup {
                 // With the position lost the controller would push ever harder against a pose that
                 // no longer moves, so stop, and end the command that drives (a whole auto with it).
                 // Waiting for the position would chase the path straight from wherever the robot is.
+                // The cancel waits for the end of the loop, so if the loss lands on the very loop a
+                // path ends, a one-shot step right after it still runs once; nothing more drives.
                 velocities -> {
                     if (drive.isPositionLost()) {
                         drive.stop();

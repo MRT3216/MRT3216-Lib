@@ -4,15 +4,20 @@
 package org.mrt3216.lib.drive;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.unmanaged.Unmanaged;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.CoastOut;
+import com.ctre.phoenix6.controls.NeutralOut;
+import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.hardware.CANcoder;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.swerve.SwerveModuleConstants;
+import java.lang.reflect.Field;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.mrt3216.lib.SimulatedMotors;
@@ -21,31 +26,35 @@ import org.wpilib.hardware.hal.HAL;
 /** One stop command, sent while the module steers, must not leave the wheel turning afterwards. */
 class StopWhileSteeringTest {
     @Test
-    void oneStopCommandDoesNotLeaveTheWheelTurningOnceSteeringEnds() {
+    void oneStopCommandDoesNotLeaveTheWheelTurningOnceSteeringEnds()
+            throws ReflectiveOperationException {
         assertTrue(HAL.initialize());
         CANBus bus = new CANBus("");
-        try (TalonFX drive = SimulatedMotors.awaitAnswer(new TalonFX(47, bus));
-                TalonFX turn = SimulatedMotors.awaitAnswer(new TalonFX(48, bus));
-                CANcoder encoder = new CANcoder(49, bus)) {
-            SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
-                    new SwerveModuleConstants<>();
-            m.DriveMotorId = 47;
-            m.SteerMotorId = 48;
-            m.EncoderId = 49;
-            m.WheelRadius = 0.05;
-            m.DriveMotorGearRatio = 6.0;
-            m.SteerMotorGearRatio = 20.0;
-            m.CouplingGearRatio = 3.0; // 0.5 wheel rotations for each turn of the module
-            m.SlipCurrent = 60.0;
-            m.DriveMotorInitialConfigs = new TalonFXConfiguration();
-            m.SteerMotorInitialConfigs = new TalonFXConfiguration();
-            m.EncoderInitialConfigs = new CANcoderConfiguration();
-            ModuleIOTalonFX io =
-                    new ModuleIOTalonFX(
-                            new SwerveConfig(
-                                    bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null,
-                                    null, null),
-                            m);
+        SwerveModuleConstants<TalonFXConfiguration, TalonFXConfiguration, CANcoderConfiguration> m =
+                new SwerveModuleConstants<>();
+        m.DriveMotorId = 21; // ids no other test uses
+        m.SteerMotorId = 22;
+        m.EncoderId = 23;
+        m.WheelRadius = 0.05;
+        m.DriveMotorGearRatio = 6.0;
+        m.SteerMotorGearRatio = 20.0;
+        m.CouplingGearRatio = 3.0; // 0.5 wheel rotations for each turn of the module
+        m.SlipCurrent = 60.0;
+        m.DriveMotorInitialConfigs = new TalonFXConfiguration();
+        m.SteerMotorInitialConfigs = new TalonFXConfiguration();
+        m.EncoderInitialConfigs = new CANcoderConfiguration();
+        ModuleIOTalonFX io =
+                new ModuleIOTalonFX(
+                        new SwerveConfig(
+                                bus, 0, null, m, m, m, m, 4.0, 100.0, false, 50.0, 5.0, 1.5, null, null, null),
+                        m);
+        // The module's own devices: the ones to simulate, to read and to close
+        TalonFX drive = part(io, "driveTalon");
+        TalonFX turn = part(io, "turnTalon");
+        CANcoder encoder = part(io, "cancoder");
+        try {
+            SimulatedMotors.awaitAnswer(drive);
+            SimulatedMotors.awaitAnswer(turn);
             ModuleIOInputsAutoLogged inputs = new ModuleIOInputsAutoLogged();
             Runnable steering =
                     () -> {
@@ -84,8 +93,30 @@ class StopWhileSteeringTest {
             }
             assertEquals(2.0, reference(drive), 0.01);
 
-            drive.stopMotor(); // Phoenix keeps sending the last command of a motor left open
+            // An open loop command or a coast after a stop is not overwritten by it either
+            io.setDriveVelocity(0.0);
+            io.setDriveOpenLoop(2.0);
+            io.updateInputs(inputs);
+            assertInstanceOf(VoltageOut.class, drive.getAppliedControl());
+            io.setDriveVelocity(0.0);
+            io.coastDrive();
+            io.updateInputs(inputs);
+            assertInstanceOf(CoastOut.class, drive.getAppliedControl());
+        } finally {
+            // Phoenix keeps sending the last command of a motor left open
+            drive.setControl(new NeutralOut().withUpdateFreqHz(0));
+            turn.setControl(new NeutralOut().withUpdateFreqHz(0));
+            drive.close();
+            turn.close();
+            encoder.close();
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T part(ModuleIOTalonFX io, String name) throws ReflectiveOperationException {
+        Field field = ModuleIOTalonFX.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return (T) field.get(io);
     }
 
     private static double reference(TalonFX motor) {
